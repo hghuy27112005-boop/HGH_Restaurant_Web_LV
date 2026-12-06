@@ -6,6 +6,7 @@ import { useAuthContext } from '../../context/AuthContext';
 const TABS = [
     { get label() { return i18n.t("Thông tin", { ns: 'legacy', keySeparator: false }); }, get title() { return i18n.t("Trang cá nhân", { ns: 'legacy', keySeparator: false }); }, path: '/profile', end: true },
     { get label() { return i18n.t("Lịch sử giao dịch", { ns: 'legacy', keySeparator: false }); }, get title() { return i18n.t("Lịch sử giao dịch", { ns: 'legacy', keySeparator: false }); }, path: '/profile/orders', end: false },
+    { get label() { return i18n.t('refunds.title'); }, get title() { return i18n.t('refunds.title'); }, path: '/profile/refunds', end: false },
     { get label() { return i18n.t("Đánh giá món ăn", { ns: 'legacy', keySeparator: false }); }, get title() { return i18n.t("Đánh giá món ăn", { ns: 'legacy', keySeparator: false }); }, path: '/profile/ratings', end: false },
 ];
 
@@ -25,7 +26,7 @@ const ProfileLayout = () => {
             <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-4 sm:pb-6">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                     <h1 className="text-3xl sm:text-4xl font-bold text-red-600">{activeTab.title}</h1>
-                    <div className="grid grid-cols-3 w-full sm:inline-flex sm:w-auto rounded-lg border-2 border-red-600 overflow-hidden bg-white">
+                        <div className="grid grid-cols-2 min-[460px]:grid-cols-4 w-full sm:inline-flex sm:w-auto rounded-lg border-2 border-red-600 overflow-hidden bg-white">
                         {TABS.map((tab) => (
                             <NavLink
                                 key={tab.path}

@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom';
 import Footer from '../../components/Footer';
 import { useAuthContext } from '../../context/AuthContext';
 import { translateDishName } from '../../dishTranslations';
+import { RestaurantImage, useRestaurantGallery } from '../../components/RestaurantGallery';
 
 import { API_BASE_URL } from '../../apiConfig';
 
@@ -18,9 +19,22 @@ const glassPanel = 'rounded-2xl border border-white/20 bg-black/40 shadow-2xl ba
 
 export default function HomeApp() {
     const { t } = useTranslation();
+    const gallery = useRestaurantGallery({ photosOnly: true });
+    const [activePhotoIndex, setActivePhotoIndex] = useState(0);
     const [highlights, setHighlights] = useState([]);
     const { user, isAuthenticated } = useAuthContext();
     const isAdmin = isAuthenticated && user?.role === 'admin';
+
+    useEffect(() => {
+        const photos = gallery.data.photos;
+        if (photos.length < 2) return undefined;
+        const timer = window.setInterval(() => setActivePhotoIndex((index) => (index + 1) % photos.length), 30000);
+        return () => window.clearInterval(timer);
+    }, [gallery.data.photos]);
+
+    useEffect(() => {
+        if (activePhotoIndex >= gallery.data.photos.length) setActivePhotoIndex(0);
+    }, [activePhotoIndex, gallery.data.photos.length]);
 
     useEffect(() => {
         const fetchHighlights = async () => {
@@ -64,6 +78,19 @@ export default function HomeApp() {
                             </Link>
                         )}
                     </div>
+                </section>
+
+                <section className="mx-auto w-full max-w-6xl px-4 pb-10 sm:px-6" aria-label={t('restaurant.homeBanner')}>
+                    {gallery.loading ? <p className="text-center text-sm text-white/80" role="status">{t('restaurant.loading')}</p>
+                        : gallery.error ? <p className="text-center text-sm text-white/80" role="alert">{t('restaurant.loadError')}</p>
+                            : gallery.data.photos.length > 0 ? <div className="relative overflow-hidden rounded-xl border-[3px] border-white bg-black/30 p-1 shadow-xl sm:rounded-2xl sm:border-[4.5px] sm:p-1.5">
+                                <RestaurantImage photo={gallery.data.photos[activePhotoIndex]} className="h-56 rounded-lg sm:h-80 lg:h-[26rem]" />
+                                <div className="absolute inset-x-2 bottom-2 flex justify-end gap-2 sm:inset-x-4 sm:bottom-4">
+                                    <button type="button" aria-label={t('restaurant.previous')} onClick={() => setActivePhotoIndex((index) => (index - 1 + gallery.data.photos.length) % gallery.data.photos.length)} className="flex h-10 w-10 items-center justify-center rounded-full border border-white/70 bg-black/60 text-white hover:bg-black/80">‹</button>
+                                    <button type="button" aria-label={t('restaurant.next')} onClick={() => setActivePhotoIndex((index) => (index + 1) % gallery.data.photos.length)} className="flex h-10 w-10 items-center justify-center rounded-full border border-white/70 bg-black/60 text-white hover:bg-black/80">›</button>
+                                </div>
+                                {gallery.data.photos.length > 1 && <div className="absolute right-4 top-4 rounded-full bg-black/60 px-3 py-1 text-xs text-white">{activePhotoIndex + 1} / {gallery.data.photos.length}</div>}
+                            </div> : <div className="flex h-40 items-center justify-center rounded-xl border border-dashed border-white/50 bg-black/20 text-sm text-white/80">{t('restaurant.empty')}</div>}
                 </section>
 
                 <div className="mx-auto w-full max-w-6xl space-y-10 px-4 pb-12 sm:space-y-14 sm:px-6">

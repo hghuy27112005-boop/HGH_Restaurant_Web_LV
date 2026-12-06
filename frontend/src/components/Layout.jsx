@@ -6,6 +6,7 @@ import Navbar from './Navbar';
 import SessionEndedModal from './SessionEndedModal';
 import ChatbotWidget from './Chatbot/ChatbotWidget';
 import SettingsMenu from './SettingsMenu';
+import AdminKitchenPreparationBell from './AdminKitchenPreparationBell';
 import LocaleAwarePage from './LocaleAwarePage';
 import { useAuthContext } from '../context/AuthContext';
 
@@ -74,6 +75,10 @@ const Layout = ({ children }) => {
                         </>
                     )}
                 </button>
+            )}
+
+            {isAdmin && (
+                <AdminKitchenPreparationBell isDarkAppearance={isDarkMode || isHome} />
             )}
 
             {isAdmin && (

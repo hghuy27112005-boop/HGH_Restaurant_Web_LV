@@ -9,7 +9,6 @@ import Layout from './components/Layout';
 import LocaleAwarePage from './components/LocaleAwarePage';
 import ProtectedRoute from './components/ProtectedRoute';
 import PaymentResultPage from './pages/Payment/PaymentResultPage';
-import RefundResultPage from './pages/Refund/RefundResultPage';
 import ScrollToTop from './components/ScrollToTop';
 
 // Pages
@@ -17,18 +16,24 @@ import HomeApp from './pages/Home/HomeApp';
 import LoginPage from './pages/Auth/LoginPage';
 import ForgotPasswordPage from './pages/Auth/ForgotPasswordPage';
 import MenuPage from './pages/Menu/MenuPage';
+import CustomerUpdatesPage from './pages/Customer/CustomerUpdatesPage';
 import DishDetailPage from './pages/Menu/DishDetailPage';
 import ProfilePage from './pages/User/ProfilePage';
+import CustomerRefundsPage from './pages/Refund/CustomerRefundsPage';
 import BookingsPage from './pages/Booking/BookingsPage';
 import OrdersPage from './pages/Order/OrdersPage';
 import RatingPage from './pages/Rating/RatingPage';
 import DeliveriesPage from './pages/Delivery/DeliveriesPage';
+import CourierDeliveriesPage from './pages/Delivery/CourierDeliveriesPage';
 import CartLayout, { CartIndex } from './pages/Cart/CartLayout';
 import ProfileLayout from './pages/User/ProfileLayout';
+import AdminRestaurantPage from './pages/Admin/AdminRestaurantPage';
 import AdminUsersPage from './pages/Admin/AdminUsersPage';
 import AdminStockPage from './pages/Admin/AdminStockPage';
 import AdminDeliveriesTab from './pages/Admin/Orders/AdminDeliveriesTab';
 import AdminBookingsTab from './pages/Admin/Orders/AdminBookingsTab';
+import AdminRefundsTab from './pages/Admin/Orders/AdminRefundsTab';
+import AdminTransferQueue from './pages/Admin/Orders/AdminTransferQueue';
 import AdminDashboardPage from './pages/Admin/AdminDashboardPage';
 import AdminMenuManagement from './pages/Admin/AdminMenuManagement';
 import AdminSaleOffPage from './pages/Admin/AdminSaleOffPage';
@@ -72,12 +77,14 @@ function App() {
 
               {/* Menu */}
               <Route path="/menu" element={<LocaleAwarePage><MenuPage /></LocaleAwarePage>} />
+              <Route path="/updates" element={<ProtectedRoute><LocaleAwarePage><CustomerUpdatesPage /></LocaleAwarePage></ProtectedRoute>} />
               <Route path="/dish-details/:id?" element={<ProtectedRoute><LocaleAwarePage><DishDetailPage /></LocaleAwarePage></ProtectedRoute>} />
 
               {/* User Routes: Trang cá nhân + Lịch sử giao dịch + Đánh giá món ăn */}
               <Route path="/profile" element={<ProtectedRoute><LocaleAwarePage><ProfileLayout /></LocaleAwarePage></ProtectedRoute>}>
                 <Route index element={<LocaleAwarePage><ProfilePage /></LocaleAwarePage>} />
                 <Route path="orders" element={<LocaleAwarePage><OrdersPage /></LocaleAwarePage>} />
+                <Route path="refunds" element={<LocaleAwarePage><CustomerRefundsPage /></LocaleAwarePage>} />
                 <Route path="ratings" element={<LocaleAwarePage><RatingPage /></LocaleAwarePage>} />
               </Route>
 
@@ -87,8 +94,10 @@ function App() {
                 <Route path="bookings" element={<LocaleAwarePage><BookingsPage /></LocaleAwarePage>} />
                 <Route path="deliveries" element={<LocaleAwarePage><DeliveriesPage /></LocaleAwarePage>} />
               </Route>
+              <Route path="/courier/deliveries" element={<ProtectedRoute><LocaleAwarePage><CourierDeliveriesPage /></LocaleAwarePage></ProtectedRoute>} />
 
               {/* Admin Routes */}
+              <Route path="/admin/restaurant" element={<ProtectedRoute requireAdmin={true}><LocaleAwarePage><AdminRestaurantPage /></LocaleAwarePage></ProtectedRoute>} />
               <Route path="/admin/dashboard" element={<ProtectedRoute requireAdmin={true}><LocaleAwarePage><AdminDashboardPage /></LocaleAwarePage></ProtectedRoute>} />
               <Route path="/admin/users" element={<ProtectedRoute requireAdmin={true}><LocaleAwarePage><AdminUsersPage /></LocaleAwarePage></ProtectedRoute>} />
               <Route path="/admin/stocks" element={<ProtectedRoute requireAdmin={true}><LocaleAwarePage><AdminStockPage /></LocaleAwarePage></ProtectedRoute>} />
@@ -97,11 +106,12 @@ function App() {
                 <Route index element={<Navigate to="/admin/orders/bookings" replace />} />
                 <Route path="bookings" element={<LocaleAwarePage><AdminBookingsTab /></LocaleAwarePage>} />
                 <Route path="deliveries" element={<LocaleAwarePage><AdminDeliveriesTab /></LocaleAwarePage>} />
+                <Route path="refunds" element={<LocaleAwarePage><AdminRefundsTab /></LocaleAwarePage>} />
+                <Route path="transfers" element={<LocaleAwarePage><AdminTransferQueue /></LocaleAwarePage>} />
               </Route>
               <Route path="/admin/sale-off" element={<ProtectedRoute requireAdmin={true}><LocaleAwarePage><AdminSaleOffPage /></LocaleAwarePage></ProtectedRoute>} />
               {/*Payment*/}
               <Route path="/payment-result" element={<LocaleAwarePage><PaymentResultPage /></LocaleAwarePage>} />
-              <Route path="/refund-result" element={<LocaleAwarePage><RefundResultPage /></LocaleAwarePage>} />
 
               {/* Fallback */}
               <Route path="*" element={<Navigate to="/" />} />

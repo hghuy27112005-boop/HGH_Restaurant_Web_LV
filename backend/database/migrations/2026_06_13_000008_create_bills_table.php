@@ -18,7 +18,12 @@ return new class extends Migration
             $table->unsignedBigInteger('user_id')->nullable();
             $table->foreign('user_id')->references('user_id')->on('users')->onDelete('set null');
             $table->string('vnp_txn_ref', 50)->nullable();   
+            // Provider transaction metadata needed to reconcile a real manual refund.
+            $table->string('vnp_transaction_no', 50)->nullable();
+            $table->timestamp('vnp_paid_at')->nullable();
             $table->string('payment_method', 50)->nullable();
+            // Durable marker for a successful VNPay payment and stock reservation.
+            $table->timestamp('payment_confirmed_at')->nullable();
             $table->timestamp('created_at')->useCurrent();
         });
 
@@ -26,15 +31,15 @@ return new class extends Migration
             CREATE OR REPLACE FUNCTION fn_apply_administrator_free_bill()
             RETURNS TRIGGER AS $$
             DECLARE
-                v_membership VARCHAR(20);
+                v_role VARCHAR(20);
             BEGIN
-                SELECT u.membership
-                INTO v_membership
+                SELECT u.role
+                INTO v_role
                 FROM orders o
                 JOIN users u ON u.user_id = o.user_id
                 WHERE o.order_id = NEW.order_id;
 
-                IF v_membership = \'administrator\' THEN
+                IF v_role = \'admin\' THEN
                     NEW.total_price := 0.00;
                     NEW.payment_method := \'ADMIN_TEST_FREE\';
                 END IF;

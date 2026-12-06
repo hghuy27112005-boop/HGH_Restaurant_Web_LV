@@ -106,7 +106,9 @@ const LoginPage = () => {
         }
         const result = await login(loginData.username, loginData.password);
         if (result?.success) {
-            window.location.href = '/';
+            const requested = new URLSearchParams(window.location.search).get('returnTo');
+            const returnTo = requested?.startsWith('/') && !requested.startsWith('//') ? requested : '/';
+            window.location.href = returnTo;
         } else if (result?.code === 'account_locked') {
             setLockedMessage(result.message);
         }
@@ -131,7 +133,9 @@ const LoginPage = () => {
         if (result?.success) {
             setSuccessMessage(i18n.t("Đăng ký thành công! Chuyển hướng về trang chủ...", { ns: 'legacy', keySeparator: false }));
             setTimeout(() => {
-                window.location.href = '/';
+                const requested = new URLSearchParams(window.location.search).get('returnTo');
+                const returnTo = requested?.startsWith('/') && !requested.startsWith('//') ? requested : '/';
+                window.location.href = returnTo;
             }, 1500);
         }
     };

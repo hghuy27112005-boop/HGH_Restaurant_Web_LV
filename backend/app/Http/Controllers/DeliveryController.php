@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use App\Models\Delivery;
 use App\Models\Bill;
+use App\Models\BookingDeliveryTransfer;
 use App\Support\PreferredLanguage;
 
 class DeliveryController extends Controller
@@ -19,13 +20,16 @@ class DeliveryController extends Controller
         $request->validate([
             'address' => 'required|string|max:500',
             'preferred_delivery_time' => 'nullable|date_format:H:i',
+            'portion_count' => 'nullable|integer|min:0|max:1000',
         ]);
 
         try {
             $result = $distanceService->calculateForAddress($request->address);
             $result['schedule'] = Delivery::previewSchedule(
                 (int) $result['duration_minutes'],
-                $request->input('preferred_delivery_time')
+                $request->input('preferred_delivery_time'),
+                null,
+                Delivery::preparationMinutesForPortions((int) $request->input('portion_count', 0))
             );
 
             return response()->json([
@@ -49,6 +53,7 @@ class DeliveryController extends Controller
             'lat' => 'required|numeric|between:-90,90',
             'lng' => 'required|numeric|between:-180,180',
             'preferred_delivery_time' => 'nullable|date_format:H:i',
+            'portion_count' => 'nullable|integer|min:0|max:1000',
         ]);
 
         try {
@@ -59,7 +64,9 @@ class DeliveryController extends Controller
             );
             $result['schedule'] = Delivery::previewSchedule(
                 (int) $result['duration_minutes'],
-                $request->input('preferred_delivery_time')
+                $request->input('preferred_delivery_time'),
+                null,
+                Delivery::preparationMinutesForPortions((int) $request->input('portion_count', 0))
             );
 
             return response()->json([
@@ -82,11 +89,14 @@ class DeliveryController extends Controller
         $request->validate([
             'duration_minutes' => 'required|integer|min:0|max:600',
             'preferred_delivery_time' => 'nullable|date_format:H:i',
+            'portion_count' => 'nullable|integer|min:0|max:1000',
         ]);
 
         $schedule = Delivery::previewSchedule(
             (int) $request->input('duration_minutes'),
-            $request->input('preferred_delivery_time')
+            $request->input('preferred_delivery_time'),
+            null,
+            Delivery::preparationMinutesForPortions((int) $request->input('portion_count', 0))
         );
 
         return response()->json([
@@ -109,11 +119,19 @@ class DeliveryController extends Controller
 
         $order = $delivery->order;
         if (!$order || $order->user_id !== $request->user()->user_id) {
-            return response()->json(['message' => 'Unauthorized'], 403);
+            return response()->json(['message' => PreferredLanguage::fromRequest($request) === 'en' ? 'You are not authorized to access this order.' : 'Bạn không có quyền truy cập đơn hàng này.'], 403);
         }
 
         if ($error = $this->modifyWindowError($delivery)) {
             return response()->json(['message' => $error], 400);
+        }
+
+        $bookingTransfer = $this->acceptedBookingTransfer($delivery);
+        if ($bookingTransfer && array_key_exists('preferred_delivery_time', $validated)
+            && $validated['preferred_delivery_time'] !== $delivery->preferred_delivery_time) {
+            return response()->json(['message' => PreferredLanguage::fromRequest($request) === 'en'
+                ? 'The delivery time for a transferred booking cannot be changed.'
+                : 'Không thể thay đổi giờ giao của đơn đặt bàn đã chuyển sang đặt ship.'], 422);
         }
 
         try {
@@ -126,10 +144,25 @@ class DeliveryController extends Controller
             return response()->json(['code' => 'delivery_route_unavailable', 'message' => $e->getMessage()], 422);
         }
 
-        $result['schedule'] = Delivery::previewEditSchedule(
-            (int) $result['duration_minutes'],
-            $validated['preferred_delivery_time'] ?? null
-        );
+        if ($bookingTransfer) {
+            $shipAt = $delivery->ship_at;
+            $arrivalAt = $shipAt?->copy()->addMinutes((int) $result['duration_minutes']);
+            $result['schedule'] = [
+                'cooking_at' => ($delivery->preparation_estimated_at ?? $delivery->preparation_started_at ?? $delivery->cooking_at)?->toIso8601String(),
+                'ship_at' => $shipAt?->toIso8601String(),
+                'estimated_completion_at' => $arrivalAt?->toIso8601String(),
+                'earliest_arrival_at' => $arrivalAt?->toIso8601String(),
+                'preferred_time_too_early' => false,
+                'estimated_notice' => 'Transferred booking schedule is retained; only the route arrival estimate changes with the address.',
+            ];
+        } else {
+            $result['schedule'] = Delivery::previewEditSchedule(
+                (int) $result['duration_minutes'],
+                $validated['preferred_delivery_time'] ?? null,
+                null,
+                Delivery::preparationMinutesForOrder($order)
+            );
+        }
 
         return response()->json(['data' => $result]);
     }
@@ -137,7 +170,7 @@ class DeliveryController extends Controller
     /**
      * Khách chỉnh sửa đơn ship ĐÃ thanh toán: địa chỉ giao và/hoặc thời điểm muốn nhận hàng (có thể tắt giờ hẹn).
      * Không thanh toán lại, không đổi món, phí ship thu riêng nên không đổi giá đơn. Tiêu hao 1 lượt sửa/tuần.
-     * Điều kiện: đơn scheduled + đã thanh toán + chưa tới giờ nấu (cooking_at).
+     * Điều kiện: đơn chờ duyệt/đã nhận + đã thanh toán + bếp chưa bắt đầu; đơn có hẹn còn khóa theo giờ nấu dự kiến.
      * Chạy trong 1 transaction, thứ tự khóa: user -> dòng ship -> order -> kho. Lỗi ở bước nào thì rollback hết (không mất lượt).
      */
     public function modify(Request $request, Delivery $delivery, \App\Services\DeliveryDistanceService $distanceService)
@@ -151,7 +184,15 @@ class DeliveryController extends Controller
 
         $order = $delivery->order;
         if (!$order || $order->user_id !== $request->user()->user_id) {
-            return response()->json(['message' => 'Unauthorized'], 403);
+            return response()->json(['message' => PreferredLanguage::fromRequest($request) === 'en' ? 'You are not authorized to access this order.' : 'Bạn không có quyền truy cập đơn hàng này.'], 403);
+        }
+
+        $bookingTransfer = $this->acceptedBookingTransfer($delivery);
+        if ($bookingTransfer && array_key_exists('preferred_delivery_time', $validated)
+            && $validated['preferred_delivery_time'] !== $delivery->preferred_delivery_time) {
+            return response()->json(['message' => PreferredLanguage::fromRequest($request) === 'en'
+                ? 'The delivery time for a transferred booking cannot be changed.'
+                : 'Không thể thay đổi giờ giao của đơn đặt bàn đã chuyển sang đặt ship.'], 422);
         }
 
         // Kiểm tra sơ bộ trước khi gọi dịch vụ bản đồ bên ngoài (sẽ kiểm tra lại có khóa dòng trong transaction)
@@ -175,8 +216,9 @@ class DeliveryController extends Controller
         $newAddress = trim($validated['address']);
 
         $now = now();
-        if (Delivery::isPreferredArrivalTooEarlyForEdit($preferredTime, $duration, $now)) {
-            $earliest = Delivery::earliestArrivalForEdit($now, $duration);
+        $prepMinutes = Delivery::preparationMinutesForOrder($order);
+        if (Delivery::isPreferredArrivalTooEarlyForEdit($preferredTime, $duration, $now, $prepMinutes)) {
+            $earliest = Delivery::earliestArrivalForEdit($now, $duration, $prepMinutes);
             return response()->json([
                 'message' => 'Thời điểm giao hàng mong muốn quá sớm. Hàng sớm nhất tới lúc ' . $earliest->format('H:i') . '.',
             ], 422);
@@ -198,6 +240,16 @@ class DeliveryController extends Controller
                 return response()->json(['message' => $error], 400);
             }
 
+            $lockedTransfer = BookingDeliveryTransfer::where('order_id', $locked->order_id)
+                ->where('status', 'accepted')->lockForUpdate()->first();
+            if ($lockedTransfer && array_key_exists('preferred_delivery_time', $validated)
+                && $validated['preferred_delivery_time'] !== $locked->preferred_delivery_time) {
+                DB::rollBack();
+                return response()->json(['message' => PreferredLanguage::fromRequest($request) === 'en'
+                    ? 'The delivery time for a transferred booking cannot be changed.'
+                    : 'Không thể thay đổi giờ giao của đơn đặt bàn đã chuyển sang đặt ship.'], 422);
+            }
+
             if ($blocked = $user->modifyBlockedReason($order->order_id)) {
                 DB::rollBack();
                 return response()->json($blocked, 422);
@@ -212,28 +264,46 @@ class DeliveryController extends Controller
             // Kho: nhả giữ chỗ / trả hàng lên kệ của lịch cũ, cập nhật đơn ship + lịch nấu/giao mới,
             // rồi ghi kho lại theo lịch mới (ngày nấu có thể đổi nếu quá 22:00 thì dời sang sáng hôm sau).
             $lockedOrder = \App\Models\Order::whereKey($order->getKey())->lockForUpdate()->first();
-            \App\Models\Stock::restoreForOrder($lockedOrder);
+            if ($lockedOrder->stock_deducted_at !== null) {
+                DB::rollBack();
+                return response()->json(['message' => 'Bếp đã bắt đầu chuẩn bị, không thể sửa đơn.'], 409);
+            }
+            if (!$lockedTransfer) {
+                \App\Models\Stock::releaseReservationForOrder($lockedOrder, 'delivery_schedule_changed', (int) $user->user_id);
+            }
 
-            $locked->fill([
+            $deliveryChanges = [
                 'address' => $newAddress,
                 'distance_km' => $shippingResult['distance_km'],
                 'estimated_duration_minutes' => $duration,
-                'preferred_delivery_time' => $preferredTime,
-                'shipping_fee' => $shippingResult['shipping_fee'],
                 'destination_lat' => $shippingResult['lat'],
                 'destination_lng' => $shippingResult['lng'],
-            ]);
-            $locked->applyCookingSchedule(now());
+            ];
+            if (!$lockedTransfer) {
+                $deliveryChanges['preferred_delivery_time'] = $preferredTime;
+                $deliveryChanges['shipping_fee'] = $shippingResult['shipping_fee'];
+            }
+            $locked->fill($deliveryChanges);
+            if ($lockedTransfer) {
+                // Preserve the original booking preparation and dispatch windows.
+                if ($locked->ship_at) $locked->estimated_completion_at = $locked->ship_at->copy()->addMinutes($duration);
+            } else {
+                $locked->setRelation('order', $lockedOrder);
+                $locked->applyCookingSchedule(now());
+            }
             $locked->save();
 
-            try {
-                \App\Models\Stock::commitAtPayment($lockedOrder);
-            } catch (\App\Exceptions\StockUnavailableException $e) {
-                DB::rollBack();
-                return response()->json(
-                    \App\Models\Stock::shortagePayload(['status' => 'insufficient', 'out_of_stock' => $e->issues]),
-                    422
-                );
+            if (!$lockedTransfer) {
+                try {
+                    $stockPlan = \App\Models\Stock::planOrder($lockedOrder);
+                    \App\Models\Stock::reserveForOrder($lockedOrder, $stockPlan['date'], (int) $user->user_id);
+                } catch (\App\Exceptions\StockUnavailableException $e) {
+                    DB::rollBack();
+                    return response()->json(
+                        \App\Models\Stock::shortagePayload(['status' => 'insufficient', 'out_of_stock' => $e->issues]),
+                        422
+                    );
+                }
             }
 
             $user->consumeModifyAttempt();
@@ -254,7 +324,7 @@ class DeliveryController extends Controller
     /** Lý do đơn ship không còn sửa được (null = còn sửa được). */
     private function modifyWindowError(Delivery $delivery): ?string
     {
-        if ($delivery->D_payment_status !== 'paid' || $delivery->delivery_status !== 'scheduled') {
+        if ($delivery->D_payment_status !== 'paid' || !in_array($delivery->delivery_status, ['awaiting_review', 'scheduled'], true)) {
             return 'Đơn hàng đang được chuẩn bị hoặc đã kết thúc, không thể chỉnh sửa.';
         }
 
@@ -263,6 +333,12 @@ class DeliveryController extends Controller
         }
 
         return null;
+    }
+
+    private function acceptedBookingTransfer(Delivery $delivery): ?BookingDeliveryTransfer
+    {
+        return BookingDeliveryTransfer::where('order_id', $delivery->order_id)
+            ->where('status', 'accepted')->first();
     }
 
     /** Ưu tiên toạ độ GPS (nếu có) để tính khoảng cách, giống lúc tạo đơn ship (OrderController::store). */
@@ -275,111 +351,4 @@ class DeliveryController extends Controller
         return $service->calculateForAddress($data['address']);
     }
 
-    /**
-     * User cancels delivery paid with Points
-     */
-    public function cancelWithPoints(Request $request, Delivery $delivery)
-    {
-        $user = $request->user();
-        $order = $delivery->order;
-        if (!$order || $order->user_id !== $user->user_id) {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
-
-        if (!in_array($delivery->delivery_status, ['waiting_payment', 'scheduled'])) {
-            return response()->json(['message' => 'Đơn hàng đang được chuẩn bị, không thể hủy'], 400);
-        }
-
-        $bill = Bill::where('order_id', $order->order_id)->first();
-        if (!$bill) {
-            return response()->json(['message' => 'Bill not found'], 404);
-        }
-
-        if ($bill->payment_method !== 'Points') {
-            return response()->json(['message' => 'Đơn hàng này không thanh toán bằng điểm'], 400);
-        }
-
-        DB::beginTransaction();
-        try {
-            // Khóa và đọc lại user từ DB (giống payWithPointsByOrder) để cộng/trừ điểm trên số điểm mới nhất.
-            $user = \App\Models\User::whereKey($user->getKey())->lockForUpdate()->first();
-
-            // Giới hạn hủy đơn theo tuần: reset lười, rồi kiểm tra còn lượt (có tính link VNPay đang chờ của đơn khác).
-            $user->refreshWeeklyAttempts();
-            if ($blocked = $user->cancelBlockedReason($order->order_id)) {
-                DB::rollBack();
-                return response()->json($blocked, 422);
-            }
-
-            // Khóa dòng ship và đọc lại bản mới nhất, rồi kiểm tra lại trạng thái + giờ nấu thật
-            // (job chuyển sang 'preparing' có thể chạy trễ nên không chỉ dựa vào trạng thái).
-            $delivery = Delivery::whereKey($delivery->getKey())->lockForUpdate()->first();
-            if (
-                !$delivery
-                || !in_array($delivery->delivery_status, ['waiting_payment', 'scheduled'])
-                || ($delivery->cooking_at !== null && $delivery->cooking_at->lte(now()))
-            ) {
-                DB::rollBack();
-                return response()->json(['message' => 'Đơn hàng đã tới giờ chuẩn bị, không thể hủy'], 400);
-            }
-
-            // Khóa và đọc lại Order để Stock::restoreForOrder thấy đúng stock_deducted_at mới nhất.
-            $order = \App\Models\Order::whereKey($order->getKey())->lockForUpdate()->first();
-
-            $delivery->delivery_status = 'cancelled';
-            $delivery->D_payment_status = 'refunded';
-            $delivery->save();
-
-            \App\Models\Stock::restoreForOrder($order);
-            
-            // Thu hồi điểm tích lũy/thưởng đã nhận khi thanh toán
-            // Thu hồi đúng số điểm đã ghi nhận lúc thanh toán (undo), không tính lại
-            $pointsRecord = \App\Models\Points::where('bill_id', $bill->bill_id)
-                ->orderBy('created_at')
-                ->first();
-            $pointsToRevoke = $pointsRecord ? (int) $pointsRecord->points_earned : 0;
-
-            // Hoàn điểm đúng bằng số điểm đã bị trừ lúc thanh toán — nếu lúc đó
-            // có áp dụng giảm giá sự kiện (sale_off_total_price), phải hoàn theo
-            // giá đã giảm đó, không phải giá gốc, để tránh user lời điểm khi hủy đơn.
-            $amount = $bill->sale_off_total_price !== null
-                ? (float) $bill->sale_off_total_price
-                : (float) $order->subtotal_price;
-            $refundPoints = (int) floor($amount / 100);
-
-            $user->points = max(0, $user->points - $pointsToRevoke + $refundPoints);
-            $user->cancel_attempts_left = max(0, (int) $user->cancel_attempts_left - 1);
-            $user->updateMembership();
-            $user->save();
-
-            // Revert thống kê: đơn trả bằng điểm lúc thanh toán chỉ cộng số đơn
-            // (không cộng total_spent / total_points) nên chỉ trừ số đơn.
-            $stats = $user->statistics;
-            if ($stats) {
-                $stats->revertOrder('delivery');
-            }
-            
-            if ($refundPoints > 0) {
-                
-                \App\Models\Points::create([
-                    'user_id' => $user->user_id,
-                    'bill_id' => $bill->bill_id,
-                    'points_earned' => $refundPoints, // Positive value means we give back points
-                    'points_redeemed' => 0,
-                    'booking_total_price' => 0,
-                    'delivery_total_price' => 0,
-                ]);
-            }
-            
-            DB::commit();
-            return response()->json([
-                'message' => 'Hủy đơn thành công',
-                'points_refunded' => $refundPoints
-            ]);
-        } catch (\Exception $e) {
-            DB::rollBack();
-            report($e);
-            return response()->json(['code' => 'delivery_request_failed', 'message' => 'Không thể xử lý yêu cầu giao hàng lúc này.'], 500);
-        }
-    }
 }

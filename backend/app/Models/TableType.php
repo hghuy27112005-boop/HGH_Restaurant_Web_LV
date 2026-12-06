@@ -13,11 +13,14 @@ class TableType extends Model
 
     protected $fillable = [
         'table_type_name',
+        'table_type_name_en',
         'capacity',
+        'is_default',
     ];
 
     protected $casts = [
         'capacity' => 'integer',
+        'is_default' => 'boolean',
     ];
 
     // ============================================

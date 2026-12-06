@@ -360,7 +360,7 @@ class DishProposalController extends Controller
             ->orderByDesc('votes')->orderBy('p.id')->limit(5)->get();
         foreach($rows as $row)$row->image_url=request()->getSchemeAndHttpHost().'/'.ltrim($row->image_url,'/');
         $cycle=DB::table('dish_proposal_cycles')->where('cycle_key',$key)->first();
-        $claimable=DB::table('admin_dish_suggestions')->whereNull('dish_id')->whereNull('award_paid_at')->orderBy('cycle_key')->first();
+        $claimable=DB::table('admin_dish_suggestions')->whereNull('dish_id')->orderBy('cycle_key')->first();
         return response()->json(['data'=>$rows,'finalized'=>(bool)($cycle?->finalized_at),'status'=>$cycle->status??'open','cycle_key'=>$key,'claimable'=>(bool)$claimable,'claim_cycle_key'=>$claimable->cycle_key??null]);
     }
 
@@ -396,13 +396,6 @@ class DishProposalController extends Controller
             $s=DB::table('admin_dish_suggestions')->where('cycle_key',$cycle->cycle_key)->first();
             if(!$s)return response()->json(['code'=>'winner_unavailable','message'=>'Không tìm thấy món thắng của đợt bình chọn.'],409);
             $suggestionId = $s->id;
-            DB::transaction(function () use ($s): void {
-                $locked=DB::table('admin_dish_suggestions')->where('id',$s->id)->lockForUpdate()->first();
-                if ($locked->award_paid_at) return;
-                $winner = User::whereKey($locked->proposer_user_id)->lockForUpdate()->first();
-                $winner?->incrementPoints(3000);
-                DB::table('admin_dish_suggestions')->where('id', $s->id)->update(['award_paid_at' => now()]);
-            });
         }
 
         $this->notifyMonthlyVoteResult($cycle);
@@ -438,7 +431,7 @@ class DishProposalController extends Controller
     }
 
     public function adminIndex(){
-        $rows=DB::table('admin_dish_suggestions as s')->leftJoin('users as u','u.user_id','=','s.proposer_user_id')->leftJoin('dish_types as t','t.type_id','=','s.type_id')->where('s.status','pending')->whereNotNull('s.award_paid_at')->select('s.*','u.username','t.type_name')->orderByDesc('s.vote_count')->get();
+        $rows=DB::table('admin_dish_suggestions as s')->leftJoin('users as u','u.user_id','=','s.proposer_user_id')->leftJoin('dish_types as t','t.type_id','=','s.type_id')->where('s.status','pending')->select('s.*','u.username','t.type_name')->orderByDesc('s.vote_count')->get();
         if ($rows->isNotEmpty()) {
             $catalog = Ingredient::query()->withExists(['dishRules', 'stocks'])->get();
             $dishes = app(DishController::class);
@@ -469,7 +462,7 @@ class DishProposalController extends Controller
     {
         $request->validate(['decision' => 'required|in:reject']);
         $updated = DB::table('admin_dish_suggestions')->where('id', $id)->where('status', 'pending')
-            ->whereNull('dish_id')->whereNotNull('award_paid_at')->update(['status' => 'rejected', 'reviewed_at' => now()]);
+            ->whereNull('dish_id')->update(['status' => 'rejected', 'reviewed_at' => now()]);
         abort_unless($updated, 404);
 
         return response()->json(['success' => true]);

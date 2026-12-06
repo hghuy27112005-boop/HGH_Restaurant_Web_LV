@@ -28,7 +28,7 @@ class DishProposalVotesSeeder extends Seeder
             $voters = DB::table('users')->whereIn('username', $usernames)->where('role', 'user')
                 ->orderBy('user_id')->lockForUpdate()->get(['user_id', 'username', 'tele_number']);
             if ($voters->count() !== count($usernames) || $voters->pluck('username')->unique()->count() !== count($usernames)) {
-                throw new RuntimeException('Expected user101-user200 and the Bronze, Silver, Gold and Platinum demo accounts.');
+                throw new RuntimeException('Expected user101-user200 and the four demo proposal accounts.');
             }
 
             $seededProposals = DB::table('dish_proposals')->where('cycle_key', $cycleKey)
@@ -112,6 +112,6 @@ class DishProposalVotesSeeder extends Seeder
         }
         if ($newUsers) DB::table('users')->insert($newUsers);
 
-        return [...$usernames, 'Bronze', 'Silver', 'Gold', 'Platinum'];
+        return [...$usernames, 'DemoVoter01', 'DemoVoter02', 'DemoVoter03', 'DemoVoter04'];
     }
 }

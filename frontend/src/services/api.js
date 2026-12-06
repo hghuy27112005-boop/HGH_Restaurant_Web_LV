@@ -30,7 +30,6 @@ const API_ERROR_KEYS = {
     rate_limited: 'apiErrors.serverError',
     admin_forbidden: 'apiErrors.serverError',
     recipe_preview_unavailable: 'adminDish.aiUnavailable',
-    ingredient_options_unavailable: 'recipeEditing.optionsUnavailable',
     avatar_invalid_image: 'avatarReview.invalidImage',
     avatar_image_rejected: 'avatarReview.rejected',
     avatar_review_unavailable: 'avatarReview.unavailable',
@@ -56,9 +55,7 @@ axiosInstance.interceptors.response.use(
         const url = error.config?.url || '';
         const isAuthForm = url.includes('/login') || url.includes('/register');
         const errorCode = error.response?.data?.code;
-        const translationKey = errorCode === 'recipe_preview_unavailable' && url.includes('/dish-customizations/')
-            ? 'recipeEditing.previewUnavailable'
-            : API_ERROR_KEYS[errorCode];
+        const translationKey = API_ERROR_KEYS[errorCode];
         if (translationKey && error.response?.data && typeof error.response.data === 'object') {
             error.response.data.message = i18n.t(translationKey);
         } else if (error.response?.data && typeof error.response.data === 'object') {
@@ -115,7 +112,7 @@ export const userAPI = {
 };
 
 export const notificationAPI = {
-    getAll: () => axiosInstance.get('/notifications'),
+    getAll: (params) => axiosInstance.get('/notifications', { params }),
     markRead: (id) => axiosInstance.patch(`/notifications/${id}/read`),
     markAllRead: () => axiosInstance.post('/notifications/read-all'),
     getPreferences: () => axiosInstance.get('/notification-preferences'),
@@ -150,8 +147,20 @@ export const orderAPI = {
 
 // Deliveries API
 export const deliveryAPI = {
-    cancelWithPoints: (id) =>
-        axiosInstance.post(`/deliveries/${id}/cancel-points`),
+    reportNotReceived: (id) => axiosInstance.post(`/deliveries/${id}/report-not-received`),
+    confirmReceived: (id) => axiosInstance.post(`/deliveries/${id}/confirm-received`),
+    getAssigned: () => axiosInstance.get('/courier/deliveries'),
+};
+
+export const refundAPI = {
+    mine: () => axiosInstance.get('/refunds'),
+    request: (orderId, data = {}) => axiosInstance.post(`/orders/${orderId}/refund-request`, data),
+    confirmReceived: (refundId) => axiosInstance.post(`/refunds/${refundId}/received`),
+};
+
+export const bookingDeliveryTransferAPI = {
+    request: (data) => axiosInstance.post('/booking-delivery-transfers', data),
+    review: (id, data) => axiosInstance.post(`/booking-delivery-transfers/${id}/review`, data),
 };
 
 // Dishes API (public - chỉ trả về món đang bán, is_active = true)
@@ -163,22 +172,14 @@ export const dishAPI = {
     getDishTypes: () => axiosInstance.get('/dish-types'),
 };
 
-export const dishCustomizationAPI = {
-    getAll: () => axiosInstance.get('/dish-customizations'),
-    getByDish: (dishId) => axiosInstance.get(`/dish-customizations/${dishId}`),
-    getOptions: (dishId, templateKey, selection = {}) => axiosInstance.get(`/dish-customizations/${dishId}/options`, { params: { ...selection, template_key: templateKey || undefined } }),
-    save: (dishId, data) => axiosInstance.put(`/dish-customizations/${dishId}`, data),
-    remove: (dishId, customizationId) => axiosInstance.delete(`/dish-customizations/${dishId}/${customizationId}`),
-    preview: (dishId, data) => axiosInstance.post(`/dish-customizations/${dishId}/preview`, data),
-};
-
 // Recommendations API (one to three currently available favorite dishes)
 export const recommendationAPI = {
     getRecommendations: (favoriteDishIds) => axiosInstance.post('/recommendations', { favorite_dish_ids: favoriteDishIds }),
 };
 
-// Dish ratings and community recipes
+// Dish ratings
 export const ratingAPI = {
+    getMonthlyDishes: () => axiosInstance.get('/ratings/eligible-dishes'),
     getByDish: (id, page = 1) => axiosInstance.get(`/ratings/dish/${id}`, { params: { page } }),
     submit: (data) => axiosInstance.post('/ratings', data),
 };
@@ -196,6 +197,10 @@ export const promotionAPI = {
     getActive: () => axiosInstance.get('/sale-off-events', { params: { active_only: 1 } }),
 };
 
+export const publicTableAvailabilityAPI = {
+    getOccupied: (data) => axiosInstance.post('/booking-tables/availability', data),
+};
+
 // Admin - Sale Off Events API
 export const adminSaleOffAPI = {
     getAll: (filters = {}) => axiosInstance.get('/admin/sale-off-events', { params: filters }),
@@ -211,15 +216,16 @@ export const cartAPI = {
 
 // Shipping preview API (public)
 export const shippingAPI = {
-    preview: (address, preferredTime = null) => axiosInstance.post('/deliveries/preview-shipping', { address, preferred_delivery_time: preferredTime }),
-    previewByCoordinates: (lat, lng, preferredTime = null) => axiosInstance.post('/deliveries/preview-shipping-by-coordinates', { lat, lng, preferred_delivery_time: preferredTime }),
-    previewSchedule: (durationMinutes, preferredTime = null) => axiosInstance.post('/deliveries/preview-schedule', { duration_minutes: durationMinutes, preferred_delivery_time: preferredTime }),
+    preview: (address, preferredTime = null, portionCount = 0) => axiosInstance.post('/deliveries/preview-shipping', { address, preferred_delivery_time: preferredTime, portion_count: portionCount }),
+    previewByCoordinates: (lat, lng, preferredTime = null, portionCount = 0) => axiosInstance.post('/deliveries/preview-shipping-by-coordinates', { lat, lng, preferred_delivery_time: preferredTime, portion_count: portionCount }),
+    previewSchedule: (durationMinutes, preferredTime = null, portionCount = 0) => axiosInstance.post('/deliveries/preview-schedule', { duration_minutes: durationMinutes, preferred_delivery_time: preferredTime, portion_count: portionCount }),
 };
 
 // Admin APIs
 export const adminAPI = {
     dashboard: {
         summary: () => axiosInstance.get('/admin/dashboard/summary'),
+        financialSummary: () => axiosInstance.get('/admin/dashboard/financial-summary'),
         daily: (filters = {}) => axiosInstance.get('/admin/dashboard/daily', { params: filters }),
         monthly: (filters = {}) => axiosInstance.get('/admin/dashboard/monthly', { params: filters }),
         topMonths: (filters = {}) => axiosInstance.get('/admin/dashboard/top-months', { params: filters }),
@@ -239,16 +245,32 @@ export const adminAPI = {
             axiosInstance.get('/admin/bookings', { params: filters }),
         getStats: (filters = {}) =>
             axiosInstance.get('/admin/bookings/stats', { params: filters }),
+        workflow: (id, action, extra = {}) => axiosInstance.post(`/admin/bookings/${id}/workflow`, { action, ...extra }),
+        reviewTransfer: (id, action, reason = undefined) => axiosInstance.post(`/booking-delivery-transfers/${id}/review`, { action, reason }),
+        transferQueue: () => axiosInstance.get('/admin/booking-delivery-transfers'),
     },
     deliveries: {
         getAll: (filters = {}) =>
             axiosInstance.get('/admin/deliveries', { params: filters }),
         getStats: (filters = {}) =>
             axiosInstance.get('/admin/deliveries/stats', { params: filters }),
+        getReceiptResult: (id) => axiosInstance.get(`/admin/deliveries/${id}/receipt-result`),
+        workflow: (id, action, extra = {}) => axiosInstance.post(`/admin/deliveries/${id}/workflow`, { action, ...extra }),
+    },
+    refunds: {
+        getAll: (filters = {}) => axiosInstance.get('/admin/refunds', { params: filters }),
+        processing: (id) => axiosInstance.post(`/admin/refunds/${id}/processing`),
+        complete: (id) => axiosInstance.post(`/admin/refunds/${id}/complete`),
+        fail: (id, failureReason) => axiosInstance.post(`/admin/refunds/${id}/fail`, { failure_reason: failureReason }),
     },
     dishes: {
         // Lấy TOÀN BỘ món (kể cả đã ẩn) - chỉ dùng cho trang quản lý admin
         getAll: () => axiosInstance.get('/admin/dishes'),
+        saveRecipeDraft: (data) => axiosInstance.post('/admin/dish-recipe-drafts', data, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+        }),
+        latestRecipeDraft: (id) => axiosInstance.get(`/admin/dishes/${id}/recipe-drafts/latest`),
+        publishRecipeDraft: (id, version) => axiosInstance.post(`/admin/dishes/${id}/recipe-drafts/${version}/publish`),
         analyzeIngredients: (formData) =>
             axiosInstance.post('/admin/dishes/analyze-ingredients', formData, {
                 headers: { 'Content-Type': 'multipart/form-data' },
@@ -299,6 +321,9 @@ export const adminAPI = {
             axiosInstance.post(`/admin/users/${id}/send-lock-mail`),
         sendUnlockMail: (id) =>
             axiosInstance.post(`/admin/users/${id}/send-unlock-mail`),
+        updateOrderTaskPermissions: (id, permissions) =>
+            axiosInstance.put(`/admin/users/${id}/order-task-permissions`, { permissions }),
+        getOrderCouriers: () => axiosInstance.get('/admin/order-task-couriers'),
     },
 };
 
@@ -311,7 +336,6 @@ export const billService = {
 
 export const orderService = {
     storeOrder: (data) => orderAPI.create(data),
-    payWithPoints: (orderId, data = {}) => axiosInstance.post(`/orders/${orderId}/pay-with-points`, data),
     deleteOrder: (orderId) => orderAPI.delete(orderId),
 };
 
@@ -319,36 +343,25 @@ export const bookingService = {
     getBookings: () => myBillsAPI.getAll({ order_type: 'booking_table' }),
     checkOverlap: (data) => axiosInstance.post('/booking-tables/check-overlap', data),
     getOccupiedTables: (data) => axiosInstance.post('/booking-tables/occupied', data),
-    cancelWithPoints: (orderId) => axiosInstance.post('/booking-tables/cancel-points', { order_id: orderId }),
     modifyBooking: (data) => axiosInstance.post('/booking-tables/modify', data),
+    presence: (orderId, action) => axiosInstance.post(`/booking-tables/${orderId}/presence`, { action }),
 };
 
 export const deliveryService = {
     getDeliveries: () => myBillsAPI.getAll({ order_type: 'delivery' }),
-    cancelDelivery: (id) => deliveryAPI.cancelWithPoints(id),
     previewModify: (id, data) => axiosInstance.post(`/deliveries/${id}/preview-modify`, data),
     modifyDelivery: (id, data) => axiosInstance.post(`/deliveries/${id}/modify`, data),
 };
 
 export const vnpayAPI = {
     createPaymentUrl: (data) => axiosInstance.post('/vnpay/create-payment-url', data),
-    createRefundUrl: (data) => axiosInstance.post('/vnpay/create-refund-url', data),
 };
 
 export const vnpayService = {
     createPaymentUrl: (data) => vnpayAPI.createPaymentUrl(data),
-    createRefundUrl: (data) => vnpayAPI.createRefundUrl(data),
 };
 
 export default axiosInstance;
-
-export const communityRecipeAPI = {
-    list: id => axiosInstance.get(`/community-recipes/${id}`),
-    share: (id, customization_id) => axiosInstance.post(`/community-recipes/${id}`, { customization_id }),
-    like: id => axiosInstance.post(`/community-recipes/${id}/like`),
-    comment: (id, comment) => axiosInstance.post(`/community-recipes/${id}/comments`, { comment }),
-    save: id => axiosInstance.post(`/community-recipes/${id}/save`),
-};
 
 export const dishProposalAPI = {
     list: () => axiosInstance.get('/dish-proposals'),
@@ -371,4 +384,33 @@ export const adminDishSuggestionAPI = {
     decide: (id, data) => axiosInstance.post(`/admin/dish-suggestions/${id}/decision`, data),
     leaders: () => axiosInstance.get('/admin/dashboard/dish-proposal-votes'),
     claimWinner: () => axiosInstance.post('/admin/dashboard/dish-proposal-votes/claim-winner'),
+};
+
+export const restaurantAPI = {
+    get: () => axiosInstance.get('/restaurant-gallery'),
+    getPublicSpace: () => axiosInstance.get('/restaurant-gallery/space'),
+    createType: (data) => axiosInstance.post('/admin/restaurant/table-types', data, { headers: { 'Content-Type': 'multipart/form-data' } }),
+    updateType: (id, data) => {
+        data.set('_method', 'PUT');
+        return axiosInstance.post(`/admin/restaurant/table-types/${id}`, data, { headers: { 'Content-Type': 'multipart/form-data' } });
+    },
+    deleteType: (id) => axiosInstance.delete(`/admin/restaurant/table-types/${id}`),
+    createTable: (data) => axiosInstance.post('/admin/restaurant/tables', data),
+    updateTable: (number, data) => axiosInstance.put(`/admin/restaurant/tables/${number}`, data),
+    updateZone: (floor, zone, data) => axiosInstance.put(`/admin/restaurant/table-zones/${floor}/${encodeURIComponent(zone)}`, data),
+    deactivateTables: (table_numbers) => axiosInstance.delete('/admin/restaurant/tables', { data: { table_numbers } }),
+    upload: (data) => axiosInstance.post('/admin/restaurant/photos', data, { headers: { 'Content-Type': 'multipart/form-data' } }),
+    updatePhoto: (id, data) => {
+        if (data instanceof FormData) {
+            data.set('_method', 'PUT');
+            return axiosInstance.post(`/admin/restaurant/photos/${id}`, data, { headers: { 'Content-Type': 'multipart/form-data' } });
+        }
+        return axiosInstance.put(`/admin/restaurant/photos/${id}`, data);
+    },
+    deletePhoto: (id) => axiosInstance.delete(`/admin/restaurant/photos/${id}`),
+};
+
+export const seatingAPI = {
+    review: (data, config) => axiosInstance.post('/booking-tables/seating/review', data, config),
+    suggest: (data) => axiosInstance.post('/booking-tables/seating/suggestions', data),
 };

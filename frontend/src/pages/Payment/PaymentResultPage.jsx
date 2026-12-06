@@ -195,10 +195,6 @@ const PaymentResultPage = () => {
                                                                 {i18n.t('pricing.selectedPortion', { portion: i18n.t(`pricing.portion${item.price_tier === 'low' ? 'Low' : item.price_tier === 'high' ? 'High' : 'Standard'}`) })}
                                                             </div>
                                                         )}
-                                                        {item.customization_name && (
-                                                            <div className="mt-1 text-xs text-gray-500">{i18n.t("Công thức thay thế:", { ns: 'legacy', keySeparator: false }) + " "}{item.customization_name}
-                                                            </div>
-                                                        )}
                                                     </td>
                                                     <td className="py-2 px-3 text-center border border-gray-300">{item.quantity}</td>
                                                     <td className="py-2 px-3 text-right font-bold text-red-600 border border-gray-300">
@@ -225,13 +221,6 @@ const PaymentResultPage = () => {
                                                     <td colSpan={2} className="py-2 px-3 font-bold border border-gray-300 text-orange-500">{i18n.t("Giảm giá VNPay:", { ns: 'legacy', keySeparator: false })}</td>
                                                     <td className="py-2 px-3 text-right font-bold text-orange-500 border border-gray-300">
                                                         -{formatCurrency(Number((result.bill.subtotal_price || 0) - (result.bill.total_price || 0)))}</td>
-                                                </tr>
-                                            )}
-                                            {result.bill.payment_method === 'Points' && (
-                                                <tr>
-                                                    <td colSpan={2} className="py-2 px-3 font-bold border border-gray-300 text-green-600">{i18n.t("Đã thanh toán bằng điểm:", { ns: 'legacy', keySeparator: false })}</td>
-                                                    <td className="py-2 px-3 text-right font-bold text-green-600 border border-gray-300">
-                                                        -{Math.floor((result.bill.sale_off_total_price ?? result.bill.subtotal_price) / 100).toLocaleString('vi-VN')}{" " + i18n.t("điểm", { ns: 'legacy', keySeparator: false }) + " "}</td>
                                                 </tr>
                                             )}
                                             <tr>

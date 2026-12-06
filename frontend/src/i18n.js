@@ -52,6 +52,8 @@ i18n
         load: 'languageOnly',
         lng: getInitialLanguage(),
         fallbackLng: 'vi',
+        // Namespaces are passed via `ns`; colons in labels and times are literal.
+        nsSeparator: false,
         interpolation: { escapeValue: false },
         returnNull: false,
         react: { useSuspense: false },

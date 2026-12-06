@@ -15,8 +15,8 @@ class Admin_DashboardController extends Controller
 
     /**
      * Query gốc: bill của các đơn ĐÃ HOÀN THÀNH (completed).
-     * - metric 'revenue': chỉ bill thanh toán bằng VNPay (đây mới là tiền thật thu về).
-     * - metric 'orders' : mọi bill đã thanh toán (VNPay + điểm), trừ đơn admin test.
+     * - metric 'revenue': confirmed VNPay collections, excluding refunded orders.
+     * - metric 'orders': đơn đã hoàn tất và có marker xác nhận thanh toán, trừ đơn admin test.
      * Dùng EXISTS thay vì join để đơn nhiều bàn không bị nhân dòng.
      */
     private function completedBillsQuery(string $metric)
@@ -42,6 +42,25 @@ class Admin_DashboardController extends Controller
                         });
                 });
             });
+
+        $q->whereNotExists(function ($refund) {
+            $refund->select(DB::raw(1))->from('refund_requests')
+                ->whereColumn('refund_requests.order_id', 'bills.order_id')
+                ->whereIn('refund_requests.status', ['refunded', 'refund_received']);
+        });
+        $q->whereNotExists(function ($pending) {
+            $pending->select(DB::raw(1))->from('booking_tables')
+                ->whereColumn('booking_tables.order_id', 'bills.order_id')
+                ->whereIn('booking_tables.B_payment_status', ['refund_pending', 'refunded']);
+        })->whereNotExists(function ($pending) {
+            $pending->select(DB::raw(1))->from('deliveries')
+                ->whereColumn('deliveries.order_id', 'bills.order_id')
+                ->whereIn('deliveries.D_payment_status', ['refund_pending', 'refunded']);
+        });
+
+        // All dashboard order metrics use the same confirmed-payment boundary.
+        // A payment attempt/reference alone is not proof that funds were received.
+        $q->whereNotNull('bills.payment_confirmed_at');
 
         if ($metric === 'revenue') {
             $q->where('bills.payment_method', 'vnpay');
@@ -108,7 +127,7 @@ class Admin_DashboardController extends Controller
     }
 
     // =========================================================================
-    // 4 thẻ số liệu đầu trang (từ đầu năm hiện tại đến nay, không theo bộ lọc nào)
+    // Four headline cards: completed orders/revenue year-to-date.
     // =========================================================================
     public function summary()
     {
@@ -126,6 +145,38 @@ class Admin_DashboardController extends Controller
                 'total_orders' => (int) $ord->total,
             ],
         ]);
+    }
+
+    /** All-time confirmed VNPay collections, completed refunds, and net order revenue. */
+    public function financialSummary()
+    {
+        $vnpayGross = (float) DB::table('bills')->where('payment_method', 'vnpay')
+            ->whereNotNull('payment_confirmed_at')->sum('total_price');
+        $vnpayRefunded = (float) DB::table('refund_requests')
+            ->where('refund_method', 'vnpay')->whereIn('status', ['refunded', 'refund_received'])->sum('amount');
+        $netOrderRevenue = (float) DB::table('bills')
+            ->where('payment_method', 'vnpay')
+            ->whereNotNull('payment_confirmed_at')
+            ->whereNotExists(function ($refund) {
+                $refund->select(DB::raw(1))->from('refund_requests')
+                    ->whereColumn('refund_requests.order_id', 'bills.order_id')
+                    ->whereIn('refund_requests.status', ['refunded', 'refund_received']);
+            })->whereNotExists(function ($pending) {
+                $pending->select(DB::raw(1))->from('booking_tables')
+                    ->whereColumn('booking_tables.order_id', 'bills.order_id')
+                    ->whereIn('booking_tables.B_payment_status', ['refund_pending', 'refunded']);
+            })->whereNotExists(function ($pending) {
+                $pending->select(DB::raw(1))->from('deliveries')
+                    ->whereColumn('deliveries.order_id', 'bills.order_id')
+                    ->whereIn('deliveries.D_payment_status', ['refund_pending', 'refunded']);
+            })->sum('total_price');
+
+        return response()->json(['data' => [
+            'vnpay_gross_collected' => $vnpayGross,
+            'vnpay_refunds_completed' => $vnpayRefunded,
+            'net_order_revenue' => $netOrderRevenue,
+            'vnpay_refund_api_integrated' => false,
+        ]]);
     }
 
     // =========================================================================
@@ -244,7 +295,7 @@ class Admin_DashboardController extends Controller
 
     /**
      * Dòng bán hàng theo món: order_items của các đơn completed (không tính admin test).
-     * Số phần = mọi đơn; doanh thu = chỉ đơn VNPay, đã trừ giảm giá sự kiện.
+     * Số phần và doanh thu gồm các đơn hoàn tất, đã xác nhận thanh toán qua VNPay.
      */
     private function dishSalesQuery()
     {
@@ -450,8 +501,24 @@ class Admin_DashboardController extends Controller
                 $s->select(DB::raw(1))
                     ->from('bills')
                     ->whereColumn('bills.order_id', $table . '.order_id')
+                    ->whereNotNull('bills.payment_confirmed_at')
                     ->whereNotNull('bills.payment_method')
-                    ->where('bills.payment_method', '<>', 'ADMIN_TEST_FREE');
+                    ->where('bills.payment_method', '<>', 'ADMIN_TEST_FREE')
+                    ->whereNotExists(function ($refund) {
+                        $refund->select(DB::raw(1))->from('refund_requests')
+                            ->whereColumn('refund_requests.order_id', 'bills.order_id')
+                            ->whereIn('refund_requests.status', ['refunded', 'refund_received']);
+                    })
+                    ->whereNotExists(function ($pending) use ($table) {
+                        $pending->select(DB::raw(1))->from('booking_tables')
+                            ->whereColumn('booking_tables.order_id', $table . '.order_id')
+                            ->whereIn('booking_tables.B_payment_status', ['refund_pending', 'refunded']);
+                    })
+                    ->whereNotExists(function ($pending) use ($table) {
+                        $pending->select(DB::raw(1))->from('deliveries')
+                            ->whereColumn('deliveries.order_id', $table . '.order_id')
+                            ->whereIn('deliveries.D_payment_status', ['refund_pending', 'refunded']);
+                    });
             };
         };
 
@@ -531,7 +598,7 @@ class Admin_DashboardController extends Controller
         $rows = $this->completedBillsQuery('revenue')
             ->join('users', 'orders.user_id', '=', 'users.user_id')
             ->whereBetween('bills.created_at', [$start, $end])
-            ->groupBy('users.user_id', 'users.username', 'users.email', 'users.tele_number', 'users.membership')
+            ->groupBy('users.user_id', 'users.username', 'users.email', 'users.tele_number')
             ->havingRaw('SUM(bills.total_price) > 0')
             ->orderByDesc(DB::raw('SUM(bills.total_price)'))
             ->orderBy('users.user_id')
@@ -541,7 +608,6 @@ class Admin_DashboardController extends Controller
                 'users.username',
                 'users.email',
                 'users.tele_number',
-                'users.membership',
                 DB::raw('SUM(bills.total_price) as spent'),
             ])
             ->map(fn ($r) => [
@@ -549,7 +615,6 @@ class Admin_DashboardController extends Controller
                 'username' => $r->username,
                 'email' => $r->email,
                 'phone' => $r->tele_number,
-                'membership' => $r->membership,
                 'spent' => (float) $r->spent,
             ])
             ->values();
@@ -559,7 +624,7 @@ class Admin_DashboardController extends Controller
 
     // =========================================================================
     // TOP 10 NGÀY LỄ / SỰ KIỆN (theo sale_off_events của năm chọn)
-    // Doanh thu: VNPay + completed. Số đơn: mọi đơn completed (trừ admin test).
+    // Revenue uses confirmed VNPay orders; count covers completed paid orders.
     // GET admin/dashboard/holidays?year=
     // =========================================================================
     public function holidays(Request $request)

@@ -1,13 +1,18 @@
+import SeatingSelection from '../../components/SeatingSelection';
+import { SeatingSummary, defaultSeatingPreferences } from '../../components/SeatingPicker';
+import { selectionDetails } from '../../utils/seating';
+import { useRestaurantGallery } from '../../components/RestaurantGallery';
 import { formatCurrency } from '../../utils/formatCurrency.js';
 import React, { useState, useEffect } from 'react';
-import { bookingService, billService, vnpayService, extractListData, userAPI, orderService, serverTimeAPI, promotionAPI } from '../../services/api';
+import { bookingService, billService, vnpayService, extractListData, userAPI, orderService, serverTimeAPI, promotionAPI, seatingAPI, refundAPI, bookingDeliveryTransferAPI, shippingAPI } from '../../services/api';
 import { Loading, ErrorMessage, Card, Badge, EmptyState, Modal } from '../../components/Shared';
 import { useAuthContext } from '../../context/AuthContext';
 import IngredientLimitModal from '../../components/IngredientLimitModal';
 import { translateIngredients } from '../Menu/DishDetailPage';
 import { getCartKey, getSessionKey, hydrateLegacyCartNames } from '../../utils/cartStorage';
+import { earliestBookingArrivalForDate, preparationMinutesForPortions } from '../../utils/orderSchedule';
 import EditBookingModal from './EditBookingModal';
-import { getTableSelectionLimitMessage, getModifySuccessMessage } from '../../i18nMessageFormatters';
+import { getModifySuccessMessage } from '../../i18nMessageFormatters';
 import { translateDishName } from '../../dishTranslations';
 import i18n from '../../i18n';
 
@@ -17,19 +22,36 @@ const MAX_ITEM_QUANTITY = 50; // giới hạn số lượng mỗi dòng trong gi
 // Trạng thái đơn đặt bàn (khớp enum booking_status ở backend)
 const BOOKING_STATUS_INFO = {
     waiting_info: { get label() { return i18n.t("⏳ Chờ thanh toán", { ns: 'legacy', keySeparator: false }); }, variant: 'warning' },
-    scheduled: { get label() { return i18n.t("📅 Đã lên lịch", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
+    awaiting_review: { get label() { return i18n.t("Chờ nhà hàng xác nhận", { ns: 'legacy', keySeparator: false }); }, variant: 'warning' },
+    confirmed: { get label() { return i18n.t("Đã nhận đơn", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
+    scheduled: { get label() { return i18n.t('orders.status.booking.confirmed'); }, variant: 'info' },
     preparing: { get label() { return i18n.t("🍳 Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
     completed: { get label() { return i18n.t("✓ Đã hoàn thành", { ns: 'legacy', keySeparator: false }); }, variant: 'success' },
+    guest_arrived: { get label() { return i18n.t('orders.status.booking.guest_arrived'); }, variant: 'success' },
+    served: { get label() { return i18n.t('orders.status.booking.served'); }, variant: 'success' },
+    guest_left: { get label() { return i18n.t('orders.status.booking.guest_left'); }, variant: 'info' },
+    no_show: { get label() { return i18n.t("Khách bỏ đơn", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
+    compensated: { get label() { return i18n.t('orders.status.booking.compensated'); }, variant: 'danger' },
+    transfer_requested: { get label() { return i18n.t('orders.status.booking.transfer_requested'); }, variant: 'warning' },
+    rejected: { get label() { return i18n.t("Đã từ chối", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
     cancelled: { get label() { return i18n.t("✕ Đã hủy", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
 };
 
 const BOOKING_STATUS_FILTERS = [
     { id: 'all', get label() { return i18n.t("Tất cả", { ns: 'legacy', keySeparator: false }); } },
     // Không có nút "Chờ thanh toán": đơn chưa thanh toán chưa có Bill nên không hiện ở danh sách của khách.
-    { id: 'scheduled', get label() { return i18n.t("Đã lên lịch", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'preparing', get label() { return i18n.t("Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'completed', get label() { return i18n.t("Đã hoàn thành", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'cancelled', get label() { return i18n.t("Đã hủy", { ns: 'legacy', keySeparator: false }); } },
+    { id: 'awaiting_review', get label() { return i18n.t("Chờ nhà hàng xác nhận", { ns: 'legacy', keySeparator: false }); } },
+    { id: 'confirmed', get label() { return i18n.t("Đã nhận đơn", { ns: 'legacy', keySeparator: false }); } },
+    { id: 'preparing', get label() { return i18n.t('orders.status.booking.preparing'); } },
+    { id: 'preorder_ready', get label() { return i18n.t('orders.status.booking.preorder_ready'); } },
+    { id: 'guest_arrived', get label() { return i18n.t('orders.status.booking.guest_arrived'); } },
+    { id: 'served', get label() { return i18n.t('orders.status.booking.served'); } },
+    { id: 'no_show', get label() { return i18n.t('orders.status.booking.no_show'); } },
+    { id: 'compensated', get label() { return i18n.t('orders.status.booking.compensated'); } },
+    { id: 'transfer_requested', get label() { return i18n.t('orders.status.booking.transfer_requested'); } },
+    { id: 'completed', get label() { return i18n.t('orders.status.booking.completed'); } },
+    { id: 'rejected', get label() { return i18n.t('orders.status.booking.rejected'); } },
+    { id: 'cancelled', get label() { return i18n.t('orders.status.booking.cancelled'); } },
 ];
 
 const getTodayDateKey = () => {
@@ -38,6 +60,7 @@ const getTodayDateKey = () => {
 };
 
 const BookingsPage = () => {
+    const restaurantGallery = useRestaurantGallery();
     const [bookings, setBookings] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
@@ -46,8 +69,9 @@ const BookingsPage = () => {
     const [bookingCart, setBookingCart] = useState([]);
 
     const [wizardStep, setWizardStep] = useState(1);
+    const [bookingScheduleLocked, setBookingScheduleLocked] = useState(false);
 
-    // Payment locking: null | 'vnpay' | 'points'
+    // Checkout uses VNPay only.
     const [payingWith, setPayingWith] = useState(null);
     const [createdOrderId, setCreatedOrderId] = useState(null);
     const [createdBillId, setCreatedBillId] = useState(null);
@@ -55,14 +79,8 @@ const BookingsPage = () => {
     const [bookingConfirmModalStep, setBookingConfirmModalStep] = useState(1);
     const [bookingConfirming, setBookingConfirming] = useState(false);
     const [bookingConfirmError, setBookingConfirmError] = useState(null);
-    const [bookingErrorCountdown, setBookingErrorCountdown] = useState(null); // null = không đếm; 5→1 = đang đếm
 
-    // Points Payment states
     const { user, fetchUser } = useAuthContext();
-    const [pointsModalType, setPointsModalType] = useState(null); // 'insufficient' | 'confirm' | null
-    const [pointsNeeded, setPointsNeeded] = useState(0);
-    const [currentPoints, setCurrentPoints] = useState(0);
-    const [pointsErrorMessage, setPointsErrorMessage] = useState(null); // lỗi thanh toán bằng điểm (hiện trong modal, không tự ẩn)
     const [ingredientError, setIngredientError] = useState(null);
     const [stockError, setStockError] = useState(null);
     const [searchBillId, setSearchBillId] = useState('');
@@ -71,6 +89,10 @@ const BookingsPage = () => {
     const [cancelModalOpen, setCancelModalOpen] = useState(false);
     const [cancelingBill, setCancelingBill] = useState(null);
     const [cancelErrorMessage, setCancelErrorMessage] = useState(null);
+    const [refundRequestReason, setRefundRequestReason] = useState('');
+    const [refundBankAccount, setRefundBankAccount] = useState('');
+    const [refundBankName, setRefundBankName] = useState('');
+    const [refundAccountHolder, setRefundAccountHolder] = useState('');
     const [cancelAttemptsLeft, setCancelAttemptsLeft] = useState(0); // số lượt hủy còn lại lúc mở modal xác nhận
     const [checkingCancel, setCheckingCancel] = useState(false); // đang hỏi server số lượt, khóa nút tránh bấm đúp
 
@@ -81,6 +103,12 @@ const BookingsPage = () => {
     const [checkingModify, setCheckingModify] = useState(false); // đang hỏi server số lượt, khóa nút tránh bấm đúp
     const [modifyErrorMessage, setModifyErrorMessage] = useState(null);
     const [modifySuccessMessage, setModifySuccessMessage] = useState(null);
+    const [transferRequestBill, setTransferRequestBill] = useState(null);
+    const [transferAddress, setTransferAddress] = useState('');
+    const [transferReason, setTransferReason] = useState('');
+    const [transferBusy, setTransferBusy] = useState(false);
+    const [transferLocationBusy, setTransferLocationBusy] = useState(false);
+    const [transferLocationMessage, setTransferLocationMessage] = useState('');
 
     // Thông báo / xác nhận dạng modal (thay cho alert / window.confirm)
     const [alertMessage, setAlertMessage] = useState('');
@@ -116,13 +144,9 @@ const BookingsPage = () => {
     const [endH, setEndH] = useState('');
     const [endM, setEndM] = useState('');
 
-    const [totalTables, setTotalTables] = useState(1);
-    const [tableTypes, setTableTypes] = useState({ type5: 1, type10: 0, type15: 0 });
+    const [seatingPreferences, setSeatingPreferences] = useState(defaultSeatingPreferences);
     const [selectedTables, setSelectedTables] = useState([]);
 
-    // Availability
-    const [unavailableTables, setUnavailableTables] = useState([]);
-    const [isCheckingOverlap, setIsCheckingOverlap] = useState(false);
 
     // Giờ server thật (offset giữa giờ server và giờ máy khách, tính 1 lần khi tải trang)
     const [serverOffsetMs, setServerOffsetMs] = useState(0);
@@ -154,14 +178,13 @@ const BookingsPage = () => {
             try {
                 const session = JSON.parse(savedSession);
                 if (session.stage === 'payment') {
-                    setWizardStep(5);
+                    setWizardStep(3);
                     if (session.bookingDate) setBookingDate(session.bookingDate);
                     if (session.startH) setStartH(session.startH);
                     if (session.startM) setStartM(session.startM);
                     if (session.endH) setEndH(session.endH);
                     if (session.endM) setEndM(session.endM);
-                    if (session.totalTables) setTotalTables(session.totalTables);
-                    if (session.tableTypes) setTableTypes(session.tableTypes);
+                    if (session.seatingPreferences) setSeatingPreferences(session.seatingPreferences);
                     if (session.selectedTables) setSelectedTables(session.selectedTables);
                     if (session.orderId) setCreatedOrderId(session.orderId);
                     // 🔑 Restore cart từ session (trong case quay lại từ VNPay)
@@ -208,31 +231,6 @@ const BookingsPage = () => {
         return () => window.removeEventListener('pageshow', handlePageShow);
     }, []);
 
-    // Khi vào bước chọn bàn (bước 4), chủ động lấy danh sách bàn đã bị đặt trong
-    // đúng khung ngày/giờ khách chọn ở bước 1, để tô xám/khóa luôn thay vì để
-    // khách bấm thử rồi mới báo lỗi.
-    useEffect(() => {
-        if (wizardStep === 4) {
-            setIsCheckingOverlap(true);
-            (async () => {
-                try {
-                    const res = await bookingService.getOccupiedTables({
-                        date: bookingDate,
-                        start_time: `${String(startH).padStart(2, '0')}:${String(startM).padStart(2, '0')}`,
-                        end_time: `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`,
-                        order_id: createdOrderId,
-                    });
-                    setUnavailableTables(res.data.occupied_tables || []);
-                } catch (err) {
-                    console.warn('Không thể tải danh sách bàn đã đặt:', err);
-                    setUnavailableTables([]);
-                } finally {
-                    setIsCheckingOverlap(false);
-                }
-            })();
-        }
-    }, [wizardStep, bookingDate, startH, startM, endH, endM, createdOrderId]);
-
     // Kiểm tra có sự kiện giảm giá nào đang diễn ra không — chỉ gọi khi vào tới
     // bước chọn phương thức thanh toán (bookingConfirmModalStep === 2), không cần gọi sớm hơn.
     useEffect(() => {
@@ -273,38 +271,23 @@ const BookingsPage = () => {
         fetchServerTime();
     }, []);
 
-    // Đếm ngược 5s→1s rồi tự redirect. Chạy độc lập với việc modal có đang hiển thị hay không,
-    // nên kể cả lỡ đóng modal bằng cách khác thì việc reset vẫn xảy ra đúng hẹn.
-    useEffect(() => {
-        if (bookingErrorCountdown === null) return;
-        if (bookingErrorCountdown === 0) {
-            handleBookingErrorRedirect();
-            return;
-        }
-        const timer = setTimeout(() => {
-            setBookingErrorCountdown((prev) => (prev !== null ? prev - 1 : null));
-        }, 1000);
-        return () => clearTimeout(timer);
-    }, [bookingErrorCountdown]);
 
     const cartTotal = bookingCart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+    const bookingPortionCount = bookingCart.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+    const bookingPrepMinutes = preparationMinutesForPortions(bookingPortionCount);
+    const earliestBookingStart = earliestBookingArrivalForDate(getServerNow(), bookingDate || getDateKey(getServerNow()), bookingPrepMinutes);
+    const earliestBookingLabel = earliestBookingStart.toLocaleString(i18n.resolvedLanguage === 'en' ? 'en-US' : 'vi-VN', {
+        dateStyle: 'short', timeStyle: 'short',
+    });
 
     const renderCartItemName = (item) => {
-        const customizationName = item.customization_name;
-        const fullName = item.name || item.dish_name || 'N/A';
-        const suffix = customizationName ? ` (${customizationName})` : '';
-        const dishName = suffix && fullName.endsWith(suffix)
-            ? fullName.slice(0, -suffix.length)
-            : fullName;
+        const dishName = item.name || item.dish_name || 'N/A';
 
         return (
             <>
                 <div>{translateDishName(item.dish_name_en ? { dish_name: dishName, dish_name_en: item.dish_name_en } : dishName)}</div>
                 {item.has_price_options && item.price_tier && (
                     <div className="mt-1 text-xs text-gray-500 dark:text-gray-300">{i18n.t('pricing.selectedPortion', { portion: i18n.t(`pricing.portion${item.price_tier === 'low' ? 'Low' : item.price_tier === 'high' ? 'High' : 'Standard'}`) })}</div>
-                )}
-                {customizationName && (
-                    <div className="mt-1 text-xs text-gray-500 dark:text-gray-300">{i18n.t("Công thức thay thế:", { ns: 'legacy', keySeparator: false }) + " "}{customizationName}</div>
                 )}
             </>
         );
@@ -314,8 +297,17 @@ const BookingsPage = () => {
     const toLocalDateStr = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().split('T')[0];
     const minBookingDateStr = toLocalDateStr(getServerNow());
     const maxBookingDateStr = toLocalDateStr(new Date(getServerNow().getTime() + 60 * 24 * 60 * 60 * 1000));
+    const selectedBookingStart = bookingDate && /^\d{1,2}$/.test(startH) && /^\d{1,2}$/.test(startM)
+        ? new Date(`${bookingDate}T${String(Number(startH)).padStart(2, '0')}:${String(Number(startM)).padStart(2, '0')}:00`)
+        : null;
+    const bookingStartTooEarly = selectedBookingStart && selectedBookingStart < earliestBookingStart;
+    const lockBookingCartQuantities = bookingScheduleLocked || !!createdOrderId;
 
     const handleNextStep = async () => {
+        if (bookingCart.length === 0) {
+            setAlertMessage(i18n.t("Vui lòng thêm ít nhất một món vào giỏ để tiếp tục đặt bàn.", { ns: 'legacy', keySeparator: false }));
+            return;
+        }
         if (wizardStep === 1) {
             if (!bookingDate || !startH || !startM || !endH || !endM) {
                 setAlertMessage(i18n.t("Vui lòng chọn ngày và nhập đầy đủ giờ đến, giờ về.", { ns: 'legacy', keySeparator: false }));
@@ -364,34 +356,33 @@ const BookingsPage = () => {
                 return;
             }
 
-            // Kiểm tra thời điểm đặt (ngày + giờ đến) phải sau giờ hiện tại (server) ít nhất 60 phút
+            // Món đặt trước cần đủ thời gian chuẩn bị dự tính theo tổng số phần.
             const bookingDateTime = new Date(`${bookingDate}T${String(sH).padStart(2, '0')}:${String(sM).padStart(2, '0')}:00`);
-            const minAllowedDateTime = new Date(getServerNow().getTime() + 60 * 60000);
+            const minAllowedDateTime = earliestBookingStart;
             if (bookingDateTime < minAllowedDateTime) {
-                setAlertMessage(i18n.t("Giờ đến phải sau thời điểm hiện tại ít nhất 60 phút.", { ns: 'legacy', keySeparator: false }));
+                setAlertMessage(i18n.t("Món đặt trước cần đủ thời gian chuẩn bị. Giờ đến sớm nhất có thể chọn:", { ns: 'legacy', keySeparator: false }) + ` ${earliestBookingLabel}`);
                 return;
             }
 
+            setBookingScheduleLocked(true);
             setWizardStep(2);
         } else if (wizardStep === 2) {
-            setWizardStep(3);
+            const details = selectionDetails(selectedTables, restaurantGallery.data.tables, seatingPreferences.guest_count, seatingPreferences.together, seatingPreferences.floor_mode === 'required' ? seatingPreferences.floor : null);
+            if (!details.valid) { setAlertMessage(i18n.t(details.redundant ? 'seating.redundantError' : 'seating.invalid')); return; }
+            try {
+                const { data } = await seatingAPI.review({ ...seatingPreferences, tables: selectedTables, date: bookingDate, portion_count: bookingPortionCount,
+                    start_time: `${String(startH).padStart(2, '0')}:${String(startM).padStart(2, '0')}`,
+                    end_time: `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`, order_id: createdOrderId });
+                if (selectedTables.some((number) => data.occupied_tables.includes(number))) {
+                    setSelectedTables(selectedTables.filter((number) => !data.occupied_tables.includes(number)));
+                    setAlertMessage(i18n.t('seating.occupied')); return;
+                }
+                if (!data.allowed) { setAlertMessage(i18n.t(`seating.reviewReason_${data.reason}`)); return; }
+                setWizardStep(3);
+            } catch { setAlertMessage(i18n.t('seating.error')); }
         } else if (wizardStep === 3) {
-            const currentTotal = tableTypes.type5 + tableTypes.type10 + tableTypes.type15;
-            if (currentTotal !== totalTables) {
-                setAlertMessage(i18n.t('booking.tableCountMismatch', {
-                    required: totalTables,
-                    selected: currentTotal,
-                }));
-                return;
-            }
-            setWizardStep(4);
-        } else if (wizardStep === 4) {
-            if (selectedTables.length !== totalTables) {
-                setAlertMessage(i18n.t('booking.tableCountMissing', { required: totalTables }));
-                return;
-            }
-            setWizardStep(5);
-        } else if (wizardStep === 5) {
+            const details = selectionDetails(selectedTables, restaurantGallery.data.tables, seatingPreferences.guest_count, seatingPreferences.together, seatingPreferences.floor_mode === 'required' ? seatingPreferences.floor : null);
+            if (!details.valid) { setWizardStep(2); setAlertMessage(i18n.t(details.redundant ? 'seating.redundantError' : 'seating.invalid')); return; }
             // Before opening confirmation modal, check overlap one more time
             try {
                 await bookingService.checkOverlap({
@@ -418,6 +409,10 @@ const BookingsPage = () => {
     };
 
     const handleConfirmBookingModal = async () => {
+        if (bookingCart.length === 0) {
+            setBookingConfirmError(i18n.t("Vui lòng thêm ít nhất một món vào giỏ để tiếp tục đặt bàn.", { ns: 'legacy', keySeparator: false }));
+            return;
+        }
         setBookingConfirming(true);
         setBookingConfirmError(null);
 
@@ -432,7 +427,6 @@ const BookingsPage = () => {
                 });
             } catch (conflictErr) {
                 setBookingConfirmError(conflictErr.response?.data?.message || 'Bàn bạn chọn đã bị chiếm dụng. Vui lòng đặt lại.');
-                setBookingErrorCountdown(5);
                 setBookingConfirming(false);
                 return;
             }
@@ -441,6 +435,9 @@ const BookingsPage = () => {
                 order_type: 'booking_table',
                 booking_table: {
                     tables: selectedTables,
+                    guest_count: Number(seatingPreferences.guest_count),
+                    together: seatingPreferences.together,
+                    required_floor: seatingPreferences.floor_mode === 'required' ? seatingPreferences.floor : null,
                     start_date: bookingDate,
                     start_time: `${String(startH).padStart(2, '0')}:${String(startM).padStart(2, '0')}`,
                     end_time: `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`
@@ -449,10 +446,6 @@ const BookingsPage = () => {
                     dish_id: item.dish_id,
                     quantity: item.quantity,
                     price_tier: item.price_tier ?? 'standard',
-                    customization_id: item.customization_id ?? null,
-                    customization_name: item.customization_name ?? null,
-                    ingredients: item.ingredients ?? null,
-                    removed_ingredients: item.removed_ingredients ?? [],
                 })),
             };
 
@@ -469,8 +462,7 @@ const BookingsPage = () => {
                 startM,
                 endH,
                 endM,
-                totalTables,
-                tableTypes,
+                seatingPreferences,
                 selectedTables,
                 orderId: order_id,
             });
@@ -488,8 +480,8 @@ const BookingsPage = () => {
                 return;
             }
 
-            setBookingConfirmError(data?.message || 'Lỗi xác nhận đặt bàn. Vui lòng thử lại.');
-            setBookingErrorCountdown(5);
+            setBookingConfirmError(err.response?.status >= 500 || !err.response
+                ? i18n.t('seating.checkoutRetry') : data?.message || i18n.t('seating.checkoutRetry'));
         } finally {
             setBookingConfirming(false);
         }
@@ -503,22 +495,6 @@ const BookingsPage = () => {
         setPayingWith(null);
     };
 
-    // Dùng chung cho cả lúc hết 5s tự động lẫn lúc user bấm nút "Chuyển hướng"
-    const handleBookingErrorRedirect = () => {
-        setBookingConfirmModalOpen(false);
-        setBookingConfirmModalStep(1);
-        setBookingConfirmError(null);
-        setBookingErrorCountdown(null);
-        setPayingWith(null);
-
-        clearCheckoutSession();
-        setWizardStep(1);
-        setCreatedOrderId(null);
-        setCreatedBillId(null);
-        setSelectedTables([]);
-        setTotalTables(1);
-        setTableTypes({ type5: 1, type10: 0, type15: 0 });
-    };
 
     // Đóng modal sau khi Bill đã được tạo (bước 2) = coi như hủy thanh toán.
     // Xóa Order sẽ cascade xóa Bill + BookingTable liên quan (FK onDelete cascade),
@@ -540,11 +516,11 @@ const BookingsPage = () => {
 
         clearCheckoutSession();
         setWizardStep(1);
+        setBookingScheduleLocked(false);
         setCreatedOrderId(null);
         setCreatedBillId(null);
         setSelectedTables([]);
-        setTotalTables(1);
-        setTableTypes({ type5: 1, type10: 0, type15: 0 });
+        setSeatingPreferences(defaultSeatingPreferences);
     };
 
     // Bấm ra ngoài modal không còn tác dụng gì cả — chỉ có thể thoát bằng các nút bên trong modal.
@@ -577,50 +553,11 @@ const BookingsPage = () => {
         }
     };
 
-    const handlePointsPaymentClick = async () => {
-        if (!createdOrderId) {
-            setBookingConfirmError(i18n.t("Không tìm thấy đơn hàng để thanh toán. Vui lòng thử lại.", { ns: 'legacy', keySeparator: false }));
-            return;
-        }
-
-        try {
-            const res = await userAPI.getProfile();
-            const freshPoints = res.data?.data?.points || 0;
-            setCurrentPoints(freshPoints);
-
-            const needed = Math.floor(getEffectiveTotal() / 100);
-            setPointsNeeded(needed);
-
-            if (freshPoints < needed) {
-                setPointsModalType('insufficient');
-            } else {
-                setPointsModalType('confirm');
-            }
-        } catch (err) {
-            setBookingConfirmError(i18n.t('orders.pointsLoadError', {
-                details: err.response?.data?.message || err.message,
-            }));
-        }
-    };
-
-    const handleTableTypeChange = (type, amount) => {
-        setTableTypes(prev => {
-            const newValue = prev[type] + amount;
-            if (newValue < 0) return prev;
-
-            const newTypes = { ...prev, [type]: newValue };
-            const newTotal = newTypes.type5 + newTypes.type10 + newTypes.type15;
-            if (newTotal > totalTables) return prev;
-
-            setSelectedTables([]); // reset bàn đã chọn vì loại bàn vừa thay đổi
-            return newTypes;
-        });
-    };
-
     // Giảm số lượng món trong giỏ. Nếu giỏ về rỗng, coi như hủy sạch:
     // - Nếu đã có Order/Bill (createdOrderId) → xóa Order (cascade xóa Bill + BookingTable), im lặng không alert.
     // - Reset toàn bộ wizard về bước 1, xóa session, để lần thêm món tiếp theo là làm lại từ đầu.
     const handleCartQuantityChange = async (idx, amount) => {
+        if (lockBookingCartQuantities) return;
         const updated = bookingCart
             .map((item, i) => {
                 if (i !== idx) return item;
@@ -647,122 +584,25 @@ const BookingsPage = () => {
             setCreatedOrderId(null);
             setCreatedBillId(null);
             setSelectedTables([]);
-            setTotalTables(1);
-            setTableTypes({ type5: 1, type10: 0, type15: 0 });
-        }
-    };
-
-    const getTableType = (num) => {
-        if (num <= 25) return 'type5';
-        if (num <= 45) return 'type10';
-        return 'type15';
-    };
-
-    const handleTableSelect = (tableNum) => {
-        if (unavailableTables.includes(tableNum)) return;
-
-        if (selectedTables.includes(tableNum)) {
-            setSelectedTables(selectedTables.filter(t => t !== tableNum));
-        } else {
-            if (selectedTables.length >= totalTables) {
-                setAlertMessage(getTableSelectionLimitMessage(totalTables));
-                return;
-            }
-
-            const type = getTableType(tableNum);
-            const selectedOfType = selectedTables.filter(t => getTableType(t) === type).length;
-            if (selectedOfType >= tableTypes[type]) {
-                setAlertMessage(getTableSelectionLimitMessage(tableTypes[type], type));
-                return;
-            }
-
-            setSelectedTables([...selectedTables, tableNum].sort((a, b) => a - b));
-        }
-    };
-
-    const handleConfirmPointsPayment = async () => {
-        if (payingWith) return; // chặn double-click
-        setPayingWith('points');
-        try {
-            // Trước khi thanh toán bằng điểm, kiểm tra lại bàn
-            try {
-                await bookingService.checkOverlap({
-                    date: bookingDate,
-                    start_time: `${String(startH).padStart(2, '0')}:${String(startM).padStart(2, '0')}`,
-                    end_time: `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`,
-                    tables: selectedTables,
-                    order_id: createdOrderId
-                });
-            } catch (conflictErr) {
-                setAlertMessage(conflictErr.response?.data?.message || 'Bàn bạn chọn đã bị chiếm dụng. Vui lòng đặt lại.');
-
-                // Bàn đã bị người khác lấy → order cũ không còn dùng được, xóa luôn
-                // (cascade xóa Bill + BookingTable liên quan)
-                if (createdOrderId) {
-                    try {
-                        await orderService.deleteOrder(createdOrderId);
-                    } catch (delErr) {
-                        console.warn('Không thể xóa đơn sau khi phát hiện conflict:', delErr);
-                    }
-                }
-
-                setBookingConfirmModalOpen(false);
-                setBookingConfirmModalStep(1);
-                setBookingConfirmError(null);
-                setPointsModalType(null);
-                clearCheckoutSession();
-                setWizardStep(1);
-                setCreatedOrderId(null);
-                setCreatedBillId(null);
-                setSelectedTables([]);
-                setTotalTables(1);
-                setTableTypes({ type5: 1, type10: 0, type15: 0 });
-                setPayingWith(null);
-                return;
-            }
-
-            // 2. Thanh toán bằng điểm
-            const res = await orderService.payWithPoints(createdOrderId, {
-                use_sale_off: !!(saleOffEvent && useSaleOff),
-            });
-            const billId = res.data.data.bill_id;
-
-            // 3. Xóa cart, session và redirect
-            localStorage.removeItem(getCartKey('booking'));
-            clearCheckoutSession();
-            setBookingCart([]);
-            setPointsModalType(null);
-            if (fetchUser) fetchUser(); // update user points
-            window.location.href = `/payment-result?status=success&code=00&order_type=booking_table&bill_id=${billId}`;
-        } catch (err) {
-            const data = err.response?.data;
-            if (err.response?.status === 422 && data?.stock_status) {
-                setStockError(data);
-            } else {
-                setPointsErrorMessage(data?.message || err.message || 'Không thể thanh toán bằng điểm. Vui lòng thử lại.');
-            }
-            setPointsModalType(null);
-            setPayingWith(null);
+            setSeatingPreferences(defaultSeatingPreferences);
         }
     };
 
     const canCancelBooking = (bill) => {
         const booking = bill.booking_table;
-        if (!booking || booking.booking_status !== 'scheduled') return false;
+        if (!booking) return false;
+        if (booking.B_payment_status === 'refund_pending') return false;
+        if (!['awaiting_review', 'confirmed'].includes(booking.booking_status)) return false;
+        if (booking.transfer_requested_at || bill.booking_delivery_transfer || bill.delivery) return false;
+        if (booking.preparation_started_at || bill.refund_request) return false;
+        return true;
+    };
 
-        const bookingDateKey = getDateKey(booking.booking_date);
-        const bookingDateObj = new Date(`${bookingDateKey}T00:00:00`);
-        const year = bookingDateObj.getFullYear();
-        const month = String(bookingDateObj.getMonth() + 1).padStart(2, '0');
-        const day = String(bookingDateObj.getDate()).padStart(2, '0');
-        const bookingDateStr = `${year}-${month}-${day}`;
-
-        const startTimeStr = formatTime(booking.start_time);
-
-        const bookingDateTime = new Date(`${bookingDateStr}T${startTimeStr}:00`);
-        const deadline = new Date(bookingDateTime.getTime() - 60 * 60000);
-
-        return getServerNow() < deadline;
+    const canTransferBooking = (bill) => {
+        const booking = bill.booking_table;
+        return !!booking && bill.is_paid && ['awaiting_review', 'confirmed', 'preparing'].includes(booking.booking_status)
+            && !booking.transfer_requested_at && !bill.booking_delivery_transfer && !bill.delivery
+            && new Date(booking.delivery_transfer_deadline_at) > getServerNow();
     };
 
     const handleDeleteOrderClick = () => {
@@ -785,11 +625,11 @@ const BookingsPage = () => {
                 localStorage.removeItem(getCartKey('booking'));
                 clearCheckoutSession();
                 setBookingCart([]);
+                setBookingScheduleLocked(false);
                 setCreatedOrderId(null);
                 setCreatedBillId(null);
                 setSelectedTables([]);
-                setTotalTables(1);
-                setTableTypes({ type5: 1, type10: 0, type15: 0 });
+                setSeatingPreferences(defaultSeatingPreferences);
                 setWizardStep(1);
             },
         });
@@ -799,6 +639,10 @@ const BookingsPage = () => {
     // Hết lượt thì báo lỗi luôn, còn lượt thì mở modal xác nhận.
     const handleCancelClick = async (bill) => {
         if (checkingCancel) return;
+        if (bill.booking_table?.B_payment_status === 'refund_pending') {
+            window.location.href = '/profile/refunds';
+            return;
+        }
         setCheckingCancel(true);
         try {
             const res = await userAPI.getProfile();
@@ -853,43 +697,52 @@ const BookingsPage = () => {
     const confirmCancelOrder = async () => {
         if (!cancelingBill) return;
         try {
-            if (cancelingBill.payment_method === 'Points') {
-                const res = await bookingService.cancelWithPoints(cancelingBill.order_id);
-                const refunded = res.data.points_refunded;
-                window.location.href = `/refund-result?method=Points&amount=${refunded}&order_id=${cancelingBill.order_id}&order_type=booking_table`;
-            } else if (cancelingBill.payment_method === 'vnpay') {
-                const res = await vnpayService.createRefundUrl({ order_id: cancelingBill.order_id });
-                window.location.href = res.data.payment_url;
-            } else {
+            if (cancelingBill.payment_method !== 'vnpay') {
                 setAlertMessage(i18n.t("Không thể hủy đơn hàng này do phương thức thanh toán không hợp lệ.", { ns: 'legacy', keySeparator: false }));
+                return;
             }
+            const response = await refundAPI.request(cancelingBill.order_id, { request_reason: refundRequestReason.trim(), bank_account_number: refundBankAccount.trim(), bank_name: refundBankName.trim(), account_holder_name: refundAccountHolder.trim() });
+            await fetchBookings();
+            setAlertMessage(response.data?.message || i18n.t('refunds.statuses.pending'));
         } catch (err) {
-            setCancelErrorMessage(err.response?.data?.message || err.message);
+            setCancelErrorMessage(err.response?.data?.message || i18n.t('apiErrors.networkError'));
         } finally {
             setCancelModalOpen(false);
             setCancelingBill(null);
+            setRefundRequestReason('');
+            setRefundBankAccount(''); setRefundBankName(''); setRefundAccountHolder('');
         }
     };
 
-    const checkMembershipDowngrade = () => {
-        if (!currentPoints) return false;
+    const submitTransferRequest = async () => {
+        if (!transferRequestBill || transferBusy || !transferAddress.trim() || transferReason.trim().length < 3) return;
+        setTransferBusy(true);
+        try {
+            await bookingDeliveryTransferAPI.request({ order_id: transferRequestBill.order_id, address: transferAddress.trim(), reason: transferReason.trim() });
+            setTransferRequestBill(null); await fetchBookings();
+        } catch (err) { setAlertMessage(err.response?.data?.message || i18n.t('orders.transferFailed')); }
+        finally { setTransferBusy(false); }
+    };
 
-        // Bước 1: Tính bậc hiện tại từ số điểm đang có
-        let currentMembership = 'bronze';
-        if (currentPoints >= 10000) currentMembership = 'diamond';
-        else if (currentPoints >= 6000) currentMembership = 'platinum';
-        else if (currentPoints >= 3000) currentMembership = 'gold';
-        else if (currentPoints >= 1000) currentMembership = 'silver';
-
-        // Bước 2: Ngưỡng điểm tối thiểu để duy trì bậc đó
-        const threshold = { bronze: 0, silver: 1000, gold: 3000, platinum: 6000, diamond: 10000 };
-        const minRequired = threshold[currentMembership] ?? 0;
-
-        // Bước 3: Điểm còn lại sau khi thanh toán
-        const newPoints = currentPoints - pointsNeeded;
-
-        // Hạ bậc nếu điểm còn lại dưới ngưỡng tối thiểu
-        return newPoints < minRequired;
+    const useCurrentTransferLocation = () => {
+        if (transferLocationBusy) return;
+        setTransferLocationMessage('');
+        if (!navigator.geolocation) { setTransferLocationMessage(i18n.t('orders.locationUnsupported')); return; }
+        setTransferLocationBusy(true);
+        navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+            try {
+                const response = await shippingAPI.previewByCoordinates(coords.latitude, coords.longitude, null, 0);
+                const address = response.data?.data?.address || '';
+                if (!address) throw new Error(i18n.t('orders.locationFailed'));
+                setTransferAddress(address);
+                setTransferLocationMessage(i18n.t('orders.locationResolved'));
+            } catch (err) {
+                setTransferLocationMessage(err.response?.data?.message || err.message || i18n.t('orders.locationFailed'));
+            } finally { setTransferLocationBusy(false); }
+        }, () => {
+            setTransferLocationMessage(i18n.t('orders.locationFailed'));
+            setTransferLocationBusy(false);
+        });
     };
 
     const fetchBookings = async () => {
@@ -927,7 +780,7 @@ const BookingsPage = () => {
     const formatted = bookings.filter(bill =>
         (!searchBillId.trim() || [bill.bill_id, bill.order_id].some(code => String(code || '').includes(searchBillId.trim()))) &&
         (!arrivalDateFilter || getDateKey(bill.booking_table?.booking_date) === arrivalDateFilter) &&
-        (filter === 'all' || bill.booking_table?.booking_status === filter)
+        !bill.delivery && (filter === 'all' || (filter === 'preorder_ready' ? bill.booking_table?.booking_status === 'preparing' && !!bill.booking_table?.ready_at : bill.booking_table?.booking_status === filter))
     );
 
     return (
@@ -940,12 +793,12 @@ const BookingsPage = () => {
                     <h2 className="text-2xl font-bold mb-4">{" " + i18n.t("Góc đặt bàn", { ns: 'legacy', keySeparator: false })}</h2>
 
                     {bookingCart.length === 0 ? (
-                        <div className="text-center py-8 text-gray-500">
-                            <i className="fas fa-shopping-basket text-4xl mb-3 text-gray-300 block"></i>
-                            <p className="text-lg">{i18n.t("Giỏ hàng trống, vui lòng quay lại Menu thêm món vào giỏ với hình thức \"Ăn tại quán\".", { ns: 'legacy', keySeparator: false })}</p>
-                            <button onClick={() => window.location.href = '/menu'} className="mt-4 bg-red-600 text-white px-4 py-2 rounded">{i18n.t("Đến Menu", { ns: 'legacy', keySeparator: false })}</button>
+                        <div className="px-4 py-8 text-center text-gray-500 dark:text-gray-300" role="status">
+                            <i className="fas fa-shopping-basket mb-3 block text-4xl text-gray-300 dark:text-gray-500" aria-hidden="true"></i>
+                            <p className="text-lg">{i18n.t("Quầy đang trống, vui lòng quay lại Menu thêm món vào giỏ hàng.", { ns: 'legacy', keySeparator: false })}</p>
+                            <button type="button" onClick={() => { window.location.href = '/menu'; }} className="mt-4 min-h-11 rounded bg-red-600 px-4 py-2 font-semibold text-white transition hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900">{i18n.t("Đến Menu", { ns: 'legacy', keySeparator: false })}</button>
                         </div>
-                    ) : (
+                    ) : <div>
                         <div className="grid md:grid-cols-2 gap-6 md:gap-8">
                             <div>
                                 <h3 className="font-semibold mb-2">{i18n.t("Món đã chọn:", { ns: 'legacy', keySeparator: false })}</h3>
@@ -963,21 +816,9 @@ const BookingsPage = () => {
                                                 <td className="py-2 px-3 border border-gray-300">{renderCartItemName(item)}</td>
                                                 <td className="py-2 px-3 border border-gray-300">
                                                     <div className="flex items-center justify-center gap-2">
-                                                        <button
-                                                            onClick={() => handleCartQuantityChange(idx, -1)}
-                                                            className="w-6 h-6 rounded-full border border-red-600 text-red-600 font-bold flex items-center justify-center hover:bg-red-600 hover:text-white transition"
-                                                        >
-                                                            -
-                                                        </button>
-                                                        <span className="w-6 text-center font-semibold">{item.quantity}</span>
-                                                        <button
-                                                            onClick={() => handleCartQuantityChange(idx, 1)}
-                                                            disabled={item.quantity >= MAX_ITEM_QUANTITY}
-                                                            style={item.quantity >= MAX_ITEM_QUANTITY ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
-                                                            className="w-6 h-6 rounded-full border border-red-600 text-red-600 font-bold flex items-center justify-center hover:bg-red-600 hover:text-white transition"
-                                                        >
-                                                            +
-                                                        </button>
+                                                        <button type="button" onClick={() => handleCartQuantityChange(idx, -1)} disabled={lockBookingCartQuantities} className="min-h-9 min-w-9 rounded-full border border-red-600 font-bold text-red-600 hover:bg-red-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40" aria-label={i18n.t('Giảm số lượng', { ns: 'legacy', keySeparator: false })}>−</button>
+                                                        <span className="min-w-6 text-center font-semibold">{item.quantity}</span>
+                                                        <button type="button" onClick={() => handleCartQuantityChange(idx, 1)} disabled={lockBookingCartQuantities || item.quantity >= MAX_ITEM_QUANTITY} className="min-h-9 min-w-9 rounded-full border border-red-600 font-bold text-red-600 hover:bg-red-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40" aria-label={i18n.t('Tăng số lượng', { ns: 'legacy', keySeparator: false })}>+</button>
                                                     </div>
                                                 </td>
                                                 <td className="py-2 px-3 text-right font-bold text-red-600 border border-gray-300">
@@ -1003,7 +844,7 @@ const BookingsPage = () => {
                                 <div className="border border-red-200 rounded-2xl p-4 sm:p-5 bg-white shadow-sm">
                                     <div className="flex justify-between mb-6 relative">
                                         <div className="absolute top-1/2 left-0 w-full h-1 bg-gray-200 -z-10 -translate-y-1/2"></div>
-                                        {[1, 2, 3, 4, 5].map(step => (
+                                        {[1, 2, 3].map(step => (
                                             <div key={step} className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm ${wizardStep === step ? 'bg-red-600 text-white border-2 border-red-600' : wizardStep > step ? 'bg-red-200 text-red-800 border-2 border-red-200' : 'bg-white text-gray-400 border-2 border-gray-200'}`}>
                                                 {step}
                                             </div>
@@ -1016,6 +857,7 @@ const BookingsPage = () => {
                                             <h3 className="font-bold text-lg text-red-600 mb-2">{i18n.t("Bước 1: Ngày & Giờ", { ns: 'legacy', keySeparator: false })}</h3>
                                             <p className="text-gray-600 mb-4 text-sm">{i18n.t("Giờ hoạt động: 07:00 - 22:00.", { ns: 'legacy', keySeparator: false }) + " "}<strong className="text-red-600">{i18n.t("Lưu ý chỉ được đặt bàn tối đa 90'.", { ns: 'legacy', keySeparator: false })}</strong></p>
                                             <div className="space-y-4 mb-6">
+                                                <p className="text-xs text-gray-500 dark:text-gray-400"><span className="font-semibold">{i18n.t("Sớm nhất:", { ns: 'legacy', keySeparator: false })}</span> {earliestBookingLabel} {i18n.t("— muộn nhất: 22:00", { ns: 'legacy', keySeparator: false })}<span className="ml-1">({i18n.t("Thời gian này chỉ là ước tính.", { ns: 'legacy', keySeparator: false })})</span></p>
                                                 <div>
                                                     <label className="block text-sm font-semibold mb-1">{i18n.t("Ngày đặt", { ns: 'legacy', keySeparator: false })}</label>
                                                     <input type="date" min={minBookingDateStr} max={maxBookingDateStr} value={bookingDate} onChange={e => setBookingDate(e.target.value)} className="w-full border p-2 rounded" />
@@ -1038,170 +880,25 @@ const BookingsPage = () => {
                                                         </div>
                                                     </div>
                                                 </div>
+                                                {bookingStartTooEarly && <p className="text-sm font-medium text-red-700 dark:text-red-300" role="alert">
+                                                    {i18n.t("Món đặt trước cần đủ thời gian chuẩn bị. Giờ đến sớm nhất có thể chọn:", { ns: 'legacy', keySeparator: false })} {earliestBookingLabel}
+                                                </p>}
                                             </div>
                                         </div>
                                     )}
 
-                                    {/* Step 2: Total Tables */}
-                                    {wizardStep === 2 && (
-                                        <div className="animate-fade-in">
-                                            <h3 className="font-bold text-lg text-red-600 mb-2">{i18n.t("Bước 2: Số lượng bàn", { ns: 'legacy', keySeparator: false })}</h3>
-                                            <p className="text-gray-600 mb-4 text-sm">{i18n.t("Bạn muốn đặt bao nhiêu bàn? (Tối đa 3 bàn)", { ns: 'legacy', keySeparator: false })}</p>
-                                            <div className="flex justify-center gap-4 mb-6">
-                                                {[1, 2, 3].map(num => (
-                                                    <button
-                                                        key={num}
-                                                        onClick={() => {
-                                                            setTotalTables(num);
-                                                            if (num === 1) setTableTypes({ type5: 1, type10: 0, type15: 0 });
-                                                            if (num === 2) setTableTypes({ type5: 2, type10: 0, type15: 0 });
-                                                            if (num === 3) setTableTypes({ type5: 3, type10: 0, type15: 0 });
-                                                            setSelectedTables([]); // reset bàn đã chọn vì tổng số bàn vừa thay đổi
-                                                        }}
-                                                        className={`w-16 h-16 text-2xl font-bold rounded-lg border-2 ${totalTables === num ? 'border-red-600 text-red-600 bg-red-50' : 'border-gray-200 text-gray-400 hover:border-red-300'}`}
-                                                    >
-                                                        {num}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    )}
+                                    {wizardStep === 2 && <SeatingSelection gallery={restaurantGallery} date={bookingDate}
+                                        startTime={`${String(startH).padStart(2, '0')}:${String(startM).padStart(2, '0')}`}
+                                        endTime={`${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`}
+                                        portionCount={bookingPortionCount}
+                                        orderId={createdOrderId} preferences={seatingPreferences} onPreferencesChange={setSeatingPreferences}
+                                        selected={selectedTables} onSelectionChange={setSelectedTables} />}
 
-                                    {/* Step 3: Table Types */}
+                                    {/* Step 3: Confirm */}
                                     {wizardStep === 3 && (
                                         <div className="animate-fade-in">
-                                            <h3 className="font-bold text-lg text-red-600 mb-2">{i18n.t("Bước 3: Loại bàn", { ns: 'legacy', keySeparator: false })}</h3>
-                                            <p className="text-gray-600 mb-4 text-sm">{i18n.t("Phân bổ số lượng theo sức chứa. Tổng:", { ns: 'legacy', keySeparator: false }) + " "}<b>{totalTables}</b>{" " + i18n.t("bàn.", { ns: 'legacy', keySeparator: false })}</p>
-
-                                            <div className="space-y-3 mb-6">
-                                                <div className="flex justify-between items-center bg-white p-3 border rounded-lg">
-                                                    <div>
-                                                        <div className="font-bold">{i18n.t("Bàn nhỏ (<= 5 người)", { ns: 'legacy', keySeparator: false })}</div>
-                                                        <div className="text-xs text-gray-500">{i18n.t("STT từ 1 - 25", { ns: 'legacy', keySeparator: false })}</div>
-                                                    </div>
-                                                    <div className="flex items-center gap-3">
-                                                        <button onClick={() => handleTableTypeChange('type5', -1)} className="w-8 h-8 rounded-full border border-red-600 text-red-600 font-bold">-</button>
-                                                        <span className="font-bold w-4 text-center">{tableTypes.type5}</span>
-                                                        <button onClick={() => handleTableTypeChange('type5', 1)} className="w-8 h-8 rounded-full border border-red-600 text-red-600 font-bold">+</button>
-                                                    </div>
-                                                </div>
-                                                <div className="flex justify-between items-center bg-white p-3 border rounded-lg">
-                                                    <div>
-                                                        <div className="font-bold">{i18n.t("Bàn vừa (<= 10 người)", { ns: 'legacy', keySeparator: false })}</div>
-                                                        <div className="text-xs text-gray-500">{i18n.t("STT từ 26 - 45", { ns: 'legacy', keySeparator: false })}</div>
-                                                    </div>
-                                                    <div className="flex items-center gap-3">
-                                                        <button onClick={() => handleTableTypeChange('type10', -1)} className="w-8 h-8 rounded-full border border-red-600 text-red-600 font-bold">-</button>
-                                                        <span className="font-bold w-4 text-center">{tableTypes.type10}</span>
-                                                        <button onClick={() => handleTableTypeChange('type10', 1)} className="w-8 h-8 rounded-full border border-red-600 text-red-600 font-bold">+</button>
-                                                    </div>
-                                                </div>
-                                                <div className="flex justify-between items-center bg-white p-3 border rounded-lg">
-                                                    <div>
-                                                        <div className="font-bold">{i18n.t("Bàn lớn (<= 15 người)", { ns: 'legacy', keySeparator: false })}</div>
-                                                        <div className="text-xs text-gray-500">{i18n.t("STT từ 46 - 50", { ns: 'legacy', keySeparator: false })}</div>
-                                                    </div>
-                                                    <div className="flex items-center gap-3">
-                                                        <button onClick={() => handleTableTypeChange('type15', -1)} className="w-8 h-8 rounded-full border border-red-600 text-red-600 font-bold">-</button>
-                                                        <span className="font-bold w-4 text-center">{tableTypes.type15}</span>
-                                                        <button onClick={() => handleTableTypeChange('type15', 1)} className="w-8 h-8 rounded-full border border-red-600 text-red-600 font-bold">+</button>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {/* Step 4: Select Tables */}
-                                    {wizardStep === 4 && (
-                                        <div className="animate-fade-in">
-                                            <h3 className="font-bold text-lg text-red-600 mb-2">{i18n.t("Bước 4: Chọn bàn trống", { ns: 'legacy', keySeparator: false })}</h3>
-                                            <p className="text-gray-600 mb-1 text-sm">{i18n.t("Vui lòng chọn", { ns: 'legacy', keySeparator: false }) + " "}<b>{totalTables}</b>{" " + i18n.t("bàn. Đã chọn", { ns: 'legacy', keySeparator: false }) + " "}{selectedTables.length}/{totalTables}.</p>
-                                            <p className="text-gray-500 mb-2 text-xs">
-                                                <span className="inline-block w-3 h-3 bg-gray-400 rounded-sm align-middle mr-1"></span>{i18n.t("Bàn xám: đã có người đặt trong khung giờ này", { ns: 'legacy', keySeparator: false }) + " "}</p>
-                                            {isCheckingOverlap && (
-                                                <p className="text-sm text-gray-500 mb-2">{i18n.t("Đang kiểm tra bàn trống...", { ns: 'legacy', keySeparator: false })}</p>
-                                            )}
-
-                                            <div className="max-h-60 overflow-y-auto border p-2 bg-white rounded">
-                                                {tableTypes.type5 > 0 && (
-                                                    <div className="mb-4">
-                                                        <div className="font-bold text-sm mb-2 text-gray-700 border-b pb-1">{i18n.t("Bàn nhỏ (1-25) - Cần chọn", { ns: 'legacy', keySeparator: false }) + " "}{tableTypes.type5}{" " + i18n.t("bàn", { ns: 'legacy', keySeparator: false })}</div>
-                                                        <div className="grid grid-cols-5 gap-2">
-                                                            {Array.from({ length: 25 }, (_, i) => i + 1).map(num => (
-                                                                <button
-                                                                    key={num}
-                                                                    onClick={() => handleTableSelect(num)}
-                                                                    disabled={unavailableTables.includes(num)}
-                                                                    className={`p-2 text-xs border rounded transition ${
-                                                                        unavailableTables.includes(num)
-                                                                            ? 'bg-gray-400 text-white border-gray-400 cursor-not-allowed opacity-80'
-                                                                            : selectedTables.includes(num)
-                                                                                ? 'bg-red-600 text-white border-red-600 font-bold'
-                                                                                : 'bg-white hover:border-red-600'
-                                                                    }`}
-                                                                >
-                                                                    {num}
-                                                                </button>
-                                                            ))}
-                                                        </div>
-                                                    </div>
-                                                )}
-
-                                                {tableTypes.type10 > 0 && (
-                                                    <div className="mb-4">
-                                                        <div className="font-bold text-sm mb-2 text-gray-700 border-b pb-1">{i18n.t("Bàn vừa (26-45) - Cần chọn", { ns: 'legacy', keySeparator: false }) + " "}{tableTypes.type10}{" " + i18n.t("bàn", { ns: 'legacy', keySeparator: false })}</div>
-                                                        <div className="grid grid-cols-5 gap-2">
-                                                            {Array.from({ length: 20 }, (_, i) => i + 26).map(num => (
-                                                                <button
-                                                                    key={num}
-                                                                    onClick={() => handleTableSelect(num)}
-                                                                    disabled={unavailableTables.includes(num)}
-                                                                    className={`p-2 text-xs border rounded transition ${
-                                                                        unavailableTables.includes(num)
-                                                                            ? 'bg-gray-400 text-white border-gray-400 cursor-not-allowed opacity-80'
-                                                                            : selectedTables.includes(num)
-                                                                                ? 'bg-red-600 text-white border-red-600 font-bold'
-                                                                                : 'bg-white hover:border-red-600'
-                                                                    }`}
-                                                                >
-                                                                    {num}
-                                                                </button>
-                                                            ))}
-                                                        </div>
-                                                    </div>
-                                                )}
-
-                                                {tableTypes.type15 > 0 && (
-                                                    <div className="mb-4">
-                                                        <div className="font-bold text-sm mb-2 text-gray-700 border-b pb-1">{i18n.t("Bàn lớn (46-50) - Cần chọn", { ns: 'legacy', keySeparator: false }) + " "}{tableTypes.type15}{" " + i18n.t("bàn", { ns: 'legacy', keySeparator: false })}</div>
-                                                        <div className="grid grid-cols-5 gap-2">
-                                                            {Array.from({ length: 5 }, (_, i) => i + 46).map(num => (
-                                                                <button
-                                                                    key={num}
-                                                                    onClick={() => handleTableSelect(num)}
-                                                                    disabled={unavailableTables.includes(num)}
-                                                                    className={`p-2 text-xs border rounded transition ${
-                                                                        unavailableTables.includes(num)
-                                                                            ? 'bg-gray-400 text-white border-gray-400 cursor-not-allowed opacity-80'
-                                                                            : selectedTables.includes(num)
-                                                                                ? 'bg-red-600 text-white border-red-600 font-bold'
-                                                                                : 'bg-white hover:border-red-600'
-                                                                    }`}
-                                                                >
-                                                                    {num}
-                                                                </button>
-                                                            ))}
-                                                        </div>
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {/* Step 5: Confirm */}
-                                    {wizardStep === 5 && (
-                                        <div className="animate-fade-in">
-                                            <h3 className="font-bold text-lg text-red-600 mb-2">{i18n.t("Bước 5: Xác nhận & Thanh toán", { ns: 'legacy', keySeparator: false })}</h3>
+                                            <h3 className="font-bold text-lg text-red-600 mb-2">{i18n.t('seating.step3')}</h3>
+                                            <SeatingSummary numbers={selectedTables} tables={restaurantGallery.data.tables} preferences={seatingPreferences} />
                                             <div className="bg-white p-4 border rounded-lg mb-6 text-sm space-y-2">
                                                 <div className="flex justify-between border-b pb-2">
                                                     <span className="text-gray-600">{i18n.t("Ngày đặt:", { ns: 'legacy', keySeparator: false })}</span>
@@ -1226,15 +923,16 @@ const BookingsPage = () => {
                                         >{i18n.t("Quay lại", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                         <button
                                             onClick={handleNextStep}
-                                            className="bg-red-600 text-white px-6 py-2 rounded font-bold hover:bg-red-700"
+                                            disabled={bookingCart.length === 0 || (wizardStep > 1 && selectionDetails(selectedTables, restaurantGallery.data.tables, seatingPreferences.guest_count, seatingPreferences.together, seatingPreferences.floor_mode === 'required' ? seatingPreferences.floor : null).redundant)}
+                                            className="bg-red-600 text-white px-6 py-2 rounded font-bold hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
                                         >
-                                            {wizardStep === 5 ? i18n.t("Xác nhận đặt bàn và thanh toán ngay", { ns: 'legacy', keySeparator: false }) : i18n.t("Tiếp tục", { ns: 'legacy', keySeparator: false })}
+                                            {wizardStep === 3 ? i18n.t("Xác nhận đặt bàn và thanh toán ngay", { ns: 'legacy', keySeparator: false }) : i18n.t("Tiếp tục", { ns: 'legacy', keySeparator: false })}
                                         </button>
                                     </div>
                                 </div>
                             </div>
                         </div>
-                    )}
+                    </div>}
 
                     {isBookingConfirmModalOpen && (
                         <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-400/40 px-4" onClick={handleBackdropClick}>
@@ -1255,19 +953,9 @@ const BookingsPage = () => {
                                             {bookingConfirmError && (
                                                 <div className="mb-4 text-base font-semibold text-red-700 bg-red-100 border border-red-200 p-3 rounded">
                                                     {bookingConfirmError}
-                                                    {bookingErrorCountdown !== null && (
-                                                        <div className="text-sm font-normal mt-1">{i18n.t("Tự động quay lại sau", { ns: 'legacy', keySeparator: false }) + " "}{bookingErrorCountdown}s...
-                                                        </div>
-                                                    )}
                                                 </div>
                                             )}
                                             <div className="flex justify-end gap-3">
-                                                {bookingErrorCountdown !== null ? (
-                                                    <button
-                                                        onClick={handleBookingErrorRedirect}
-                                                        className="px-5 py-2 rounded bg-red-600 text-white font-bold hover:bg-red-700"
-                                                    >{i18n.t("Chuyển hướng về trang đặt bàn", { ns: 'legacy', keySeparator: false }) + " "}</button>
-                                                ) : (
                                                     <>
                                                         <button
                                                             onClick={handleCloseBookingConfirmModal}
@@ -1281,7 +969,6 @@ const BookingsPage = () => {
                                                             {bookingConfirming ? i18n.t("Đang xác nhận...", { ns: 'legacy', keySeparator: false }) : i18n.t("Xác nhận và tiếp tục", { ns: 'legacy', keySeparator: false })}
                                                         </button>
                                                     </>
-                                                )}
                                             </div>
                                         </>
                                     ) : (
@@ -1320,13 +1007,7 @@ const BookingsPage = () => {
                                                 >
                                                     {payingWith === 'vnpay' ? i18n.t("Đang chuyển tới VNPay...", { ns: 'legacy', keySeparator: false }) : i18n.t("Thanh toán bằng VNPay", { ns: 'legacy', keySeparator: false })}
                                                 </button>
-                                                <button
-                                                    onClick={handlePointsPaymentClick}
-                                                    disabled={!!payingWith}
-                                                    className={`w-full flex items-center justify-center gap-2 px-5 py-3 rounded font-bold transition ${payingWith === 'points' ? 'bg-green-600 text-white cursor-not-allowed' : 'bg-green-600 text-white hover:bg-green-700'}`}
-                                                >
-                                                    {payingWith === 'points' ? i18n.t("Đang xử lý...", { ns: 'legacy', keySeparator: false }) : i18n.t("Thanh toán bằng Điểm", { ns: 'legacy', keySeparator: false })}
-                                                </button>
+
                                             </div>
                                             <div className="flex justify-end">
                                                 <button
@@ -1342,85 +1023,51 @@ const BookingsPage = () => {
                     )}
                 </div>
 
-                {/* Points Modal: Insufficient */}
-                {pointsModalType === 'insufficient' && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
-                        <div className="bg-white rounded-lg w-full max-w-md p-6 relative">
-                            <button
-                                onClick={() => setPointsModalType(null)}
-                                className="absolute top-4 right-4 text-gray-500 hover:text-gray-700"
-                            >
-                                <i className="fas fa-times text-xl"></i>
-                            </button>
-                            <h3 className="text-xl font-bold text-red-600 mb-4 text-center">{i18n.t("Không đủ điểm", { ns: 'legacy', keySeparator: false })}</h3>
-                            <p className="text-gray-700 text-center mb-6">{i18n.t("Bạn không có đủ điểm để thanh toán hóa đơn này.", { ns: 'legacy', keySeparator: false }) + " "}<br />{i18n.t("Hiện bạn đang có", { ns: 'legacy', keySeparator: false }) + " "}<strong className="text-red-600">{currentPoints}</strong>{" " + i18n.t("điểm.", { ns: 'legacy', keySeparator: false }) + " "}</p>
-                            <button
-                                onClick={() => setPointsModalType(null)}
-                                className="w-full bg-red-600 text-white font-bold py-2 rounded hover:bg-red-700"
-                            >
-                                Ok
-                            </button>
-                        </div>
-                    </div>
-                )}
-
-                {/* Points Modal: Confirm */}
-                {pointsModalType === 'confirm' && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
-                        <div className="bg-white rounded-lg w-full max-w-md p-6 relative">
-                            <button
-                                onClick={() => setPointsModalType(null)}
-                                className="absolute top-4 right-4 text-gray-500 hover:text-gray-700"
-                            >
-                                <i className="fas fa-times text-xl"></i>
-                            </button>
-                            <h3 className="text-xl font-bold text-gray-800 mb-4 text-center">{i18n.t("Xác nhận thanh toán", { ns: 'legacy', keySeparator: false })}</h3>
-                            <p className="text-gray-700 text-center mb-4">{i18n.t("Bạn có chắc muốn dùng điểm để thanh toán hóa đơn này?", { ns: 'legacy', keySeparator: false }) + " "}<br />{i18n.t("Hiện bạn đang có", { ns: 'legacy', keySeparator: false }) + " "}<strong className="text-red-600">{currentPoints}</strong>{" " + i18n.t("điểm.", { ns: 'legacy', keySeparator: false }) + " "}</p>
-                            {checkMembershipDowngrade() && (
-                                <p className="text-yellow-700 bg-yellow-50 border border-yellow-200 p-2 rounded text-sm text-center mb-4">{i18n.t("⚠️ Thanh toán hóa đơn này có thể khiến bạn bị hạ bậc thành viên.", { ns: 'legacy', keySeparator: false }) + " "}</p>
-                            )}
-                            <div className="flex gap-4">
-                                <button
-                                    onClick={() => setPointsModalType(null)}
-                                    className="flex-1 bg-gray-200 text-gray-800 border border-gray-400 font-bold py-2 rounded hover:bg-gray-300"
-                                >{i18n.t("Hủy", { ns: 'legacy', keySeparator: false }) + " "}</button>
-                                <button
-                                    onClick={handleConfirmPointsPayment}
-                                    disabled={!!payingWith}
-                                    className="flex-1 bg-red-600 text-white font-bold py-2 rounded hover:bg-red-700 disabled:opacity-60 disabled:cursor-not-allowed"
-                                >
-                                    {payingWith === 'points' ? i18n.t("Đang xử lý...", { ns: 'legacy', keySeparator: false }) : i18n.t("Xác nhận", { ns: 'legacy', keySeparator: false })}
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
                 {/* Cancel Order Modal */}
                 {cancelModalOpen && (
                     <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
-                        <div className="bg-white rounded-lg w-full max-w-md overflow-hidden">
-                            <div className="bg-red-600 text-white font-bold text-lg text-center py-3">{i18n.t("Hủy đơn hàng", { ns: 'legacy', keySeparator: false }) + " "}</div>
+                        <div className="bg-white rounded-lg w-full max-w-md max-h-[90vh] overflow-y-auto dark:bg-gray-900">
+                            <div className="bg-red-600 text-white font-bold text-lg text-center py-3">{i18n.t("Hủy đơn hàng", { ns: 'legacy', keySeparator: false })}</div>
                             <div className="p-6">
                                 <p className="text-gray-700 text-center mb-3">{i18n.t("Bạn có chắc muốn hủy đơn hàng", { ns: 'legacy', keySeparator: false }) + " "}{cancelingBill?.order_stt || cancelingBill?.order_id}{" " + i18n.t("không?", { ns: 'legacy', keySeparator: false }) + " "}</p>
-                                <p className="text-sm text-center mb-6 bg-yellow-50 border border-yellow-200 text-yellow-800 rounded p-3">{i18n.t("Việc hủy sẽ tiêu hao", { ns: 'legacy', keySeparator: false }) + " "}<strong>{i18n.t("1 lượt hủy đơn", { ns: 'legacy', keySeparator: false })}</strong>{" " + i18n.t("trong tuần (hiện còn", { ns: 'legacy', keySeparator: false }) + " "}<strong>{cancelAttemptsLeft}</strong>{" " + i18n.t("lượt). Lượt chỉ bị trừ khi đơn đã được hủy và hoàn tiền/điểm xong.", { ns: 'legacy', keySeparator: false }) + " "}</p>
+                                <p className="mb-4 rounded border border-amber-200 bg-amber-50 p-3 text-center text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">{i18n.t('refunds.cancelQuotaNote', { count: cancelAttemptsLeft })}</p>
+                                <label className="mb-3 block text-sm font-medium">{i18n.t('refunds.bankAccountNumber')}<input required value={refundBankAccount} onChange={event => setRefundBankAccount(event.target.value)} maxLength={40} className="mt-1 min-h-11 w-full rounded border bg-white px-3 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" /></label>
+                                <label className="mb-3 block text-sm font-medium">{i18n.t('refunds.bankName')}<input required value={refundBankName} onChange={event => setRefundBankName(event.target.value)} maxLength={120} className="mt-1 min-h-11 w-full rounded border bg-white px-3 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" /></label>
+                                <label className="mb-3 block text-sm font-medium">{i18n.t('refunds.accountHolderName')}<input required value={refundAccountHolder} onChange={event => setRefundAccountHolder(event.target.value)} maxLength={120} className="mt-1 min-h-11 w-full rounded border bg-white px-3 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" /></label>
+                                <label className="mb-5 block text-sm font-medium">{i18n.t('refunds.reason')}<textarea required value={refundRequestReason} onChange={(event) => setRefundRequestReason(event.target.value)} minLength={3} maxLength={500} rows={3} className="mt-1 min-h-20 w-full rounded border border-gray-300 bg-white p-3 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" /></label>
                                 <div className="flex gap-4">
                                     <button
                                         onClick={() => {
                                             setCancelModalOpen(false);
                                             setCancelingBill(null);
+                                            setRefundRequestReason('');
                                         }}
                                         className="flex-1 bg-white border border-gray-300 text-gray-800 font-bold py-2 rounded hover:bg-gray-100"
                                     >{i18n.t("Đóng", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                     <button
                                         onClick={confirmCancelOrder}
-                                        className="flex-1 bg-red-600 text-white font-bold py-2 rounded hover:bg-red-700"
+                                        disabled={refundBankAccount.trim().length < 5 || refundBankName.trim().length < 2 || refundAccountHolder.trim().length < 2 || refundRequestReason.trim().length < 3}
+                                        className="flex-1 bg-red-600 text-white font-bold py-2 rounded hover:bg-red-700 disabled:opacity-50"
                                     >{i18n.t("Xác nhận", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                 </div>
                             </div>
                         </div>
                     </div>
                 )}
+
+                {transferRequestBill && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-3">
+                    <section role="dialog" aria-modal="true" aria-labelledby="booking-transfer-title" className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-5 dark:bg-gray-900">
+                        <h3 id="booking-transfer-title" className="-mx-5 -mt-5 mb-4 rounded-t-xl bg-red-600 px-5 py-4 text-lg font-bold text-white">{i18n.t('orders.transfer')}</h3>
+                        <label className="mt-4 block text-sm font-semibold">{i18n.t('orders.transferAddress')}<input value={transferAddress} onChange={event => setTransferAddress(event.target.value)} maxLength={500} className="mt-1 min-h-11 w-full rounded border bg-white px-3 text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100" /></label>
+                        <button type="button" disabled={transferLocationBusy} onClick={useCurrentTransferLocation} className="mt-2 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-700 disabled:cursor-wait disabled:opacity-60 dark:text-blue-300" aria-live="polite">
+                            {transferLocationBusy && <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-blue-600 border-t-transparent dark:border-blue-300 dark:border-t-transparent" />}
+                            {transferLocationBusy ? i18n.t('orders.locationLoading') : i18n.t('orders.useCurrentLocation')}
+                        </button>
+                        {transferLocationMessage && <p role="status" className={`mt-1 text-sm ${transferLocationMessage === i18n.t('orders.locationResolved') ? 'text-green-700 dark:text-green-300' : 'text-red-600 dark:text-red-400'}`}>{transferLocationMessage}</p>}
+                        <label className="mt-3 block text-sm font-semibold">{i18n.t('orders.transferReason')}<textarea value={transferReason} onChange={event => setTransferReason(event.target.value)} maxLength={500} rows={3} className="mt-1 w-full rounded border bg-white p-3 text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100" /></label>
+                        <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setTransferRequestBill(null)} className="min-h-11 rounded border px-4">{i18n.t('common.close')}</button><button type="button" disabled={transferBusy || !transferAddress.trim() || transferReason.trim().length < 3} onClick={submitTransferRequest} className="min-h-11 rounded bg-red-600 px-4 font-semibold text-white hover:bg-red-700 disabled:opacity-50">{transferBusy ? i18n.t('refunds.loading') : i18n.t('orders.submitTransfer')}</button></div>
+                    </section>
+                </div>}
 
                 <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
                     <h2 className="text-2xl sm:text-3xl font-bold text-gray-800">{i18n.t("Các đơn đã đặt", { ns: 'legacy', keySeparator: false })}</h2>
@@ -1506,7 +1153,7 @@ const BookingsPage = () => {
                                         <div>
                                             <p className="text-sm text-gray-600">{i18n.t("Phương thức thanh toán", { ns: 'legacy', keySeparator: false })}</p>
                                             <p className="font-bold text-red-600">
-                                                {bill.payment_method === 'Points' ? i18n.t("Điểm", { ns: 'legacy', keySeparator: false }) : bill.payment_method === 'vnpay' ? 'VNPay' : (bill.payment_method || '—')}
+                                                {bill.payment_method === 'vnpay' ? 'VNPay' : '—'}
                                             </p>
                                         </div>
                                     </div>
@@ -1524,19 +1171,7 @@ const BookingsPage = () => {
                                                     <span className="font-semibold">{Number(bill.sale_off_percentage)}%</span>
                                                 </div>
                                             )}
-                                            {bill.payment_method === 'Points' ? (
-                                                <>
-                                                    <div className="flex justify-between text-green-700">
-                                                        <span>{i18n.t("Đã thanh toán bằng điểm", { ns: 'legacy', keySeparator: false })}</span>
-                                                        <span className="font-semibold">
-                                                            -{Math.floor(Number(bill.sale_off_total_price ?? bill.subtotal_price) / 100).toLocaleString('vi-VN')}{" " + i18n.t("điểm", { ns: 'legacy', keySeparator: false }) + " "}</span>
-                                                    </div>
-                                                    <div className="flex justify-between font-bold text-gray-800">
-                                                        <span>{i18n.t("Số tiền cần trả:", { ns: 'legacy', keySeparator: false })}</span>
-                                                        <span className="text-red-600">{formatCurrency(Number(bill.total_price || 0))}</span>
-                                                    </div>
-                                                </>
-                                            ) : bill.payment_method === 'vnpay' ? (
+                                            {bill.payment_method === 'vnpay' ? (
                                                 <div className="flex justify-between font-bold text-gray-800">
                                                     <span>{i18n.t("Số tiền đã trả:", { ns: 'legacy', keySeparator: false })}</span>
                                                     <span className="text-red-600">{formatCurrency(Number(bill.sale_off_total_price ?? bill.total_price ?? 0))}</span>
@@ -1547,16 +1182,21 @@ const BookingsPage = () => {
                                                     <span className="text-red-600">{formatCurrency(Number(bill.total_price || 0))}</span>
                                                 </div>
                                             )}
+                                            {bill.refund_request && <div className="flex flex-wrap justify-between gap-2 border-t pt-2 font-semibold text-amber-800 dark:text-amber-300">
+                                                <span>{i18n.t('orders.refundState')}: {i18n.t(`refunds.statuses.${bill.refund_request.status}`, { defaultValue: bill.refund_request.status })}</span>
+                                                <span>{i18n.t('orders.refundAmount')}: {formatCurrency(bill.refund_request.amount)}</span>
+                                            </div>}
                                         </div>
                                     )}
 
-                                    <div className="mt-4 flex justify-between items-center">
-                                        <Badge variant={BOOKING_STATUS_INFO[booking?.booking_status]?.variant ?? 'warning'}>
-                                            {BOOKING_STATUS_INFO[booking?.booking_status]?.label ?? i18n.t("⏳ Chờ thanh toán", { ns: 'legacy', keySeparator: false })}
+                                    <div className="mt-4 flex flex-wrap justify-between items-center gap-3">
+                                        <Badge variant={booking?.B_payment_status === 'refund_pending' ? 'warning' : (BOOKING_STATUS_INFO[booking?.booking_status]?.variant ?? 'warning')}>
+                                            {booking?.B_payment_status === 'refund_pending' ? i18n.t('Đang chờ hoàn tiền', { ns: 'legacy', keySeparator: false }) : (BOOKING_STATUS_INFO[booking?.booking_status]?.label ?? i18n.t("⏳ Chờ thanh toán", { ns: 'legacy', keySeparator: false }))}
                                         </Badge>
 
-                                        {canCancelBooking(bill) && (
-                                            <div className="flex gap-2">
+                                        {(canCancelBooking(bill) || canTransferBooking(bill)) && (
+                                            <div className="ml-auto flex flex-wrap justify-end gap-2">
+                                                {canCancelBooking(bill) && <>
                                                 <button
                                                     onClick={() => handleEditClick(bill)}
                                                     disabled={checkingModify || checkingCancel}
@@ -1566,7 +1206,9 @@ const BookingsPage = () => {
                                                     onClick={() => handleCancelClick(bill)}
                                                     disabled={checkingCancel || checkingModify}
                                                     className="px-4 py-2 bg-red-600 text-white rounded font-bold text-sm hover:bg-red-700 transition disabled:opacity-50 disabled:cursor-not-allowed"
-                                                >{i18n.t("Hủy đơn hàng", { ns: 'legacy', keySeparator: false }) + " "}</button>
+                                                >{i18n.t(booking?.B_payment_status === 'refund_pending' ? 'Yêu cầu hoàn tiền' : "Hủy đơn hàng", { ns: 'legacy', keySeparator: false }) + " "}</button>
+                                                </>}
+                                                {canTransferBooking(bill) && <button type="button" onClick={() => { setTransferRequestBill(bill); setTransferAddress(''); setTransferReason(''); }} className="min-h-11 rounded bg-red-600 px-4 font-bold text-white hover:bg-red-700">{i18n.t('orders.transfer')}</button>}
                                             </div>
                                         )}
                                     </div>
@@ -1617,16 +1259,6 @@ const BookingsPage = () => {
                 <p className="text-gray-700">{cancelErrorMessage}</p>
             </Modal>
 
-            {/* Lỗi thanh toán bằng điểm: modal có nút Đóng, không tự ẩn */}
-            <Modal
-                isOpen={!!pointsErrorMessage}
-                title={i18n.t("Lỗi thanh toán bằng điểm", { ns: 'legacy', keySeparator: false })}
-                onClose={() => setPointsErrorMessage(null)}
-                cancelText="Đóng"
-            >
-                <p className="text-gray-700">{pointsErrorMessage}</p>
-            </Modal>
-
             <IngredientLimitModal
                 isOpen={!!stockError}
                 onClose={() => {
@@ -1650,6 +1282,7 @@ const BookingsPage = () => {
                 showHeaderClose
                 showFooterClose={false}
                 onClose={() => setAlertMessage('')}
+                zIndexOverride={100}
             >
                 <p className="text-gray-700">{alertMessage}</p>
             </Modal>

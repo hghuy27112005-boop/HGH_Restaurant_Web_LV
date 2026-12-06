@@ -3,7 +3,6 @@ import i18n from '../../../i18n.js';
 import React, { useState, useEffect, useRef } from 'react';
 import { adminAPI } from '../../../services/api';
 import { TableLoading, Card, Badge, Modal, CountdownTimer } from '../../../components/Shared';
-import { StatGrid, StatCard } from '../../../components/AdminUI';
 import {
     DateFilter, Pagination, todayDateFilter, emptyDateFilter, dateFilterToParams,
     EXPORT_LIMIT, fetchAllRows, downloadXlsx,
@@ -11,28 +10,51 @@ import {
 import { translateDishName } from '../../../dishTranslations';
 
 const DELIVERY_STATUS = {
+    awaiting_review: { get label() { return i18n.t("Chờ nhà hàng xác nhận", { ns: 'legacy', keySeparator: false }); }, color: 'warning' },
     scheduled: { get label() { return i18n.t("Đã lên lịch", { ns: 'legacy', keySeparator: false }); }, color: 'info' },
     preparing: { get label() { return i18n.t("Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); }, color: 'info' },
+    ready_for_pickup: { get label() { return i18n.t("Món sẵn sàng chờ giao", { ns: 'legacy', keySeparator: false }); }, color: 'warning' },
     shipping: { get label() { return i18n.t("Đang giao hàng", { ns: 'legacy', keySeparator: false }); }, color: 'info' },
+    awaiting_receipt_otp: { get label() { return i18n.t('orders.status.delivery.awaiting_receipt_otp'); }, color: 'warning' },
+    awaiting_customer: { get label() { return i18n.t('orders.status.delivery.awaiting_customer'); }, color: 'warning' },
+    delivery_exception: { get label() { return i18n.t("Cần xác minh giao hàng", { ns: 'legacy', keySeparator: false }); }, color: 'danger' },
     completed: { get label() { return i18n.t("Đã giao hàng", { ns: 'legacy', keySeparator: false }); }, color: 'success' },
+    failed: { get label() { return i18n.t("Giao thất bại", { ns: 'legacy', keySeparator: false }); }, color: 'danger' },
     cancelled: { get label() { return i18n.t("Đã hủy", { ns: 'legacy', keySeparator: false }); }, color: 'danger' },
 };
 
 const PAYMENT_STATUS = {
     unpaid: { get label() { return i18n.t("Chưa thanh toán", { ns: 'legacy', keySeparator: false }); }, color: 'danger' },
     paid: { get label() { return i18n.t("Đã thanh toán", { ns: 'legacy', keySeparator: false }); }, color: 'success' },
+    refund_pending: { get label() { return i18n.t("Đang chờ hoàn tiền", { ns: 'legacy', keySeparator: false }); }, color: 'warning' },
     refunded: { get label() { return i18n.t("Đã hoàn tiền", { ns: 'legacy', keySeparator: false }); }, color: 'warning' },
 };
 
-const methodLabel = (m) => m === 'Points' ? i18n.t('Điểm', { ns: 'legacy', keySeparator: false }) : m === 'vnpay' ? 'VNPay' : m || '—';
+const methodLabel = (m) => m === 'vnpay' ? 'VNPay' : '—';
 
 const STAT_CARDS = [
+    { key: 'awaiting_review', get label() { return i18n.t("Chờ nhà hàng xác nhận", { ns: 'legacy', keySeparator: false }); }, icon: 'fa-clock', tone: 'orange' },
     { key: 'scheduled', get label() { return i18n.t("Đã lên lịch", { ns: 'legacy', keySeparator: false }); }, icon: 'fa-calendar-check', tone: 'blue' },
     { key: 'preparing', get label() { return i18n.t("Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); }, icon: 'fa-fire-burner', tone: 'orange' },
     { key: 'shipping', get label() { return i18n.t("Đang giao hàng", { ns: 'legacy', keySeparator: false }); }, icon: 'fa-truck', tone: 'purple' },
     { key: 'completed', get label() { return i18n.t("Đã giao hàng", { ns: 'legacy', keySeparator: false }); }, icon: 'fa-circle-check', tone: 'green' },
     { key: 'cancelled', get label() { return i18n.t("Đã hủy", { ns: 'legacy', keySeparator: false }); }, icon: 'fa-ban', tone: 'gray' },
 ];
+
+const OrderStatCard = ({ label, value, icon, tone = 'gray' }) => {
+    const cardTone = ['red', 'blue', 'orange', 'purple', 'green'].includes(tone) ? tone : 'gray';
+    return (
+        <article data-tone={cardTone} className="order-workflow-stat min-h-[72px] rounded-xl border shadow-sm px-3 py-2 flex items-center gap-3">
+            <span className="order-workflow-stat-icon w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0" aria-hidden="true">
+                <i className={`fas ${icon || 'fa-chart-simple'}`} />
+            </span>
+            <div className="min-w-0 flex-1">
+                <p className="order-workflow-stat-label text-xs leading-4 whitespace-normal break-words">{typeof label === 'string' ? i18n.t(label, { ns: 'legacy', keySeparator: false }) : label}</p>
+                <p className="order-workflow-stat-value text-2xl font-bold leading-tight tabular-nums">{value ?? 0}</p>
+            </div>
+        </article>
+    );
+};
 
 const emptyFilters = () => ({ date: todayDateFilter(), userId: '', status: '', method: '' });
 
@@ -47,6 +69,14 @@ const formatExpected = (value) => value
         hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric',
     })
     : '—';
+
+const toDateTimeLocal = (value) => {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 16);
+};
 
 
 const AdminDeliveriesTab = () => {
@@ -67,6 +97,33 @@ const AdminDeliveriesTab = () => {
     const requestRef = useRef(0);
 
     const [selectedDelivery, setSelectedDelivery] = useState(null);
+    const [failedReason, setFailedReason] = useState('');
+    const [cancelReason, setCancelReason] = useState('');
+    const [schedulePrepAt, setSchedulePrepAt] = useState('');
+    const [scheduleEta, setScheduleEta] = useState('');
+    const [scheduleReason, setScheduleReason] = useState('');
+    const [receiptResult, setReceiptResult] = useState(null);
+    const receiptResultSeenRef = useRef({});
+    const [workflowBusy, setWorkflowBusy] = useState(false);
+    const performWorkflow = async (action, extra = {}) => {
+        if (workflowBusy || !selectedDelivery) return;
+        setWorkflowBusy(true);
+        try {
+            await adminAPI.deliveries.workflow(selectedDelivery.delivery_id, action, extra);
+            const updated = await adminAPI.deliveries.getAll(listParams(page));
+            setDeliveries(updated.data?.data || []);
+            setSelectedDelivery(updated.data?.data?.find((row) => row.delivery_id === selectedDelivery.delivery_id) || null);
+        } catch (err) {
+            setErrorMessage(err.response?.data?.message || i18n.t('Không thể cập nhật trạng thái.', { ns: 'legacy', keySeparator: false }));
+            if (err.response?.data?.exception) {
+                const updated = await adminAPI.deliveries.getAll(listParams(page));
+                setDeliveries(updated.data?.data || []);
+                setSelectedDelivery(updated.data?.data?.find((row) => row.delivery_id === selectedDelivery.delivery_id) || null);
+            }
+        } finally {
+            setWorkflowBusy(false);
+        }
+    };
     const [exporting, setExporting] = useState(false);
     const [exportingPdf, setExportingPdf] = useState(false);
 
@@ -85,12 +142,45 @@ const AdminDeliveriesTab = () => {
             setExportingPdf(false);
         }
     };
-    const [, setClock] = useState(Date.now());
+    const [clock, setClock] = useState(Date.now());
 
     useEffect(() => {
         const timer = setInterval(() => setClock(Date.now()), 30000);
         return () => clearInterval(timer);
     }, []);
+
+    useEffect(() => {
+        if (!selectedDelivery || selectedDelivery.delivery_status !== 'awaiting_receipt_otp') return undefined;
+        let active = true;
+        let initialized = false;
+        const poll = async () => {
+            try {
+                const response = await adminAPI.deliveries.getReceiptResult(selectedDelivery.delivery_id);
+                if (!active) return;
+                const result = response.data?.data;
+                if (!result?.id) {
+                    initialized = true;
+                    return;
+                }
+                const previous = receiptResultSeenRef.current[selectedDelivery.delivery_id];
+                receiptResultSeenRef.current[selectedDelivery.delivery_id] = result.id;
+                if (initialized && previous !== result.id) {
+                    const ok = result.result === 'receipt_verified';
+                    const message = ok ? i18n.t('orders.receiptVerified') : result.result === 'receipt_locked' ? i18n.t('orders.receiptLocked') : i18n.t('orders.receiptIncorrect');
+                    setReceiptResult({ ok, message });
+                    const updated = await adminAPI.deliveries.getAll(listParams(page));
+                    setDeliveries(updated.data?.data || []);
+                    setSelectedDelivery(updated.data?.data?.find((row) => row.delivery_id === selectedDelivery.delivery_id) || null);
+                }
+                initialized = true;
+            } catch {
+                // Polling is best-effort; workflow actions remain available if the refresh fails.
+            }
+        };
+        poll();
+        const timer = setInterval(poll, 3000);
+        return () => { active = false; clearInterval(timer); };
+    }, [selectedDelivery?.delivery_id, selectedDelivery?.delivery_status]);
 
     useEffect(() => {
         const handler = (e) => {
@@ -226,12 +316,12 @@ const AdminDeliveriesTab = () => {
     return (
         <div>
             {/* Thống kê */}
-            <StatGrid>
-                <StatCard label="Tổng giao hàng" value={stats.total} icon="fa-box" tone="red" />
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3 mb-5">
+                <OrderStatCard label={i18n.t("Tổng giao hàng", { ns: 'legacy', keySeparator: false })} value={stats.total} icon="fa-box" tone="red" />
                 {STAT_CARDS.map((c) => (
-                    <StatCard key={c.key} label={c.label} value={stats[c.key]} icon={c.icon} tone={c.tone} />
+                    <OrderStatCard key={c.key} label={c.label} value={stats[c.key]} icon={c.icon} tone={c.tone} />
                 ))}
-            </StatGrid>
+            </div>
 
             {/* Thanh công cụ: mã hóa đơn + bộ lọc lớn + xuất CSV */}
             <div className="mb-4 flex flex-wrap items-center gap-3 bg-white rounded-xl border border-gray-100 shadow-sm p-3">
@@ -285,7 +375,6 @@ const AdminDeliveriesTab = () => {
                                 <select value={draft.method} onChange={(e) => setDraft({ ...draft, method: e.target.value })} className={inputClass}>
                                     <option value="">{i18n.t("Tất cả", { ns: 'legacy', keySeparator: false })}</option>
                                     <option value="vnpay">VNPay</option>
-                                    <option value="Points">{i18n.t("Điểm", { ns: 'legacy', keySeparator: false })}</option>
                                 </select>
                             </div>
                             <div className="mt-6 flex gap-3">
@@ -351,7 +440,7 @@ const AdminDeliveriesTab = () => {
                                     </td>
                                     <td className="px-4 py-2">
                                         <button
-                                            onClick={() => setSelectedDelivery(d)}
+                                            onClick={() => { setSelectedDelivery(d); setFailedReason(''); setCancelReason(''); setScheduleReason(''); setSchedulePrepAt(toDateTimeLocal(d.preparation_estimated_at || d.cooking_at)); setScheduleEta(toDateTimeLocal(d.estimated_completion_at)); }}
                                             className="px-2 py-1 bg-red-600 text-white rounded text-xs hover:bg-red-700"
                                         >{i18n.t("Chi tiết", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                     </td>
@@ -410,6 +499,10 @@ const AdminDeliveriesTab = () => {
                                         <p className="text-xs text-gray-500">{i18n.t("Thời điểm hàng tới (dự kiến)", { ns: 'legacy', keySeparator: false })}</p>
                                         <p className="text-sm font-semibold">{formatExpected(sd.estimated_completion_at)}</p>
                                     </div>
+                                    <div className="col-span-2 min-w-0">
+                                        <p className="text-xs text-gray-500">{i18n.t('orders.actualCookingStarted')}</p>
+                                        <p className="text-sm font-semibold">{formatExpected(sd.preparation_started_at)}</p>
+                                    </div>
                                 </div>
                             </div>
 
@@ -431,6 +524,13 @@ const AdminDeliveriesTab = () => {
                                 </div>
                             </div>
 
+                            {sd.booking_transfer && <div className="rounded border border-blue-300 bg-blue-50 p-3 text-sm text-blue-950 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100">
+                                <p className="font-semibold">{i18n.t('orders.transfer')} · {i18n.t('orders.transferAddress')}: {sd.booking_transfer.address}</p>
+                                <p>{i18n.t('orders.transferReason')}: {sd.booking_transfer.request_reason || '—'}</p>
+                                <p>{i18n.t('orders.estimatedDeliveryStart')}: {formatDateTime(sd.booking_transfer.estimated_delivery_start_at)}</p>
+                                <p>{i18n.t('orders.estimatedDeliveryArrival')}: {formatDateTime(sd.booking_transfer.estimated_arrival_at)}</p>
+                            </div>}
+
                             <div className="border-t border-red-600 pt-4">
                                 <h3 className="font-bold text-lg mb-3">{i18n.t("Danh sách các món", { ns: 'legacy', keySeparator: false })}</h3>
                                 <table className="w-full max-w-lg text-sm bg-white border border-black border-t-4 border-t-red-600">
@@ -446,9 +546,6 @@ const AdminDeliveriesTab = () => {
                                             <tr key={i}>
                                                 <td className="py-2 px-3 border border-black">
                                                     <div>{translateDishName(item.dish || item)}</div>
-                                                    {item.customization_name && (
-                                                        <div className="mt-1 text-xs text-gray-500">{i18n.t("Công thức thay thế:", { ns: 'legacy', keySeparator: false }) + " "}{item.customization_name}</div>
-                                                    )}
                                                 </td>
                                                 <td className="py-2 px-3 text-center border border-black">{item.quantity}</td>
                                                 <td className="py-2 px-3 text-right font-bold text-red-600 border border-black">
@@ -475,13 +572,6 @@ const AdminDeliveriesTab = () => {
                                                 <td colSpan={2} className="py-2 px-3 font-bold border border-black text-orange-500">{i18n.t("Giảm giá VNPay:", { ns: 'legacy', keySeparator: false })}</td>
                                                 <td className="py-2 px-3 text-right font-bold text-orange-500 border border-black">
                                                     -{formatCurrency(Number(sd.order?.subtotal_price || 0) - Number(bill?.total_price || 0))}</td>
-                                            </tr>
-                                        )}
-                                        {bill?.payment_method === 'Points' && (
-                                            <tr>
-                                                <td colSpan={2} className="py-2 px-3 font-bold border border-black text-green-600">{i18n.t("Đã thanh toán bằng điểm:", { ns: 'legacy', keySeparator: false })}</td>
-                                                <td className="py-2 px-3 text-right font-bold text-green-600 border border-black">
-                                                    -{Math.floor(Number(bill?.sale_off_total_price ?? sd.order?.subtotal_price ?? 0) / 100).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN')}{" " + i18n.t("điểm", { ns: 'legacy', keySeparator: false }) + " "}</td>
                                             </tr>
                                         )}
                                         <tr>
@@ -540,7 +630,46 @@ const AdminDeliveriesTab = () => {
                                 </div>
                             </div>
 
-                            <div className="border-t border-red-600 pt-4 flex gap-2">
+                            <div className="border-t border-red-600 pt-4 flex flex-wrap gap-2">
+                                {['scheduled', 'preparing', 'ready_for_pickup', 'shipping'].includes(sd.delivery_status) && <div className="w-full rounded border border-blue-300 bg-blue-50 p-3 text-blue-950 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100">
+                                    <h4 className="font-semibold">{i18n.t('Điều chỉnh giờ dự tính', { ns: 'legacy', keySeparator: false })}</h4>
+                                    <p className="mb-2 text-xs">{i18n.t('Lịch mới là ước tính, không phải cam kết.', { ns: 'legacy', keySeparator: false })}</p>
+                                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                        {sd.delivery_status === 'scheduled' && <label className="text-sm">{i18n.t('Giờ chuẩn bị dự tính mới', { ns: 'legacy', keySeparator: false })}<input type="datetime-local" value={schedulePrepAt} onChange={event => setSchedulePrepAt(event.target.value)} className="mt-1 min-h-11 w-full rounded border border-blue-300 bg-white px-2 text-gray-900 dark:border-blue-700 dark:bg-gray-900 dark:text-white" /></label>}
+                                        <label className="text-sm">{i18n.t('Giờ nhận dự tính mới', { ns: 'legacy', keySeparator: false })}<input type="datetime-local" value={scheduleEta} onChange={event => setScheduleEta(event.target.value)} className="mt-1 min-h-11 w-full rounded border border-blue-300 bg-white px-2 text-gray-900 dark:border-blue-700 dark:bg-gray-900 dark:text-white" /></label>
+                                    </div>
+                                    <input value={scheduleReason} onChange={event => setScheduleReason(event.target.value)} maxLength={300} placeholder={i18n.t('Lý do đổi lịch', { ns: 'legacy', keySeparator: false })} className="mt-2 min-h-11 w-full rounded border border-blue-300 bg-white px-3 text-gray-900 dark:border-blue-700 dark:bg-gray-900 dark:text-white" />
+                                    <button disabled={!scheduleEta || scheduleReason.trim().length < 3 || (sd.delivery_status === 'scheduled' && !schedulePrepAt)} onClick={() => performWorkflow('reschedule', { estimated_completion_at: scheduleEta, ...(sd.delivery_status === 'scheduled' ? { preparation_estimated_at: schedulePrepAt } : {}), reason: scheduleReason.trim() })} className="mt-2 min-h-11 rounded bg-blue-800 px-4 text-white disabled:opacity-50">{i18n.t('Lưu giờ dự tính mới và báo khách', { ns: 'legacy', keySeparator: false })}</button>
+                                </div>}
+                                {sd.delivery_status === 'awaiting_review' && <><button disabled={workflowBusy} onClick={() => performWorkflow('accept')} className="min-h-11 px-4 bg-green-600 text-white rounded disabled:cursor-wait disabled:opacity-60">{workflowBusy ? <><i className="fas fa-spinner animate-spin mr-2" aria-hidden="true" />{i18n.t('Đang xử lý...', { ns: 'legacy', keySeparator: false })}</> : i18n.t('Nhận đơn', { ns: 'legacy', keySeparator: false })}</button><button disabled={workflowBusy} onClick={() => performWorkflow('reject')} className="min-h-11 px-4 bg-red-700 text-white rounded disabled:cursor-wait disabled:opacity-60">{workflowBusy ? <><i className="fas fa-spinner animate-spin mr-2" aria-hidden="true" />{i18n.t('Đang xử lý...', { ns: 'legacy', keySeparator: false })}</> : i18n.t('Từ chối / hoàn tiền', { ns: 'legacy', keySeparator: false })}</button></>}
+                                {['scheduled', 'preparing', 'ready_for_pickup'].includes(sd.delivery_status) && <div className="w-full rounded border border-red-300 bg-red-50 p-3 text-red-950 dark:border-red-800 dark:bg-red-950 dark:text-red-100">
+                                    <p className="text-sm">{i18n.t('Nếu nhà hàng không thể thực hiện đơn, hãy ghi lý do. Yêu cầu hoàn VNPay sẽ được xử lý theo từng bước; khách xác nhận đã nhận hoàn sau khi nhà hàng ghi nhận hoàn tiền.', { ns: 'legacy', keySeparator: false })}</p>
+                                    {sd.order?.stock_deducted_at && <p className="text-sm">{i18n.t('Bếp đã bắt đầu nấu; hệ thống giữ nguyên phần tiêu thụ kho và ghi đơn giao thất bại.', { ns: 'legacy', keySeparator: false })}</p>}
+                                    <input value={cancelReason} onChange={event => setCancelReason(event.target.value)} maxLength={300} placeholder={i18n.t('Lý do nhà hàng hủy đơn', { ns: 'legacy', keySeparator: false })} className="mt-2 min-h-11 w-full rounded border border-red-300 bg-white px-3 text-gray-900 dark:border-red-700 dark:bg-gray-900 dark:text-white" />
+                                    <button disabled={cancelReason.trim().length < 3} onClick={() => performWorkflow('cancel', { reason: cancelReason.trim() })} className="mt-2 min-h-11 rounded bg-red-800 px-4 text-white disabled:opacity-50">{i18n.t('Hủy đơn và xử lý khoản hoàn', { ns: 'legacy', keySeparator: false })}</button>
+                                </div>}
+                                {sd.delivery_status === 'scheduled' && <button disabled={workflowBusy || (Boolean(sd.preferred_delivery_time) && (!sd.preparation_estimated_at || Date.parse(sd.preparation_estimated_at) > clock))} onClick={() => performWorkflow('prep_start')} className="min-h-11 px-4 bg-orange-600 text-white rounded disabled:cursor-not-allowed disabled:opacity-50">{i18n.t('orders.confirmCooking')}</button>}
+                                {sd.delivery_status === 'preparing' && <button disabled={workflowBusy} onClick={() => performWorkflow('ready')} className="min-h-11 px-4 bg-green-700 text-white rounded disabled:cursor-wait disabled:opacity-60">{workflowBusy ? <><i className="fas fa-spinner animate-spin mr-2" aria-hidden="true" />{i18n.t('Đang xử lý...', { ns: 'legacy', keySeparator: false })}</> : i18n.t('orders.markReady')}</button>}
+                                {sd.delivery_status === 'ready_for_pickup' && <button disabled={workflowBusy} onClick={() => performWorkflow('start_delivery')} className="min-h-11 rounded-lg bg-red-600 px-4 font-semibold text-white hover:bg-red-700 disabled:opacity-50">{i18n.t('Bắt đầu giao hàng', { ns: 'legacy', keySeparator: false })}</button>}
+                                {sd.delivery_status === 'shipping' && <>
+                                    <button type="button" disabled={!sd.courier_arrived_at || workflowBusy} onClick={() => performWorkflow('request_receipt_code')} className="min-h-11 rounded bg-indigo-700 px-4 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{i18n.t('orders.dispatchSendCode')}</button>
+                                    <div className="flex min-w-full flex-col gap-2 sm:min-w-64 sm:flex-row"><input value={failedReason} onChange={event => setFailedReason(event.target.value)} maxLength={500} placeholder={i18n.t('Lý do giao thất bại', { ns: 'legacy', keySeparator: false })} className="min-h-11 min-w-0 flex-1 rounded border border-gray-300 bg-white px-3 text-gray-800"/><button disabled={!failedReason.trim()} onClick={() => performWorkflow('failed', { reason: failedReason.trim() })} className="min-h-11 px-4 bg-red-700 text-white rounded disabled:opacity-50">{i18n.t('Giao thất bại', { ns: 'legacy', keySeparator: false })}</button></div>
+                                </>}
+                                {sd.delivery_status === 'awaiting_receipt_otp' && <div className="flex w-full flex-col gap-2 rounded border border-indigo-200 bg-indigo-50 p-3 text-indigo-950 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-100">
+                                    <p>{i18n.t('orders.status.delivery.awaiting_receipt_otp')}</p>
+                                    <button type="button" disabled={workflowBusy} onClick={() => performWorkflow('request_receipt_code')} className="min-h-11 self-start rounded bg-indigo-700 px-4 font-semibold text-white disabled:opacity-50">{i18n.t('orders.resendReceiptCode')}</button>
+                                </div>}
+                                {sd.delivery_status === 'awaiting_customer' && <p className="rounded border border-green-200 bg-green-50 p-3 text-green-900 dark:border-green-800 dark:bg-green-950 dark:text-green-100">{i18n.t('orders.status.delivery.awaiting_customer')}</p>}
+                                {sd.delivery_status === 'delivery_exception' && <div className="flex min-w-full flex-col gap-2 rounded bg-amber-100 p-3 text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+                                    <p role="status">{i18n.t('Đơn cần điều phối xác minh. Không được tự đánh dấu đã giao.', { ns: 'legacy', keySeparator: false })}</p>
+                                    <input value={failedReason} onChange={event => setFailedReason(event.target.value)} maxLength={500} placeholder={i18n.t('Ghi chú điều phối sau xác minh', { ns: 'legacy', keySeparator: false })} className="min-h-11 w-full rounded border border-amber-400 bg-white px-3 text-gray-900 dark:bg-gray-900 dark:text-white"/>
+                                    <div className="flex flex-wrap gap-2">
+                                        <button disabled={!failedReason.trim()} onClick={() => { performWorkflow('resume_delivery', { reason: failedReason.trim() }); setFailedReason(''); }} className="min-h-11 rounded bg-amber-800 px-4 text-white disabled:opacity-50">{i18n.t('Mở lại bước giao sau xác minh', { ns: 'legacy', keySeparator: false })}</button>
+                                        <button disabled={!failedReason.trim()} onClick={() => performWorkflow('resolve_failure', { resolution_reason: failedReason.trim() })} className="min-h-11 rounded bg-red-800 px-4 text-white disabled:opacity-50">{i18n.t('Chốt giao thất bại và xử lý hoàn', { ns: 'legacy', keySeparator: false })}</button>
+                                    </div>
+                                    <p className="text-xs">{i18n.t('Phí ship do shipper thu trực tiếp và không nằm trong tiền hoàn của nhà hàng.', { ns: 'legacy', keySeparator: false })}</p>
+                                </div>}
+                                {sd.delivery_status === 'failed' && sd.D_payment_status === 'paid' && <div className="flex min-w-full flex-col gap-2 rounded bg-red-50 p-3 text-red-950 dark:bg-red-950 dark:text-red-100">
                                 <button
                                     onClick={() => handleExportPdf(bill?.bill_id)}
                                     disabled={exportingPdf || !bill?.bill_id}
@@ -552,9 +681,10 @@ const AdminDeliveriesTab = () => {
                                     onClick={() => setSelectedDelivery(null)}
                                     className="ml-auto px-4 py-2 bg-gray-300 text-gray-800 rounded hover:bg-gray-400 text-sm"
                                 >{i18n.t("Đóng", { ns: 'legacy', keySeparator: false }) + " "}</button>
-                            </div>
+                            </div>}
                         </div>
                     </div>
+                </div>
                 </div>
             )}
 
@@ -564,9 +694,13 @@ const AdminDeliveriesTab = () => {
                 title={i18n.t("Thông báo", { ns: 'legacy', keySeparator: false })}
                 showHeaderClose
                 showFooterClose={false}
+                zIndexOverride={1200}
                 onClose={() => setErrorMessage(null)}
             >
                 <p className="text-gray-700">{errorMessage}</p>
+            </Modal>
+            <Modal isOpen={!!receiptResult} title={i18n.t('orders.receiptResult')} showHeaderClose showFooterClose={false} zIndexOverride={1200} onClose={() => setReceiptResult(null)}>
+                <p role={receiptResult?.ok ? 'status' : 'alert'} className={receiptResult?.ok ? 'text-green-800 dark:text-green-200' : 'text-red-800 dark:text-red-200'}>{receiptResult?.message}</p>
             </Modal>
         </div>
     );

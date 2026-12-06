@@ -22,21 +22,34 @@ return new class extends Migration
                 ->on('orders')
                 ->onDelete('cascade');
 
+            // table_number is a historical display snapshot; stable ID permits number reuse.
             $table->integer('table_number');
-
-            $table->foreign('table_number')
-                ->references('table_number')
-                ->on('restaurant_tables');
+            $table->foreignId('restaurant_table_id')->nullable()
+                ->constrained('restaurant_tables', 'restaurant_table_id');
 
             $table->date('booking_date');
 
             $table->time('start_time');
 
             $table->time('end_time');
+            $table->timestamp('preparation_estimated_at')->nullable();
+            $table->timestamp('preparation_started_at')->nullable();
+            $table->timestamp('prep_confirmed_at')->nullable();
+            $table->timestamp('ready_at')->nullable();
+            $table->timestamp('guest_arrived_at')->nullable();
+            $table->timestamp('customer_arrival_reported_at')->nullable();
+            $table->timestamp('customer_leave_reported_at')->nullable();
+            $table->timestamp('transfer_requested_at')->nullable();
+            $table->timestamp('no_show_at')->nullable();
+            $table->timestamp('served_at')->nullable();
+            $table->timestamp('guest_left_at')->nullable();
+            $table->timestamp('table_ready_at')->nullable();
+            $table->timestamp('reviewed_at')->nullable();
 
             $table->enum('B_payment_status', [
                 'unpaid',
                 'paid',
+                'refund_pending',
                 'refunded'
             ])->default('unpaid');
 
@@ -45,9 +58,19 @@ return new class extends Migration
                 'waiting_confirmation',
                 'waiting_payment',
                 'scheduled',
+                'awaiting_review',
+                'confirmed',
+                'rejected',
                 'preparing',
+                'guest_arrived',
+                'compensated',
+                'served',
+                'guest_left',
+                'no_show',
                 'completed',
-                'cancelled'
+                'cancelled',
+                'converted_to_delivery',
+                'transfer_requested'
             ])->default('waiting_info');
 
             $table->timestamp('created_at')->useCurrent();
@@ -68,10 +91,10 @@ return new class extends Migration
             ALTER TABLE booking_tables
             ADD CONSTRAINT booking_tables_no_overlap
             EXCLUDE USING gist (
-                table_number WITH =,
+                restaurant_table_id WITH =,
                 tsrange(booking_date + start_time, booking_date + end_time) WITH &&
             )
-            WHERE (booking_status <> 'cancelled')
+            WHERE (booking_status NOT IN ('cancelled', 'converted_to_delivery', 'compensated', 'completed', 'guest_left', 'no_show', 'rejected'))
         ");
     }
 

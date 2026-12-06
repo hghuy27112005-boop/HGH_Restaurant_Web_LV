@@ -7,8 +7,6 @@ use App\Models\Bill;
 use App\Models\Order;
 use App\Models\Dish;
 use App\Models\Delivery;
-use App\Models\Points;
-use App\Models\Statistics;
 use App\Models\BookingTable;
 use App\Services\OrderCodeGenerator;
 use App\Support\PreferredLanguage;
@@ -26,6 +24,7 @@ class BillController extends Controller
      */
     public function store(Request $request)
     {
+        $this->rejectLegacyRecipeCustomization($request);
         if (!$request->user()->hasOrderPhone()) {
             return response()->json([
                 'code' => 'order_phone_required',
@@ -37,29 +36,27 @@ class BillController extends Controller
 
         $validated = $request->validate([
             'order_type' => 'required|in:booking_table,delivery',
+            'payment_method' => 'sometimes|in:vnpay',
             'items' => 'required|array|min:1',
             'items.*.dish_id' => 'required|exists:dishes,dish_id',
             'items.*.quantity' => 'required|integer|min:1|max:' . \App\Models\Stock::ORDER_LIMIT,
-            'items.*.customization_id' => 'nullable|integer|exists:dish_customizations,dish_customization_id',
             'items.*.price_tier' => 'nullable|in:low,standard,high',
-            'items.*.customization_name' => 'nullable|string|max:255',
-            'items.*.ingredients' => 'nullable|string',
-            'items.*.removed_ingredients' => 'nullable|array',
             'delivery.address' => 'required_if:order_type,delivery|string|max:500',
             'booking_table' => 'required_if:order_type,booking_table|array',
             'booking_table.tables' => 'required_if:order_type,booking_table|array|min:1|max:3',
             'booking_table.tables.*' => 'integer|distinct|exists:restaurant_tables,table_number',
+            'booking_table.guest_count' => 'required_if:order_type,booking_table|integer|min:1|max:40',
+            'booking_table.together' => 'required_with:booking_table.guest_count|boolean',
+            'booking_table.required_floor' => 'nullable|integer|between:0,3',
             'booking_table.start_date' => 'required_if:order_type,booking_table|date_format:Y-m-d|after_or_equal:today|before_or_equal:' . now()->addDays(60)->format('Y-m-d'),
             'booking_table.start_time' => 'required_if:order_type,booking_table|date_format:H:i',
             'booking_table.end_time' => 'required_if:order_type,booking_table|date_format:H:i',
         ]);
 
+        if ($validated['order_type'] === 'delivery' && count($validated['items']) === 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['items' => 'Đơn ship cần có ít nhất một món.']);
+        }
         \App\Models\Stock::assertCartLineLimits($validated['items']);
-        app(\App\Services\DishCustomizationService::class)->assertOwnedVariants(
-            $validated['items'],
-            (int) $request->user()->user_id
-        );
-
         if ($validated['order_type'] === 'booking_table') {
             // Kiểm tra khung giờ ở backend (không chỉ tin frontend): 07:00-22:00, tối đa 90 phút
             [$sH, $sM] = array_map('intval', explode(':', $validated['booking_table']['start_time']));
@@ -78,9 +75,18 @@ class BillController extends Controller
             }
 
             $bookingStart = \Carbon\Carbon::parse($validated['booking_table']['start_date'] . ' ' . $validated['booking_table']['start_time']);
-            if ($bookingStart->lt(now()->addMinutes(60))) {
+            $hasPreorder = count($validated['items']) > 0;
+            $portionCount = array_sum(array_map(fn ($item) => (int) $item['quantity'], $validated['items']));
+            $prepMinutes = $hasPreorder ? Delivery::preparationMinutesForPortions($portionCount) : 0;
+            $earliestStart = Delivery::earliestBookingArrivalForDateAt(now(), $validated['booking_table']['start_date'], $prepMinutes);
+            if ($bookingStart->lt($earliestStart)) {
                 return response()->json([
-                    'message' => 'Giờ đến phải cách hiện tại ít nhất 60 phút. Vui lòng quay lại chọn lại thời gian.',
+                    'code' => 'booking_preparation_time_too_early',
+                    'earliest_start_at' => $earliestStart->toIso8601String(),
+                    'preparation_minutes' => $prepMinutes,
+                    'message' => PreferredLanguage::fromRequest($request) === 'en'
+                        ? "Preordered dishes need about {$prepMinutes} minutes to prepare. Choose an arrival time no earlier than {$earliestStart->format('H:i d/m/Y')}."
+                        : "Món đặt trước cần khoảng {$prepMinutes} phút chuẩn bị. Vui lòng chọn giờ đến từ {$earliestStart->format('H:i d/m/Y')} trở đi.",
                 ], 422);
             }
         }
@@ -98,6 +104,18 @@ class BillController extends Controller
             // Serialize daily MAX + 1 code allocation across all order creation paths.
             DB::select('SELECT pg_advisory_xact_lock(6142026)');
 
+            $tableRecords = collect();
+            if ($validated['order_type'] === 'booking_table' && isset($validated['booking_table']['guest_count'])) {
+                $seating = $validated['booking_table'];
+                app(\App\Services\SeatingPlanner::class)->assertEfficientSelection($seating['tables'], $seating + ['date' => $seating['start_date']], PreferredLanguage::fromRequest($request), true);
+                $occupied = app(\App\Services\SeatingPlanner::class)->occupied($seating['start_date'], $seating['start_time'], $seating['end_time']);
+                if (array_intersect($occupied, $seating['tables'])) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['tables' => PreferredLanguage::fromRequest($request) === 'en' ? 'Some selected tables are no longer available. Please choose again.' : 'Một số bàn đã có người đặt. Vui lòng chọn lại.']);
+                }
+                $tableRecords = \App\Models\RestaurantTable::where('is_active', true)->whereIn('table_number', $seating['tables'])->lockForUpdate()->get()->keyBy('table_number');
+                if ($tableRecords->count() !== count($seating['tables'])) throw \Illuminate\Validation\ValidationException::withMessages(['tables' => PreferredLanguage::fromRequest($request) === 'en' ? 'Some selected tables are no longer active.' : 'Một số bàn đã ngừng phục vụ. Vui lòng chọn lại.']);
+            }
+
             // Lấy giá thật từ bảng dishes — KHÔNG tin price_at_order do client gửi lên,
             // vì client có thể chỉnh sửa giá trước khi gửi request.
             $dishIds = collect($validated['items'])->pluck('dish_id')->unique();
@@ -114,8 +132,11 @@ class BillController extends Controller
                     'message' => 'Một hoặc nhiều món hiện không được bán.',
                 ], 422);
             }
+            app(\App\Services\SellableDishService::class)->assertDishIds(
+                $dishIds->all(), true, PreferredLanguage::fromRequest($request)
+            );
 
-            $subtotalBeforePoints = 0;
+            $subtotal = 0;
             $itemsWithRealPrice = [];
 
             foreach ($validated['items'] as $item) {
@@ -139,28 +160,20 @@ class BillController extends Controller
                     }
                     $realPrice = (float) $dish->price;
                 }
-                $recipeSnapshot = app(\App\Services\DishCustomizationService::class)->orderVariantSnapshot(
-                    $dish,
-                    isset($item['customization_id']) ? (int) $item['customization_id'] : null
-                );
                 $pricingSnapshot = app(\App\Services\TieredRecipeService::class)->orderPricingSnapshot(
                     $dish,
                     $tier,
-                    isset($item['customization_id']) ? (int) $item['customization_id'] : null,
+                    null,
                     (int) $request->user()->user_id,
                     $request->header('Accept-Language') === 'en' ? 'en' : 'vi'
                 );
                 $realPrice += (int) $pricingSnapshot['price_adjustment'];
-                $subtotalBeforePoints += $realPrice * $item['quantity'];
+                $subtotal += $realPrice * $item['quantity'];
 
                 $itemsWithRealPrice[] = [
                     'dish_id'  => $item['dish_id'],
                     'quantity' => $item['quantity'],
                     'price'    => $realPrice,
-                    'customization_id' => $item['customization_id'] ?? null,
-                    'customization_name' => $recipeSnapshot['customization_name'],
-                    'ingredients' => $recipeSnapshot['ingredients'],
-                    'removed_ingredients' => $recipeSnapshot['removed_ingredients'],
                     'price_tier' => $tier,
                     'ingredient_quantities_snapshot' => $pricingSnapshot['ingredient_quantities'],
                 ];
@@ -174,7 +187,7 @@ class BillController extends Controller
                 return response()->json(\App\Models\Stock::shortagePayload(['status' => 'over_limit', 'over_limit' => $overLimit]), 422);
             }
 
-            $totalAmount = round($subtotalBeforePoints, 2);
+            $totalAmount = round($subtotal, 2);
 
             $generator = new OrderCodeGenerator();
             $todayDmy = today()->format('dmy');
@@ -200,7 +213,9 @@ class BillController extends Controller
                 'order_stt' => $orderStt,
                 'user_id' => $request->user()->user_id,
                 'order_type' => $validated['order_type'],
-                'subtotal_price' => $subtotalBeforePoints,
+                'guest_count' => $validated['booking_table']['guest_count'] ?? null,
+                'seating_together' => $validated['booking_table']['together'] ?? false,
+                'subtotal_price' => $subtotal,
                 'created_at' => now(),
             ]);
 
@@ -211,10 +226,6 @@ class BillController extends Controller
                     'dish_id' => $item['dish_id'],
                     'quantity' => $item['quantity'],
                     'unit_price' => $item['price'],
-                    'customization_id' => $item['customization_id'] ?? null,
-                    'customization_name' => $item['customization_name'] ?? null,
-                    'ingredients' => $item['ingredients'] ?? null,
-                    'removed_ingredients' => $item['removed_ingredients'] ?? [],
                     'price_tier' => $item['price_tier'] ?? 'standard',
                     'ingredient_quantities_snapshot' => $item['ingredient_quantities_snapshot'] ?? null,
                 ]);
@@ -271,6 +282,7 @@ class BillController extends Controller
                         'booking_stt'      => $bookingStt,
                         'order_id'         => $orderId,
                         'table_number'     => $tableNumber,
+                        'restaurant_table_id' => $tableRecords->get($tableNumber)->restaurant_table_id,
                         'booking_date'     => $validated['booking_table']['start_date'],
                         'start_time'       => $startTime,
                         'end_time'         => $endTime,
@@ -289,9 +301,13 @@ class BillController extends Controller
                 'order_id'                         => $orderId,
                 'user_id'                          => $user->user_id,
                 'total_price'                      => $totalAmount,
-                'payment_method'                   => $validated['payment_method'] ?? 'unpaid',
+                // Only a verified VNPay callback may mark the bill as paid.
+                'payment_method'                   => 'unpaid',
                 'created_at'                        => now(),
             ]);
+
+            // Checkout only creates an unpaid bill. The order enters the restaurant
+            // queue only after a verified VNPay callback confirms payment.
 
             DB::commit();
 
@@ -300,10 +316,10 @@ class BillController extends Controller
                     'bill_id'                => $bill->bill_id,
                     'order_id'               => $order->order_id,
                     'order_stt'              => $order->order_stt,
-                    'subtotal'               => $subtotalBeforePoints,
+                    'subtotal'               => $subtotal,
                     'total_price'            => $totalAmount,
                 ],
-                'message' => 'Bill created successfully',
+                'message' => PreferredLanguage::fromRequest($request) === 'en' ? 'Bill created successfully.' : 'Đã tạo hóa đơn thành công.',
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             DB::rollBack();
@@ -321,6 +337,23 @@ class BillController extends Controller
             DB::rollBack();
             report($e);
             return response()->json(['code' => 'server_error', 'message' => 'Có lỗi xảy ra. Vui lòng thử lại.'], 500);
+        }
+    }
+
+    private function rejectLegacyRecipeCustomization(Request $request): void
+    {
+        $legacyKeys = ['customization_id', 'customization_name', 'ingredients', 'removed_ingredients', 'selection', 'template_key', 'replacements', 'removed_ingredient_ids', 'add_on_ingredient_ids'];
+        foreach ((array) $request->input('items', []) as $index => $item) {
+            if (!is_array($item)) continue;
+            foreach ($legacyKeys as $key) {
+                if (array_key_exists($key, $item)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        "items.{$index}.{$key}" => PreferredLanguage::fromRequest($request) === 'en'
+                            ? 'Customer recipe customization is no longer supported. Choose a standard portion size.'
+                            : 'Không còn hỗ trợ tùy chỉnh công thức khi đặt món. Vui lòng chọn khẩu phần chuẩn.',
+                    ]);
+                }
+            }
         }
     }
 
@@ -354,206 +387,4 @@ class BillController extends Controller
         return $pdf->stream($filename);
     }
 
-    /**
-     * Pay with Points — nhận order_id, tạo Bill nếu chưa có, rồi thanh toán bằng điểm.
-     */
-    public function payWithPointsByOrder(Request $request, Order $order)
-    {
-        $user = $request->user();
-
-        if ($order->user_id !== $user->user_id) {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
-
-        if ($order->order_type === 'booking_table') {
-            $bookingToPay = $order->booking;
-            if ($bookingToPay && $bookingToPay->startsAt()->lt(now()->addMinutes(\App\Models\BookingTable::LEAD_MINUTES))) {
-                return response()->json([
-                    'message' => 'Giờ đến đã quá gần (phải cách hiện tại ít nhất 60 phút), không thể thanh toán đơn này. Vui lòng quay lại đặt lại.',
-                ], 422);
-            }
-        }
-
-        if ($order->order_type === 'delivery' && $order->delivery && $order->delivery->isPreferredTimeTooClose(now())) {
-            return response()->json([
-                'message' => 'Thời điểm giao hàng mong muốn đã quá gần, không đủ thời gian chuẩn bị. Vui lòng quay lại chọn lại thời điểm.',
-            ], 422);
-        }
-
-        $bill = Bill::with(['order.delivery', 'order.bookings'])
-            ->where('order_id', $order->order_id)
-            ->first();
-
-        if ($bill) {
-            $isPaid = false;
-            if ($order->order_type === 'delivery' && $bill->delivery) {
-                $isPaid = $bill->delivery->D_payment_status === 'paid';
-            } elseif ($order->order_type === 'booking_table' && $bill->bookingTable && $bill->bookingTable->isNotEmpty()) {
-                $isPaid = $bill->bookingTable->first()->B_payment_status === 'paid';
-            }
-
-            if ($isPaid) {
-                return response()->json(['message' => 'Đơn hàng đã được thanh toán'], 400);
-            }
-        }
-
-        // Trừ nháp kho trước khi thanh toán: thiếu thì báo khách (không ghi gì vào đơn).
-        $stockCheck = \App\Models\Stock::checkOrder($order);
-        if ($stockCheck) {
-            return response()->json(\App\Models\Stock::shortagePayload($stockCheck), 422);
-        }
-
-        // Luôn tự xác thực sự kiện giảm giá ở server, không tin trực tiếp
-        // giá trị use_sale_off từ client.
-        $saleOffPercentage = null;
-        if ($request->boolean('use_sale_off')) {
-            $activeEvent = \App\Models\SaleOffEvent::getActiveEvent();
-            if ($activeEvent) {
-                $saleOffPercentage = (float) $activeEvent->sale_off_percentage;
-            }
-        }
-
-        $subtotal = (float) $order->subtotal_price;
-        $saleOffTotalPrice = $saleOffPercentage !== null
-            ? round($subtotal * (1 - $saleOffPercentage / 100), 2)
-            : null;
-
-        // Số điểm cần trừ tính trên giá đã giảm (nếu có áp dụng sự kiện),
-        // ngược lại tính trên giá gốc như cũ.
-        $amount         = $saleOffTotalPrice ?? $subtotal;
-        $requiredPoints = (int) floor($amount / 100);
-
-        DB::beginTransaction();
-        try {
-            // Khóa dòng user rồi mới kiểm tra điểm trong transaction: hai thanh toán song song
-            // (2 tab / 2 đơn) không thể cùng qua kiểm tra rồi trừ điểm thành số âm.
-            $user = \App\Models\User::whereKey($user->getKey())->lockForUpdate()->first();
-
-            if ($requiredPoints > 0 && $user->points < $requiredPoints) {
-                DB::rollBack();
-                return response()->json([
-                    'message'  => 'Bạn không có đủ điểm để thanh toán hóa đơn này.',
-                    'required' => $requiredPoints,
-                    'current'  => $user->points,
-                ], 400);
-            }
-
-            // Chỉ tạo Bill SAU khi đã đủ điểm, trong cùng transaction:
-            // thiếu điểm thì không sinh ra Bill mồ côi (payment_method = null).
-            if (!$bill) {
-                $generator = new OrderCodeGenerator();
-                $relatedId = $order->order_id;
-                if ($order->isDelivery()) {
-                    $relatedId = $order->delivery?->delivery_id ?? $relatedId;
-                } elseif ($order->bookings->isNotEmpty()) {
-                    $relatedId = $order->bookings->first()?->booking_id ?? $relatedId;
-                }
-                $billId = $generator->generateBillId($order->order_type, $relatedId);
-
-                $bill = Bill::create([
-                    'bill_id'        => $billId,
-                    'order_id'       => $order->order_id,
-                    'user_id'        => $user->user_id,
-                    'total_price'    => $order->subtotal_price,
-                    'payment_method' => null,
-                ])->fresh();
-            }
-
-            $originalAmount = (float) $order->subtotal_price;
-            $bonusPoints = 0;
-
-            if ($originalAmount >= 100000 && $user->role !== 'admin' && $user->membership !== 'administrator') {
-                $bonusMap = [
-                    'bronze' => 10,
-                    'silver' => 20,
-                    'gold' => 30,
-                    'platinum' => 40,
-                    'diamond' => 50,
-                ];
-                $bonusPoints = $bonusMap[$user->membership] ?? 0;
-            }
-
-            $pointsEarned = $bonusPoints;
-
-            if ($requiredPoints > 0 || $pointsEarned > 0) {
-                $user->points = $user->points - $requiredPoints + $pointsEarned;
-                $user->updateMembership();
-                $user->save();
-            }
-
-            $bill->payment_method = 'Points';
-            $bill->total_price    = 0;
-            if ($saleOffPercentage !== null) {
-                $bill->sale_off_percentage = $saleOffPercentage;
-                $bill->sale_off_total_price = $saleOffTotalPrice;
-            }
-            $bill->save();
-
-            $order->load(['delivery', 'bookings']);
-
-            if ($order->order_type === 'delivery' && $order->delivery !== null) {
-                $order->delivery->update([
-                    'D_payment_status' => 'paid',
-                    'delivery_status'  => 'scheduled',
-                    'paid_at'      => now(),
-                ]);
-            }
-
-            if ($order->order_type === 'booking_table') {
-                $bookingTables = BookingTable::where('order_id', $order->order_id)->get();
-                foreach ($bookingTables as $bt) {
-                    $bt->update([
-                        'B_payment_status' => 'paid',
-                        'booking_status'   => 'scheduled',
-                    ]);
-                }
-            }
-
-            // Ghi kho: nấu ngay thì trừ luôn, nấu sau thì giữ chỗ. Nếu hàng vừa bị khách khác
-            // lấy mất thì rollback toàn bộ, khách không mất điểm.
-            try {
-                \App\Models\Stock::commitAtPayment($order);
-            } catch (\App\Exceptions\StockUnavailableException $e) {
-                DB::rollBack();
-                return response()->json(
-                    \App\Models\Stock::shortagePayload(['status' => 'insufficient', 'out_of_stock' => $e->issues]),
-                    422
-                );
-            }
-
-            Points::create([
-                'user_id'              => $user->user_id,
-                'bill_id'              => $bill->bill_id,
-                'points_earned'        => $pointsEarned,
-                'points_redeemed'      => $requiredPoints,
-                'booking_total_price'  => 0,
-                'delivery_total_price' => 0,
-            ]);
-
-            $stats = $user->getOrCreateStatistics();
-            $stats->incrementTotalOrders();
-            if ($order->order_type === 'booking_table') {
-                $stats->increment('booking_orders');
-            } else {
-                $stats->increment('delivery_orders');
-            }
-            $stats->save();
-
-            DB::commit();
-
-            return response()->json([
-                'data' => [
-                    'bill_id'          => $bill->bill_id,
-                    'payment_status'   => 'completed',
-                    'points_used'      => $requiredPoints,
-                    'remaining_points' => $user->points,
-                ],
-                'message' => 'Thanh toán bằng điểm thành công',
-            ]);
-        } catch (\Exception $e) {
-            DB::rollBack();
-            report($e);
-            return response()->json(['code' => 'server_error', 'message' => 'Có lỗi xảy ra. Vui lòng thử lại.'], 500);
-        }
-    }
 }

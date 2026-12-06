@@ -2,8 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\Delivery;
-use App\Models\BookingTable;
 use App\Models\PasswordResetOtp;
 use App\Models\User;
 
@@ -13,32 +11,30 @@ class CustomerWebsiteKnowledge
     public const PAGE_TOPICS = [
         '/' => ['contact', 'menu', 'settings'],
         '/menu' => ['menu', 'pricing', 'recipes', 'stock'],
+        '/updates' => ['seating', 'space', 'booking', 'promotion'],
         '/dish-details' => ['recipes', 'menu', 'pricing', 'rating', 'stock'],
         '/cart' => ['pricing', 'booking', 'delivery', 'modify', 'cancel', 'payment'],
-        '/cart/bookings' => ['pricing', 'booking', 'modify', 'cancel', 'payment', 'stock'],
+        '/cart/bookings' => ['seating', 'space', 'pricing', 'booking', 'modify', 'cancel', 'payment', 'stock'],
         '/cart/deliveries' => ['pricing', 'delivery', 'modify', 'cancel', 'payment', 'stock'],
-        '/profile' => ['profile', 'access', 'settings', 'ballot'],
-        '/profile/orders' => ['pricing', 'history', 'payment', 'modify', 'cancel'],
-        '/profile/ratings' => ['rating', 'recipes', 'menu', 'ballot'],
+        '/profile' => ['profile', 'access', 'settings', 'ballot', 'cancel', 'modify', 'booking', 'delivery'],
+        '/profile/orders' => ['pricing', 'history', 'payment', 'modify', 'cancel', 'booking', 'delivery', 'delivery_receipt'],
+        '/profile/ratings' => ['rating', 'menu', 'ballot'],
         '/login' => ['access'],
         '/forgot-password' => ['access'],
         '/payment-result' => ['payment', 'history'],
-        '/refund-result' => ['cancel', 'history'],
+        '/profile/refunds' => ['cancel', 'history'],
     ];
 
     public function load(?string $page): array
     {
         $rules = strtr($this->read('customer_rules.txt'), [
             '{{weekly_attempts}}' => (string) User::WEEKLY_ATTEMPTS,
-            '{{booking_lead}}' => (string) BookingTable::LEAD_MINUTES,
-            '{{prep}}' => (string) Delivery::PREP_MINUTES,
-            '{{payment_wait}}' => (string) Delivery::PAYMENT_WAIT_MINUTES,
-            '{{edit_lead}}' => (string) Delivery::EDIT_MIN_LEAD_MINUTES,
             '{{otp_minutes}}' => (string) PasswordResetOtp::OTP_MINUTES,
             '{{otp_resend_seconds}}' => (string) PasswordResetOtp::RESEND_SECONDS,
             '{{otp_wrong_attempts}}' => (string) PasswordResetOtp::MAX_WRONG_ATTEMPTS,
             '{{otp_block_hours}}' => (string) PasswordResetOtp::BLOCK_HOURS,
             '{{reset_minutes}}' => (string) PasswordResetOtp::RESET_TOKEN_MINUTES,
+            '{{receipt_minutes}}' => (string) \App\Models\DeliveryReceiptCode::TTL_MINUTES,
         ]);
         $key = is_string($page) && preg_match('#^/dish-details/\d+$#', $page) ? '/dish-details' : $page;
         // Focus is only an index into the complete facts, never a keyword-based answer.

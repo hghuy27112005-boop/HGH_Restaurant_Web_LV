@@ -61,30 +61,23 @@ class DatabaseSeeder extends Seeder
         }
 
         // 3. Seed Users
-        //    - user_id 1001-1006: admin + 5 tài khoản demo (Bronze → Diamond)
-        //    - user_id 1-100    : 100 user seed (user001 → user100), mỗi 20 người một hạng
+        //    - user_id 1001-1007: admin + tài khoản demo, gồm shipper
+        //    - user_id 1-100    : 100 user seed (user001 → user100)
         $passwordHash = Hash::make('password'); // dùng chung 1 hash cho nhanh (cùng mật khẩu "password")
         $now = now();
-
-        $tiers = [
-            ['membership' => 'bronze', 'points' => 990],
-            ['membership' => 'silver', 'points' => 2990],
-            ['membership' => 'gold', 'points' => 5990],
-            ['membership' => 'platinum', 'points' => 9990],
-            ['membership' => 'diamond', 'points' => 999999999],
-        ];
 
         $userRows = [];
 
         $demoAccounts = [
-            ['admin', 'administrator', 0, 'admin'],
-            ['Bronze', 'bronze', 990, 'user'],
-            ['Silver', 'silver', 2990, 'user'],
-            ['Gold', 'gold', 5990, 'user'],
-            ['Platinum', 'platinum', 9990, 'user'],
-            ['Diamond', 'diamond', 999999999, 'user'],
+            ['admin', 'admin'],
+            ['DemoVoter01', 'user'],
+            ['DemoVoter02', 'user'],
+            ['DemoVoter03', 'user'],
+            ['DemoVoter04', 'user'],
+            ['DemoCustomer05', 'user'],
+            ['DemoCourier', 'staff'],
         ];
-        foreach ($demoAccounts as $i => [$username, $membership, $points, $role]) {
+        foreach ($demoAccounts as $i => [$username, $role]) {
             $userRows[] = [
                 'user_id' => 1001 + $i,
                 'username' => $username,
@@ -92,15 +85,12 @@ class DatabaseSeeder extends Seeder
                 'password_hash' => $passwordHash,
                 'tele_number' => '099' . ($i + 1) . '456789',
                 'role' => $role,
-                'points' => $points,
-                'membership' => $membership,
                 'created_at' => $now,
             ];
         }
 
         for ($n = 1; $n <= 100; $n++) {
             $stt = $n;
-            $tier = $tiers[intdiv($n - 1, 20)];
             $userRows[] = [
                 'user_id' => $n,
                 'username' => sprintf('user%03d', $stt),
@@ -108,68 +98,36 @@ class DatabaseSeeder extends Seeder
                 'password_hash' => $passwordHash,
                 'tele_number' => sprintf('090%07d', $stt),
                 'role' => 'user',
-                'points' => $tier['points'],
-                'membership' => $tier['membership'],
                 'created_at' => $now,
             ];
         }
 
         DB::table('users')->insert($userRows);
 
+        DB::table('user_order_task_permissions')->insert([
+            'user_id' => 1007,
+            'permissions' => json_encode(['courier'], JSON_THROW_ON_ERROR),
+            'updated_by' => 1001,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
         // Đã chèn user_id thủ công nên phải đồng bộ lại sequence (user đăng ký mới sẽ nhận id 1007 trở đi)
         DB::statement("SELECT setval(pg_get_serial_sequence('users', 'user_id'), (SELECT MAX(user_id) FROM users))");
 
-        // 4. Seed Table
-        DB::table('table_types')->insert([
-            ['table_type_name' => 'Bàn 5 người', 'capacity' => 5],
-            ['table_type_name' => 'Bàn 10 người', 'capacity' => 10],
-            ['table_type_name' => 'Bàn 15 người', 'capacity' => 15],
-        ]);
-
-        $tableTypeIds = DB::table('table_types')
-            ->orderBy('table_type_id')
-            ->pluck('table_type_id')
-            ->values();
-
-        $restaurantTables = [];
-
-        foreach (range(1, 25) as $tableNumber) {
-            $restaurantTables[] = [
-                'table_number'  => $tableNumber,
-                'table_type_id' => $tableTypeIds[0], // Bàn 5 người
-                'created_at'    => now(),
-                'updated_at'    => now(),
-            ];
-        }
-        foreach (range(26, 45) as $tableNumber) {
-            $restaurantTables[] = [
-                'table_number'  => $tableNumber,
-                'table_type_id' => $tableTypeIds[1], // Bàn 10 người
-                'created_at'    => now(),
-                'updated_at'    => now(),
-            ];
-        }
-        foreach (range(46, 50) as $tableNumber) {
-            $restaurantTables[] = [
-                'table_number'  => $tableNumber,
-                'table_type_id' => $tableTypeIds[2], // Bàn 15 người
-                'created_at'    => now(),
-                'updated_at'    => now(),
-            ];
-        }
-
-        DB::table('restaurant_tables')->insert($restaurantTables);
+        // 4. Seed the 27-table layout (four floors, 144 seats).
+        $this->call(RestaurantTablesSeeder::class);
 
         // 5. Seed the restaurant's eight menu categories.
         DB::table('dish_types')->insert([
-            ['type_id' => 1, 'type_name' => 'Cơm & bánh', 'supports_tiered_portions' => true, 'allows_customer_recipe_customization' => true],
-            ['type_id' => 2, 'type_name' => 'Xào & mặn', 'supports_tiered_portions' => true, 'allows_customer_recipe_customization' => true],
-            ['type_id' => 3, 'type_name' => 'Sợi', 'supports_tiered_portions' => true, 'allows_customer_recipe_customization' => true],
-            ['type_id' => 4, 'type_name' => 'Canh & súp', 'supports_tiered_portions' => true, 'allows_customer_recipe_customization' => true],
-            ['type_id' => 5, 'type_name' => 'Hầm & lẩu', 'supports_tiered_portions' => true, 'allows_customer_recipe_customization' => true],
-            ['type_id' => 6, 'type_name' => 'Chiên', 'supports_tiered_portions' => true, 'allows_customer_recipe_customization' => true],
-            ['type_id' => 7, 'type_name' => 'Gỏi & rau', 'supports_tiered_portions' => true, 'allows_customer_recipe_customization' => true],
-            ['type_id' => 8, 'type_name' => 'Nước & chè', 'supports_tiered_portions' => false, 'allows_customer_recipe_customization' => false],
+            ['type_id' => 1, 'type_name' => 'Cơm & bánh', 'supports_tiered_portions' => true],
+            ['type_id' => 2, 'type_name' => 'Xào & mặn', 'supports_tiered_portions' => true],
+            ['type_id' => 3, 'type_name' => 'Sợi', 'supports_tiered_portions' => true],
+            ['type_id' => 4, 'type_name' => 'Canh & súp', 'supports_tiered_portions' => true],
+            ['type_id' => 5, 'type_name' => 'Hầm & lẩu', 'supports_tiered_portions' => true],
+            ['type_id' => 6, 'type_name' => 'Chiên', 'supports_tiered_portions' => true],
+            ['type_id' => 7, 'type_name' => 'Gỏi & rau', 'supports_tiered_portions' => true],
+            ['type_id' => 8, 'type_name' => 'Nước & chè', 'supports_tiered_portions' => false],
         ]);
         DB::statement("SELECT setval(pg_get_serial_sequence('dish_types', 'type_id'), (SELECT MAX(type_id) FROM dish_types))");
 
@@ -180,13 +138,13 @@ class DatabaseSeeder extends Seeder
 
         // 7. Seed the bilingual ingredient inventory and each dish's persisted ingredient roles.
         $this->call(BilingualRecipeIngredientSeeder::class);
-        $this->call(RecipeIngredientCatalogSeeder::class);
         $this->call(TieredDishPricingSeeder::class);
+        $this->call(DemoMenuReadySeeder::class);
 
         $this->call(SaleOffEventSeeder::class);
         $this->call(OrdersSeeder::class);
+        $this->call(DemoCourierSeeder::class);
         $this->call(ReviewsSeeder::class);
-        $this->call(CommunityRecipesSeeder::class);
         $this->call(DishProposalsSeeder::class);
         $this->call(DishProposalVotesSeeder::class);
 

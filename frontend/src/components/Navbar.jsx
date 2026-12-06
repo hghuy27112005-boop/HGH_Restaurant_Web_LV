@@ -32,6 +32,7 @@ const Navbar = ({ isDarkMode, onToggleTheme }) => {
         { path: '/menu', label: t('common.menu'), isActive: pathname.startsWith('/menu') || pathname.startsWith('/dish-details') },
     ];
     if (isAuthenticated) {
+        links.push({ path: '/updates', label: t('common.updates'), isActive: pathname.startsWith('/updates') });
         links.push({ path: '/cart', label: t('common.cart'), isActive: pathname.startsWith('/cart') });
     }
 

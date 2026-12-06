@@ -2,8 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\BookingTable;
-use App\Models\Delivery;
 use App\Models\PasswordResetOtp;
 use App\Models\User;
 use App\Services\ChatVisualContext;
@@ -12,6 +10,41 @@ use Tests\TestCase;
 
 class CustomerWebsiteKnowledgeTest extends TestCase
 {
+    public function test_seating_guidance_distinguishes_modal_drafts_from_saved_choices_and_payment(): void
+    {
+        $knowledge = app(CustomerWebsiteKnowledge::class)->load('/cart/bookings');
+        foreach (['Thay đổi lựa chọn bàn', 'Xác nhận lựa chọn / Confirm selection', 'giữ nguyên toàn bộ lựa chọn', 'Xác nhận lựa chọn không phải xác nhận đặt bàn hay thanh toán', 'không đếm ngược hoặc tự quay về bước 1'] as $fact) {
+            $this->assertStringContainsString($fact, $knowledge['focus']);
+        }
+        $this->assertStringContainsString('BẢNG CHỌN BÀN RIÊNG', $knowledge['layout']);
+        $this->assertStringContainsString('LỰA CHỌN TẠM VÀ XÁC NHẬN', $knowledge['guidance']);
+        $this->assertStringContainsString('“Tầng giữa” / “middle floor” có thể là tầng 1 hoặc tầng 2', $knowledge['focus']);
+    }
+
+    public function test_booking_focus_distinguishes_redundant_tables_from_necessary_unused_seats(): void
+    {
+        $knowledge = app(CustomerWebsiteKnowledge::class)->load('/cart/bookings');
+        foreach (['20 khách chọn 10+10+15', '21 khách chọn 10+10+10', 'Giám sát AI hoạt động tự động', 'Áp dụng phương án', 'Backend quyết định hợp lệ độc lập với Gemini'] as $fact) {
+            $this->assertStringContainsString($fact, $knowledge['focus']);
+        }
+        $this->assertStringContainsString('GIÁM SÁT SỐ BÀN', $knowledge['layout']);
+        $this->assertStringContainsString('GIẢI THÍCH CHỌN THỪA BÀN', $knowledge['guidance']);
+    }
+
+    public function test_booking_photo_guidance_is_in_the_page_focus_without_inventing_table_locations(): void
+    {
+        $knowledge = app(CustomerWebsiteKnowledge::class)->load('/cart/bookings');
+        $this->assertStringContainsString('[space]', $knowledge['focus']);
+        $this->assertStringContainsString('[seating]', $knowledge['focus']);
+        $this->assertStringContainsString('Hỗ trợ chọn bàn', $knowledge['focus']);
+        foreach (['Khám phá không gian nhà hàng', 'banner trang chủ', 'Tự chọn trên sơ đồ', 'Choose table', 'không suy đoán', 'Ảnh minh họa'] as $fact) {
+            $this->assertStringContainsString($fact, $knowledge['focus']);
+        }
+        $this->assertStringContainsString('Không còn thẻ Khám phá không gian nhà hàng trong Đặt bàn hoặc Đặt ship', $knowledge['layout']);
+        $this->assertStringContainsString('ẢNH KHÔNG GIAN TRÊN TRANG CHỦ', $knowledge['layout']);
+        $this->assertStringContainsString('TƯ VẤN XEM KHÔNG GIAN VÀ BÀN', $knowledge['guidance']);
+    }
+
     public function test_every_customer_frontend_route_has_knowledge_and_safe_page_context(): void
     {
         $app = file_get_contents(base_path('../frontend/src/App.jsx'));
@@ -50,11 +83,23 @@ class CustomerWebsiteKnowledgeTest extends TestCase
             'chức năng này ' . PasswordResetOtp::BLOCK_HOURS . ' giờ',
             'có hạn ' . PasswordResetOtp::RESET_TOKEN_MINUTES . ' phút',
             'Có ' . User::WEEKLY_ATTEMPTS . ' lượt SỬA',
-            'chuẩn bị ' . BookingTable::LEAD_MINUTES . ' phút trước giờ đến',
-            Delivery::PAYMENT_WAIT_MINUTES . ' phút chờ thanh toán',
-            Delivery::EDIT_MIN_LEAD_MINUTES . ' phút đệm',
-            Delivery::PREP_MINUTES . ' phút chuẩn bị',
+            '20 phút + 10 phút cho mỗi phần',
+            'thời điểm muộn hơn giữa hiện tại và 07:00',
+            'Không cộng thời gian chờ thanh toán hay đệm cố định',
         ] as $fact) $this->assertStringContainsString($fact, $rules);
+    }
+
+    public function test_booking_prep_and_rejection_refund_guidance_matches_current_workflow(): void
+    {
+        $knowledge = app(CustomerWebsiteKnowledge::class)->load('/cart/bookings');
+        $this->assertStringContainsString('Đặt bàn luôn phải có ít nhất một món đặt trước', $knowledge['rules']);
+        $this->assertStringNotContainsString('Đặt bàn không món', $knowledge['rules']);
+        $this->assertStringContainsString('khi giỏ trống, vùng bảng được thay bằng trạng thái giỏ trống, icon giỏ và nút Đến Menu', $knowledge['layout']);
+        $this->assertStringContainsString('20 phút + 10 phút cho mỗi phần', $knowledge['rules']);
+        $this->assertStringContainsString('không phải khách hủy', $knowledge['rules']);
+        $this->assertStringContainsString('Admin ghi nhận đang xử lý rồi ghi nhận đã hoàn', $knowledge['rules']);
+        $this->assertStringContainsString('no-show sau end_time', $knowledge['rules']);
+        $this->assertStringContainsString('không phát sinh phí đóng gói', $knowledge['rules']);
     }
 
     public function test_page_focus_contains_cross_page_prerequisites_without_losing_the_complete_map(): void

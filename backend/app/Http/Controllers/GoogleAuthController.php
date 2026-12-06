@@ -47,7 +47,6 @@ class GoogleAuthController extends Controller
                 'provider'      => 'google',
                 'provider_id'   => $googleUser->getId(),
                 'role'          => 'user',
-                'membership'    => 'bronze',
             ]);
         }
 
@@ -68,7 +67,6 @@ class GoogleAuthController extends Controller
             'username'   => $user->username,
             'email'      => $user->email,
             'role'       => $user->role,
-            'membership' => $user->membership,
             'avatar_url' => $user->avatar_url,
         ]));
 

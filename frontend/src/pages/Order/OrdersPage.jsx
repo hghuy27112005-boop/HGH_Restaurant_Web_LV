@@ -2,7 +2,7 @@ import SaveInvoiceMenu from '../../components/Chatbot/SaveInvoiceMenu';
 import { useSearchParams } from 'react-router-dom';
 import { formatCurrency } from '../../utils/formatCurrency.js';
 import React, { useState, useEffect } from 'react';
-import { billService, extractListData } from '../../services/api';
+import { billService, extractListData, deliveryAPI, bookingService, refundAPI } from '../../services/api';
 import { Loading, ErrorMessage, Card, Badge, EmptyState, Modal } from '../../components/Shared';
 import { translateDishName } from '../../dishTranslations';
 import i18n from '../../i18n';
@@ -13,42 +13,62 @@ const TYPE_FILTERS = [
     { id: 'delivery', get label() { return i18n.t("Đặt ship", { ns: 'legacy', keySeparator: false }); } },
 ];
 
-// 6 trạng thái của đơn ship (khớp enum delivery_status ở backend)
+const orderStatusLabel = (type, status) => i18n.t(`orders.status.${type}.${status}`, { defaultValue: status || '—' });
+
+// Trạng thái nghiệp vụ của đơn ship, độc lập với trạng thái thanh toán.
 const DELIVERY_STATUS_INFO = {
-    waiting_payment: { get label() { return i18n.t("⏳ Chờ thanh toán", { ns: 'legacy', keySeparator: false }); }, variant: 'warning' },
-    scheduled: { get label() { return i18n.t("📅 Đã lên lịch", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
-    preparing: { get label() { return i18n.t("🍳 Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
-    shipping: { get label() { return i18n.t("🚗 Đang giao hàng", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
-    completed: { get label() { return i18n.t("✓ Đã giao hàng", { ns: 'legacy', keySeparator: false }); }, variant: 'success' },
-    cancelled: { get label() { return i18n.t("✕ Đã hủy", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
+    waiting_payment: { get label() { return orderStatusLabel('delivery', 'waiting_payment'); }, variant: 'warning' },
+    awaiting_review: { get label() { return orderStatusLabel('delivery', 'awaiting_review'); }, variant: 'warning' },
+    scheduled: { get label() { return orderStatusLabel('delivery', 'scheduled'); }, variant: 'info' },
+    preparing: { get label() { return orderStatusLabel('delivery', 'preparing'); }, variant: 'info' },
+    ready_for_pickup: { get label() { return orderStatusLabel('delivery', 'ready_for_pickup'); }, variant: 'warning' },
+    shipping: { get label() { return orderStatusLabel('delivery', 'shipping'); }, variant: 'info' },
+    awaiting_receipt_otp: { get label() { return orderStatusLabel('delivery', 'awaiting_receipt_otp'); }, variant: 'warning' },
+    awaiting_customer: { get label() { return orderStatusLabel('delivery', 'awaiting_customer'); }, variant: 'warning' },
+    delivery_exception: { get label() { return orderStatusLabel('delivery', 'delivery_exception'); }, variant: 'danger' },
+    completed: { get label() { return orderStatusLabel('delivery', 'completed'); }, variant: 'success' },
+    failed: { get label() { return orderStatusLabel('delivery', 'failed'); }, variant: 'danger' },
+    cancelled: { get label() { return orderStatusLabel('delivery', 'cancelled'); }, variant: 'danger' },
 };
 
-// Không có nút "Chờ thanh toán": đơn chưa thanh toán chưa có Bill nên không hiện ở danh sách của khách.
 const DELIVERY_STATUS_FILTERS = [
-    { id: 'all', get label() { return i18n.t("Tất cả", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'scheduled', get label() { return i18n.t("Đã lên lịch", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'preparing', get label() { return i18n.t("Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'shipping', get label() { return i18n.t("Đang giao hàng", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'completed', get label() { return i18n.t("Đã giao hàng", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'cancelled', get label() { return i18n.t("Đã hủy", { ns: 'legacy', keySeparator: false }); } },
+    { id: 'all', get label() { return i18n.t('Tất cả', { ns: 'legacy', keySeparator: false }); } },
+    ...['awaiting_review', 'scheduled', 'preparing', 'ready_for_pickup', 'shipping', 'awaiting_receipt_otp', 'awaiting_customer', 'delivery_exception', 'completed', 'failed', 'cancelled']
+        .map((id) => ({ id, get label() { return orderStatusLabel('delivery', id); } })),
 ];
 
 // Trạng thái đơn đặt bàn (khớp enum booking_status ở backend)
 const BOOKING_STATUS_INFO = {
-    waiting_info: { get label() { return i18n.t("⏳ Chờ thanh toán", { ns: 'legacy', keySeparator: false }); }, variant: 'warning' },
-    scheduled: { get label() { return i18n.t("📅 Đã lên lịch", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
-    preparing: { get label() { return i18n.t("🍳 Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
-    completed: { get label() { return i18n.t("✓ Đã hoàn thành", { ns: 'legacy', keySeparator: false }); }, variant: 'success' },
-    cancelled: { get label() { return i18n.t("✕ Đã hủy", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
+    waiting_info: { get label() { return orderStatusLabel('booking', 'waiting_info'); }, variant: 'warning' },
+    waiting_confirmation: { get label() { return orderStatusLabel('booking', 'waiting_confirmation'); }, variant: 'warning' },
+    waiting_payment: { get label() { return orderStatusLabel('booking', 'waiting_payment'); }, variant: 'warning' },
+    awaiting_review: { get label() { return orderStatusLabel('booking', 'awaiting_review'); }, variant: 'warning' },
+    waiting_review: { get label() { return orderStatusLabel('booking', 'awaiting_review'); }, variant: 'warning' },
+    confirmed: { get label() { return orderStatusLabel('booking', 'confirmed'); }, variant: 'info' },
+    scheduled: { get label() { return orderStatusLabel('booking', 'scheduled'); }, variant: 'info' },
+    preparing: { get label() { return orderStatusLabel('booking', 'preparing'); }, variant: 'info' },
+    preorder_ready: { get label() { return orderStatusLabel('booking', 'preorder_ready'); }, variant: 'warning' },
+    guest_arrived: { get label() { return orderStatusLabel('booking', 'guest_arrived'); }, variant: 'success' },
+    served: { get label() { return orderStatusLabel('booking', 'served'); }, variant: 'success' },
+    guest_left: { get label() { return orderStatusLabel('booking', 'guest_left'); }, variant: 'info' },
+    no_show: { get label() { return orderStatusLabel('booking', 'no_show'); }, variant: 'danger' },
+    completed: { get label() { return orderStatusLabel('booking', 'completed'); }, variant: 'success' },
+    compensated: { get label() { return orderStatusLabel('booking', 'compensated'); }, variant: 'danger' },
+    transfer_requested: { get label() { return orderStatusLabel('booking', 'transfer_requested'); }, variant: 'warning' },
+    rejected: { get label() { return orderStatusLabel('booking', 'rejected'); }, variant: 'danger' },
+    cancelled: { get label() { return orderStatusLabel('booking', 'cancelled'); }, variant: 'danger' },
+    converted_to_delivery: { get label() { return orderStatusLabel('booking', 'converted_to_delivery'); }, variant: 'info' },
 };
 
 const BOOKING_STATUS_FILTERS = [
-    { id: 'all', get label() { return i18n.t("Tất cả", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'scheduled', get label() { return i18n.t("Đã lên lịch", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'preparing', get label() { return i18n.t("Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'completed', get label() { return i18n.t("Đã hoàn thành", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'cancelled', get label() { return i18n.t("Đã hủy", { ns: 'legacy', keySeparator: false }); } },
+    { id: 'all', get label() { return i18n.t('Tất cả', { ns: 'legacy', keySeparator: false }); } },
+    ...['awaiting_review', 'confirmed', 'preparing', 'preorder_ready', 'guest_arrived', 'served', 'completed', 'no_show', 'compensated', 'transfer_requested', 'rejected', 'cancelled']
+        .map((id) => ({ id, get label() { return orderStatusLabel('booking', id); } })),
 ];
+
+const bookingDisplayStatus = (booking) => booking?.booking_status === 'preparing' && booking?.ready_at
+    ? 'preorder_ready'
+    : (booking?.booking_status || 'waiting_info');
 
 const getTodayDateKey = () => {
     const today = new Date();
@@ -73,6 +93,12 @@ const OrdersPage = () => {
     const [errorMessage, setErrorMessage] = useState(null);
     const [searchBillId, setSearchBillId] = useState(activeLookup.replace(/\D/g, '').slice(0, 10));
     const [dateFilter, setDateFilter] = useState(() => activeLookup ? '' : getTodayDateKey());
+    const [presenceBusy, setPresenceBusy] = useState(false);
+    const [presenceMessage, setPresenceMessage] = useState('');
+    const [deliveryReceiptBusy, setDeliveryReceiptBusy] = useState(false);
+    const [cancelRequestBill, setCancelRequestBill] = useState(null);
+    const [cancelRequestFields, setCancelRequestFields] = useState({ request_reason: '', bank_account_number: '', bank_name: '', account_holder_name: '' });
+    const [cancelBusy, setCancelBusy] = useState(false);
 
     useEffect(() => {
         fetchOrders();
@@ -98,13 +124,31 @@ const OrdersPage = () => {
             setLoading(true);
             setError(null);
             const response = await billService.getBills(lookupParams); // lấy tất cả loại đơn
-            setOrders(extractListData(response));
+            const rows = extractListData(response);
+            setOrders(rows);
+            return rows;
         } catch (err) {
             if (err.response?.status === 401) return;
             setError(err.response?.data?.message || 'Không thể tải lịch sử giao dịch. Vui lòng thử lại.');
             console.error(err);
+            return [];
         } finally {
             setLoading(false);
+        }
+    };
+
+    const confirmDeliveryReceived = async (deliveryId, orderId) => {
+        if (deliveryReceiptBusy) return;
+        try {
+            setDeliveryReceiptBusy(true);
+            await deliveryAPI.confirmReceived(deliveryId);
+            const rows = await fetchOrders();
+            const updated = rows.find(row => row.order_id === orderId);
+            if (updated) setDetailBill(updated);
+        } catch (err) {
+            setErrorMessage(err.response?.data?.message || i18n.t('orders.deliveryReceiptFailed'));
+        } finally {
+            setDeliveryReceiptBusy(false);
         }
     };
 
@@ -146,12 +190,13 @@ const OrdersPage = () => {
         return `${hours}:${minutes} ${day}/${month}/${year}`;
     };
 
-    // Trích HH:MM từ "HH:MM", "HH:MM:SS", hoặc ISO "...T...Z"
-    const formatTime = (t) => {
-        if (!t) return '—';
-        if (t.includes('T')) return t.split('T')[1].substring(0, 5);
-        if (t.includes(' ') && t.length > 8) return t.split(' ')[1].substring(0, 5);
-        return t.substring(0, 5);
+    // Trích HH:MM từ giờ thuần, datetime có dấu cách, hoặc ISO.
+    const formatTime = (value) => {
+        if (!value) return '—';
+        const time = String(value).trim();
+        const match = time.match(/(?:^|[T\s])(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i);
+        if (match) return `${match[1].padStart(2, '0')}:${match[2]}`;
+        return time.substring(0, 5);
     };
 
     const getDateKey = (value) => {
@@ -183,20 +228,22 @@ const OrdersPage = () => {
         return `${year}-${month}-${day}`;
     };
 
-    const getOrderFilterDate = (order) => order.order_type === 'booking_table'
+    const getOrderFilterDate = (order) => order.order_type === 'booking_table' && !order.delivery
         ? getDateKey(order.booking_table?.booking_date)
         : getLocalDate(order.created_at);
 
     const getFilteredOrders = () => {
         let result = orders;
-        if (typeFilter !== 'all') {
-            result = result.filter(o => o.order_type === typeFilter);
+        if (typeFilter === 'booking_table') {
+            result = result.filter(o => o.order_type === 'booking_table' && !o.delivery);
+        } else if (typeFilter === 'delivery') {
+            result = result.filter(o => o.order_type === 'delivery' || (o.order_type === 'booking_table' && !!o.delivery));
         }
         if (typeFilter === 'delivery' && statusFilter !== 'all') {
-            result = result.filter(o => o.delivery?.delivery_status === statusFilter);
+            result = result.filter(o => (o.delivery?.delivery_status || (o.booking_table ? 'awaiting_review' : null)) === statusFilter);
         }
         if (typeFilter === 'booking_table' && statusFilter !== 'all') {
-            result = result.filter(o => o.booking_table?.booking_status === statusFilter);
+            result = result.filter(o => bookingDisplayStatus(o.booking_table) === statusFilter || o.booking_table?.booking_status === statusFilter);
         }
         if (searchBillId.trim() && (!invoiceCode || searchBillId !== invoiceCode.replace(/\D/g, '').slice(0, 10))) {
             result = result.filter(o => [o.bill_id, o.order_id].some(code => String(code || '').includes(searchBillId.trim())));
@@ -205,6 +252,32 @@ const OrdersPage = () => {
             result = result.filter(o => getOrderFilterDate(o) === dateFilter);
         }
         return result;
+    };
+
+    const reportPresence = async (action) => {
+        if (!detailBill || presenceBusy) return;
+        setPresenceBusy(true); setPresenceMessage('');
+        try {
+            await bookingService.presence(detailBill.order_id, action);
+            const updated = await fetchOrders();
+            setDetailBill(updated.find(row => row.order_id === detailBill.order_id) || detailBill);
+        } catch (requestError) {
+            setPresenceMessage(requestError.response?.data?.message || i18n.t('orders.presenceFailed'));
+        } finally { setPresenceBusy(false); }
+    };
+
+    const requestCancel = async () => {
+        if (!cancelRequestBill || cancelBusy) return;
+        try {
+            setCancelBusy(true);
+            await refundAPI.request(cancelRequestBill.order_id, cancelRequestFields);
+            setCancelRequestBill(null);
+            setCancelRequestFields({ request_reason: '', bank_account_number: '', bank_name: '', account_holder_name: '' });
+            const updated = await fetchOrders();
+            const refreshed = updated.find(row => row.order_id === cancelRequestBill.order_id);
+            setDetailBill(refreshed || detailBill);
+        } catch (requestError) { setErrorMessage(requestError.response?.data?.message || i18n.t('refunds.adminActionFailed')); }
+        finally { setCancelBusy(false); }
     };
 
     const exportInvoicePdf = async (bill) => {
@@ -353,7 +426,7 @@ const OrdersPage = () => {
                     ) : (
                         <div className="space-y-4">
                             {formatted.map((bill, idx) => {
-                                const isBooking = bill.order_type === 'booking_table';
+                                const isBooking = bill.order_type === 'booking_table' && !bill.delivery;
                                 const booking = bill.booking_table;
                                 const delivery = bill.delivery;
 
@@ -367,7 +440,7 @@ const OrdersPage = () => {
                                             </div>
                                         }
                                     >
-                                        <div className="mb-3">
+            <div className="mb-3">
                                             <Badge variant="info">{isBooking ? i18n.t("Đặt bàn", { ns: 'legacy', keySeparator: false }) : i18n.t("Đặt ship", { ns: 'legacy', keySeparator: false })}</Badge>
                                         </div>
 
@@ -393,8 +466,8 @@ const OrdersPage = () => {
                                                 </div>
                                                 <div>
                                                     <p className="text-sm text-gray-600 mb-1">{i18n.t("Trạng thái", { ns: 'legacy', keySeparator: false })}</p>
-                                                    <Badge variant={BOOKING_STATUS_INFO[booking?.booking_status]?.variant ?? 'warning'}>
-                                                        {BOOKING_STATUS_INFO[booking?.booking_status]?.label ?? i18n.t("⏳ Chờ thanh toán", { ns: 'legacy', keySeparator: false })}
+                                                    <Badge variant={BOOKING_STATUS_INFO[bookingDisplayStatus(booking)]?.variant ?? 'warning'}>
+                                                        {BOOKING_STATUS_INFO[bookingDisplayStatus(booking)]?.label ?? orderStatusLabel('booking', booking?.booking_status)}
                                                     </Badge>
                                                 </div>
                                             </div>
@@ -426,7 +499,13 @@ const OrdersPage = () => {
                                                 onClick={() => setDetailBill(bill)}
                                                 className="px-4 py-2 text-sm font-bold rounded border-2 border-red-600 text-red-600 bg-white hover:bg-red-600 hover:text-white transition"
                                             >{i18n.t("Xem chi tiết hóa đơn", { ns: 'legacy', keySeparator: false }) + " "}</button>
+                                            {!isBooking && delivery?.delivery_status === 'awaiting_customer' && <button type="button" disabled={deliveryReceiptBusy} onClick={() => confirmDeliveryReceived(delivery.delivery_id, bill.order_id)} className="min-h-11 rounded bg-green-700 px-4 py-2 text-sm font-semibold text-white hover:bg-green-800 disabled:opacity-50">{i18n.t('orders.confirmDeliveryReceived')}</button>}
                                             <SaveInvoiceMenu billId={bill.bill_id} disabled={!bill.is_paid} onPdf={() => exportInvoicePdf(bill)} onError={setErrorMessage} />
+                                            {isBooking && bill.is_paid && ['awaiting_review', 'confirmed'].includes(booking?.booking_status) && !booking?.preparation_started_at && !bill.refund_request && (
+                                                <div className="ml-auto flex flex-wrap justify-end gap-2">
+                                                    <button type="button" onClick={() => { setCancelRequestBill(bill); setCancelRequestFields({ request_reason: '', bank_account_number: '', bank_name: '', account_holder_name: '' }); }} className="min-h-11 rounded border border-red-700 px-4 text-sm font-semibold text-red-700">{i18n.t('orders.cancelBooking')}</button>
+                                                </div>
+                                            )}
                                         </div>
                                     </Card>
                                 );
@@ -450,16 +529,67 @@ const OrdersPage = () => {
                             <div className="font-bold text-gray-800 mb-2 border-b pb-1">{i18n.t("Đặt bàn", { ns: 'legacy', keySeparator: false })}</div>
                             <div><span className="text-gray-600">{i18n.t("Bàn:", { ns: 'legacy', keySeparator: false })}</span> <span className="font-semibold">{detailBill.booking_table.table_numbers?.join(', ') || '—'}</span></div>
                             <div><span className="text-gray-600">{i18n.t('common.dateLabel')}</span> <span className="font-semibold">{formatDateOnly(detailBill.booking_table.booking_date)}</span></div>
+                            {detailBill.guest_count && <div><span className="text-gray-600">{i18n.t('seating.guests')}:</span> <span className="font-semibold">{detailBill.guest_count} · {i18n.t(detailBill.seating_together ? 'seating.together' : 'seating.split')}</span></div>}
                             <div><span className="text-gray-600">{i18n.t("Giờ:", { ns: 'legacy', keySeparator: false })}</span> <span className="font-semibold">{formatTime(detailBill.booking_table.start_time)} - {formatTime(detailBill.booking_table.end_time)}</span></div>
                         </div>
                     )}
+                    {detailBill.order_type === 'booking_table' && detailBill.booking_table && detailBill.is_paid && ['confirmed', 'preparing', 'guest_arrived', 'served'].includes(detailBill.booking_table.booking_status) && new Date(`${detailBill.booking_table.booking_date}T00:00:00`).toDateString() === new Date().toDateString() && !detailBill.booking_delivery_transfer && !detailBill.delivery && (
+                        <div className="mb-4 flex flex-wrap gap-2 rounded border p-3 dark:border-gray-700">
+                            {detailBill.booking_table.customer_arrival_reported_at
+                                ? <p className="self-center text-sm text-green-700 dark:text-green-300">{i18n.t('orders.arrivalReported')}</p>
+                                : <button type="button" disabled={presenceBusy} onClick={() => reportPresence('arrived')} className="min-h-11 rounded bg-green-700 px-4 font-semibold text-white disabled:opacity-50">{i18n.t('orders.arrived')}</button>}
+                            {detailBill.booking_table.guest_arrived_at && !detailBill.booking_table.customer_leave_reported_at && <button type="button" disabled={presenceBusy} onClick={() => reportPresence('wants_to_leave')} className="min-h-11 rounded bg-gray-700 px-4 font-semibold text-white disabled:opacity-50">{i18n.t('orders.wantsToLeave')}</button>}
+                            {presenceMessage && <p role="alert" className="w-full text-sm text-red-700">{presenceMessage}</p>}
+                        </div>
+                    )}
 
-                    {detailBill.order_type === 'delivery' && detailBill.delivery && (
+                    {detailBill.delivery && (detailBill.order_type === 'delivery' || detailBill.booking_delivery_transfer) && (
                         <div className="bg-gray-50 rounded p-3 mb-4 text-sm space-y-1">
                             <div className="font-bold text-gray-800 mb-2 border-b pb-1">{i18n.t("Đặt ship", { ns: 'legacy', keySeparator: false })}</div>
                             <div><span className="text-gray-600">{i18n.t("Địa chỉ giao:", { ns: 'legacy', keySeparator: false })}</span> <span className="font-semibold">{detailBill.delivery.address || '—'}</span></div>
+                            <div>{i18n.t('Trạng thái giao hàng', { ns: 'legacy', keySeparator: false })}: {orderStatusLabel('delivery', detailBill.delivery.delivery_status)}</div>
+                            {detailBill.delivery.delivery_status === 'awaiting_customer' && <button type="button" disabled={deliveryReceiptBusy} onClick={() => confirmDeliveryReceived(detailBill.delivery.delivery_id, detailBill.order_id)} className="mt-2 min-h-11 rounded bg-green-700 px-4 py-2 font-semibold text-white hover:bg-green-800 disabled:opacity-50">{i18n.t('orders.confirmDeliveryReceived')}</button>}
+                            {detailBill.delivery.delivery_status === 'shipping' && <button type="button" onClick={async () => {
+                                try {
+                                    await deliveryAPI.reportNotReceived(detailBill.delivery.delivery_id);
+                                    const rows = await fetchOrders();
+                                    const refreshed = rows.find(row => String(row.bill_id) === String(detailBill.bill_id));
+                                    if (refreshed) setDetailBill(refreshed);
+                                } catch (err) {
+                                    setErrorMessage(err.response?.data?.message || i18n.t('Không thể gửi báo cáo lúc này.', { ns: 'legacy', keySeparator: false }));
+                                }
+                            }} className="mt-2 min-h-11 rounded border border-red-600 px-3 py-2 font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950">{i18n.t('Chưa nhận được đơn', { ns: 'legacy', keySeparator: false })}</button>}
                         </div>
                     )}
+
+                    {detailBill.booking_delivery_transfer && detailBill.delivery && (
+                        <div className="rounded border border-indigo-200 bg-indigo-50 p-3 mb-4 text-sm text-gray-800 dark:border-indigo-700 dark:bg-indigo-950 dark:text-indigo-100">
+                            <div className="font-bold mb-1">{i18n.t('Yêu cầu chuyển sang giao hàng', { ns: 'legacy', keySeparator: false })}</div>
+                            <p>{i18n.t('Trạng thái', { ns: 'legacy', keySeparator: false })}: {i18n.t(`bookingTransfer.${detailBill.booking_delivery_transfer.status}`, { defaultValue: detailBill.booking_delivery_transfer.status })}</p>
+                            <p>{i18n.t('Địa chỉ giao:', { ns: 'legacy', keySeparator: false })} {detailBill.booking_delivery_transfer.address}</p>
+                            <p>{i18n.t('orders.transferReason')}: {detailBill.booking_delivery_transfer.request_reason || '—'}</p>
+                            <p>{i18n.t('orders.estimatedDeliveryStart')}: {formatDateTime(detailBill.booking_delivery_transfer.estimated_delivery_start_at)}</p>
+                            <p>{i18n.t('orders.estimatedDeliveryArrival')}: {formatDateTime(detailBill.booking_delivery_transfer.estimated_arrival_at)}</p>
+                            {detailBill.delivery && <p>{i18n.t('Trạng thái giao hàng', { ns: 'legacy', keySeparator: false })}: {orderStatusLabel('delivery', detailBill.delivery.delivery_status)}</p>}
+                            {detailBill.booking_delivery_transfer.decision_reason && <p>{detailBill.booking_delivery_transfer.decision_reason}</p>}
+                        </div>
+                    )}
+
+                    {detailBill.order_type === 'booking_table' && detailBill.is_paid && ['awaiting_review', 'confirmed'].includes(detailBill.booking_table?.booking_status) && !detailBill.booking_table?.preparation_started_at && !detailBill.refund_request && (
+                        <section className="mb-4 flex justify-end">
+                            <button type="button" onClick={() => { setCancelRequestBill(detailBill); setCancelRequestFields({ request_reason: '', bank_account_number: '', bank_name: '', account_holder_name: '' }); }} className="min-h-11 rounded border border-red-700 px-4 font-semibold text-red-700">{i18n.t('orders.cancelBooking')}</button>
+                        </section>
+                    )}
+
+                    {cancelRequestBill && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-3">
+                        <section role="dialog" aria-modal="true" className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-5 dark:bg-gray-900">
+                            <h3 className="text-lg font-bold">{i18n.t('orders.cancelBooking')}</h3>
+                            {['bank_account_number', 'bank_name', 'account_holder_name', 'request_reason'].map((field) => <label key={field} className="mt-3 block text-sm font-semibold">{i18n.t(`refunds.${field === 'request_reason' ? 'reason' : field}`)}
+                                {field === 'request_reason' ? <textarea required minLength={3} maxLength={500} rows={3} value={cancelRequestFields[field]} onChange={event => setCancelRequestFields(current => ({ ...current, [field]: event.target.value }))} className="mt-1 w-full rounded border bg-white p-3 dark:border-gray-700 dark:bg-gray-800" /> : <input required maxLength={field === 'bank_account_number' ? 40 : 120} value={cancelRequestFields[field]} onChange={event => setCancelRequestFields(current => ({ ...current, [field]: event.target.value }))} className="mt-1 min-h-11 w-full rounded border bg-white px-3 dark:border-gray-700 dark:bg-gray-800" />}
+                            </label>)}
+                            <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setCancelRequestBill(null)} className="min-h-11 rounded border px-4">{i18n.t('common.close')}</button><button type="button" disabled={cancelBusy || cancelRequestFields.bank_account_number.trim().length < 5 || cancelRequestFields.bank_name.trim().length < 2 || cancelRequestFields.account_holder_name.trim().length < 2 || cancelRequestFields.request_reason.trim().length < 3} onClick={requestCancel} className="min-h-11 rounded bg-red-700 px-4 text-white disabled:opacity-50">{i18n.t('orders.submitCancel')}</button></div>
+                        </section>
+                    </div>}
 
                     <table className="w-full text-sm bg-white border border-gray-300 border-t-4 border-t-red-600">
                         <thead>
@@ -478,9 +608,6 @@ const OrdersPage = () => {
                                             <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                                                 {i18n.t('pricing.selectedPortion', { portion: i18n.t(`pricing.portion${item.price_tier === 'low' ? 'Low' : item.price_tier === 'high' ? 'High' : 'Standard'}`) })}
                                             </div>
-                                        )}
-                                        {item.customization_name && (
-                                            <div className="mt-1 text-xs text-gray-500">{i18n.t("Công thức thay thế:", { ns: 'legacy', keySeparator: false }) + " "}{item.customization_name}</div>
                                         )}
                                     </td>
                                     <td className="py-2 px-3 text-center border border-gray-300">{item.quantity}</td>
@@ -510,20 +637,17 @@ const OrdersPage = () => {
                                         -{formatCurrency((detailBill.subtotal_price || 0) - (detailBill.total_price || 0))}</td>
                                 </tr>
                             )}
-                            {detailBill.payment_method === 'Points' && (
-                                <tr>
-                                    <td colSpan={2} className="py-2 px-3 font-bold border border-gray-300 text-green-600">{i18n.t("Đã thanh toán bằng điểm:", { ns: 'legacy', keySeparator: false })}</td>
-                                    <td className="py-2 px-3 text-right font-bold text-green-600 border border-gray-300">
-                                        -{Math.floor((detailBill.sale_off_total_price ?? detailBill.subtotal_price) / 100).toLocaleString('vi-VN')}{" " + i18n.t("điểm", { ns: 'legacy', keySeparator: false }) + " "}</td>
-                                </tr>
-                            )}
                             <tr>
                                 <td colSpan={2} className="py-2 px-3 font-bold border border-gray-300 text-red-600">
                                     {detailBill.payment_method === 'vnpay' ? i18n.t("Số tiền đã trả:", { ns: 'legacy', keySeparator: false }) : i18n.t("Số tiền cần trả:", { ns: 'legacy', keySeparator: false })}
                                 </td>
                                 <td className="py-2 px-3 text-right font-bold text-red-600 border border-gray-300">
-                                    {formatCurrency(detailBill.total_price || 0)}</td>
+                                        {formatCurrency(detailBill.total_price || 0)}</td>
                             </tr>
+                            {detailBill.refund_request && <tr>
+                                <td colSpan={2} className="py-2 px-3 font-semibold border border-gray-300 text-amber-800">{i18n.t('orders.refundState')}: {i18n.t(`refunds.statuses.${detailBill.refund_request.status}`, { defaultValue: detailBill.refund_request.status })}</td>
+                                <td className="py-2 px-3 text-right font-semibold border border-gray-300 text-amber-800">{i18n.t('orders.refundAmount')}: {formatCurrency(detailBill.refund_request.amount)}</td>
+                            </tr>}
                         </tfoot>
                     </table>
                 </Modal>

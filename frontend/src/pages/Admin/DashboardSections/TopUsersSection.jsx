@@ -4,10 +4,6 @@ import { adminAPI } from '../../../services/api';
 import { ErrorMessage, TableLoading } from '../../../components/Shared';
 import { YEAR_OPTIONS, MONTH_OPTIONS, fmtMoney, extractError } from './helpers';
 
-const MEMBERSHIP_LABEL = {
-    bronze: 'Bronze', silver: 'Silver', gold: 'Gold', platinum: 'Platinum', diamond: 'Diamond',
-};
-
 const TopUsersSection = () => {
     const now = new Date();
     const [year, setYear] = useState(now.getFullYear());
@@ -63,7 +59,6 @@ const TopUsersSection = () => {
                                 <th className="px-3 py-2 text-left">{i18n.t("Tên", { ns: 'legacy', keySeparator: false })}</th>
                                 <th className="px-3 py-2 text-left">Gmail</th>
                                 <th className="px-3 py-2 text-left">{i18n.t("Số điện thoại", { ns: 'legacy', keySeparator: false })}</th>
-                                <th className="px-3 py-2 text-left">{i18n.t('Bậc thành viên', { ns: 'legacy', keySeparator: false })}</th>
                                 <th className="px-3 py-2 text-right">{i18n.t("Chi tiêu", { ns: 'legacy', keySeparator: false })}</th>
                             </tr>
                         </thead>
@@ -74,7 +69,6 @@ const TopUsersSection = () => {
                                     <td className="px-3 py-2 font-semibold">{r.username}</td>
                                     <td className="px-3 py-2">{r.email}</td>
                                     <td className="px-3 py-2">{r.phone || '—'}</td>
-                                    <td className="px-3 py-2">{MEMBERSHIP_LABEL[r.membership] || r.membership}</td>
                                     <td className="px-3 py-2 text-right font-bold">{fmtMoney(r.spent)}</td>
                                 </tr>
                             ))}

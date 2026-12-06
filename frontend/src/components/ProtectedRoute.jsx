@@ -1,5 +1,5 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuthContext } from '../context/AuthContext';
 import { Loading } from './Shared';
 
@@ -9,6 +9,7 @@ import { Loading } from './Shared';
  */
 const ProtectedRoute = ({ children, requireAdmin = false }) => {
     const { user, loading } = useAuthContext();
+    const location = useLocation();
 
     if (loading) {
         return <Loading />;
@@ -16,7 +17,8 @@ const ProtectedRoute = ({ children, requireAdmin = false }) => {
 
     // If not logged in, redirect to login
     if (!user) {
-        return <Navigate to="/login" replace />;
+        const returnTo = `${location.pathname}${location.search}${location.hash}`;
+        return <Navigate to={`/login?returnTo=${encodeURIComponent(returnTo)}`} replace />;
     }
 
     // If admin route required but user is not admin or staff

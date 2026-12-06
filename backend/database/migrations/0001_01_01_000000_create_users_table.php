@@ -16,8 +16,7 @@ return new class extends Migration
             $table->string('tele_number', 20)->unique()->nullable();
             $table->text('avatar_url')->nullable();
             $table->enum('role', ['admin', 'staff', 'user'])->default('user');
-            $table->integer('points')->default(0);
-            $table->enum('membership', ['bronze', 'silver', 'gold', 'platinum', 'diamond', 'administrator'])->default('bronze');
+            $table->json('stock_permissions')->nullable();
             $table->string('provider', 20)->nullable();
             $table->string('provider_id', 100)->nullable();
             $table->string('preferred_language', 2)->default('vi');
@@ -28,7 +27,7 @@ return new class extends Migration
             // --- Khóa tài khoản: null = không khóa; có giá trị = bị khóa tới thời điểm đó ---
             $table->timestamp('locked_until')->nullable();
 
-            // --- Giới hạn hủy/sửa đơn theo tuần (reset lười, xem User::refreshWeeklyAttempts) ---
+            // --- Quota tuần lịch trong app.timezone: hủy + chuyển booking sang giao dùng chung; sửa đơn riêng ---
             $table->unsignedSmallInteger('cancel_attempts_left')->default(2);
             $table->unsignedSmallInteger('modify_attempts_left')->default(2);
             $table->date('attempts_week_start')->nullable();

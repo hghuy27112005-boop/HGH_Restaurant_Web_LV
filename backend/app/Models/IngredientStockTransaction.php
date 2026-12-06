@@ -12,16 +12,25 @@ class IngredientStockTransaction extends Model
     protected $fillable = [
         'order_id',
         'ingredient_stock_id',
+        'inventory_lot_id',
         'ingredient_name',
+        'actor_user_id', 'transaction_type', 'unit_code', 'quantity', 'cost_per_stock_unit', 'reason', 'reference_code', 'reverses_transaction_id',
         'quantity_before',
         'quantity_deducted',
         'quantity_after',
     ];
 
+    public $timestamps = false;
+
+    protected static function booted(): void
+    {
+        static::updating(fn () => throw new \LogicException('Inventory ledger transactions are immutable.'));
+        static::deleting(fn () => throw new \LogicException('Inventory ledger transactions are immutable.'));
+    }
+
     protected $casts = [
-        'quantity_before' => 'integer',
-        'quantity_deducted' => 'integer',
-        'quantity_after' => 'integer',
+        'quantity_before' => 'decimal:3', 'quantity_deducted' => 'decimal:3',
+        'quantity_after' => 'decimal:3', 'quantity' => 'decimal:3', 'created_at' => 'datetime',
     ];
 
     public function order()
@@ -32,5 +41,10 @@ class IngredientStockTransaction extends Model
     public function stock()
     {
         return $this->belongsTo(IngredientStock::class, 'ingredient_stock_id', 'ingredient_stock_id');
+    }
+
+    public function lot()
+    {
+        return $this->belongsTo(IngredientStockLot::class, 'inventory_lot_id', 'inventory_lot_id');
     }
 }

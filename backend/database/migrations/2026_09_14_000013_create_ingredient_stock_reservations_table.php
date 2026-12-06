@@ -11,14 +11,20 @@ return new class extends Migration
         Schema::create('ingredient_stock_reservations', function (Blueprint $table) {
             $table->id('reservation_id');
             $table->string('order_id', 20);
-            $table->foreign('order_id')->references('order_id')->on('orders')->cascadeOnDelete();
+            $table->foreign('order_id')->references('order_id')->on('orders')->restrictOnDelete();
             $table->foreignId('ingredient_id')->constrained('ingredients', 'ingredient_id')->cascadeOnDelete();
-            $table->string('unit_code', 12)->default('portion');
-            $table->date('stock_date');
-            $table->integer('quantity');
+            $table->string('unit_code', 12);
+            $table->decimal('quantity', 14, 3);
+            $table->string('status', 16)->default('active')->index();
+            $table->foreignId('reserved_by')->nullable()->constrained('users', 'user_id')->nullOnDelete();
+            $table->string('release_reason', 500)->nullable();
+            $table->foreignId('released_by')->nullable()->constrained('users', 'user_id')->nullOnDelete();
+            $table->foreignId('consumed_by')->nullable()->constrained('users', 'user_id')->nullOnDelete();
+            $table->timestamp('released_at')->nullable();
+            $table->timestamp('consumed_at')->nullable();
             $table->timestamps();
-            $table->unique(['order_id', 'ingredient_id', 'unit_code'], 'uq_reservation_order_ingredient_unit');
-            $table->index(['ingredient_id', 'stock_date'], 'idx_reservation_ingredient_date');
+            $table->index(['ingredient_id', 'status'], 'idx_reservation_ingredient_status');
+            $table->index(['order_id', 'status'], 'idx_reservation_order_status');
         });
     }
 

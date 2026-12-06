@@ -3,28 +3,26 @@
 namespace Database\Seeders;
 
 use App\Models\Dish;
-use App\Models\Stock;
-use App\Services\DishCustomizationService;
+use App\Models\Delivery;
 use App\Services\OrderCodeGenerator;
+use App\Services\SellableDishService;
 use App\Services\TieredRecipeService;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\ValidationException;
 
 /**
- * Seed đơn hàng từ 01 của năm ngoái (năm hiện tại - 1) tới hiện tại, bám sát luật đang chạy:
- * - Đặt bàn: giờ đến cách lúc thanh toán >= 60'; tới (giờ đến - 60') thì "preparing" và trừ kho;
- *   đơn có giờ nấu nằm trong 10' sau thanh toán thì trừ kho ngay lúc thanh toán.
- * - Ship: không hẹn giờ thì nấu ngay (>= 7:30), hẹn giờ thì nấu = giờ tới - thời gian giao - 15';
- *   giao xong trước 22:00 (không có đơn dời sang hôm sau).
- * - Đơn chưa tới giờ nấu: giữ chỗ trong ingredient_stock_reservations.
- * - Kho: mô phỏng consumeForOrder theo định lượng và đơn vị của từng nguyên liệu.
+ * Seed dữ liệu đơn minh họa cho dashboard/lịch sử; đây không phải mẫu tiến trình nghiệp vụ
+ * và tuyệt đối không dùng làm hàng đợi vận hành. Seeder bulk-insert payment/status giả lập,
+ * bỏ qua duyệt đơn, refund request và inventory ledger; có thể tạo cả trạng thái tương lai.
+ * - Ship: giờ chuẩn bị dự tính dùng 20 + 10 × tổng phần; giờ đến dự tính gồm thêm thời lượng giao.
+ * - Booking có món: giờ chuẩn bị dự tính = giờ khách đến - thời lượng chuẩn bị.
+ * Số dư/giữ chỗ/tiêu thụ kho thật chỉ được tạo qua nghiệp vụ ledger.
  */
 class OrdersSeeder extends Seeder
 {
-    private const PREP_MINUTES = 15;
-    private const LEAD_MINUTES = 60;
     private const IMMEDIATE_WINDOW = 10;
     private const OPEN_MINUTE = 450;    // 7:30
     private const CLOSE_MINUTE = 1320;  // 22:00
@@ -40,7 +38,6 @@ class OrdersSeeder extends Seeder
         $maxPerMonth = 450;
         $preferredRate = 35;          // % đơn ship có hẹn giờ
         $shipCancelRate = 6;          // % đơn ship hẹn giờ (đã qua) bị khách hủy trước giờ nấu
-        $pointsBillsAreZero = true;   // true: hóa đơn trả bằng Điểm có total_price = 0 (đúng như code thanh toán thật)
 
         $now = now()->copy()->startOfSecond();
         $todayKey = $now->toDateString();
@@ -58,14 +55,16 @@ class OrdersSeeder extends Seeder
             return;
         }
 
-        $dishes = Dish::where('is_active', true)->orderBy('dish_id')->get()->keyBy('dish_id');
-        if ($dishes->isEmpty()) {
+        $activeDishes = Dish::where('is_active', true)->orderBy('dish_id')->get()->keyBy('dish_id');
+        if ($activeDishes->isEmpty()) {
             $this->command->error('No dishes found. Run dish seeder first.');
             return;
         }
-        $dishIds = $dishes->keys()->all();
 
-        $tableNumbers = DB::table('restaurant_tables')->pluck('table_number')->toArray();
+        $seatingTables = \App\Models\RestaurantTable::where('is_active', true)->with('tableType')->get()->keyBy('table_number');
+        $tableNumbers = $seatingTables->keys()->all();
+        $seatingAreas = $seatingTables->filter(fn ($table) => $table->floor !== null && $table->zone_code)
+            ->groupBy(fn ($table) => $table->floor . ':' . $table->zone_code, preserveKeys: true);
         if (empty($tableNumbers)) {
             $this->command->error('No restaurant tables found.');
             return;
@@ -73,36 +72,39 @@ class OrdersSeeder extends Seeder
 
         // ===== 2) Nguyên liệu của từng món =====
         $pricing = app(TieredRecipeService::class);
-        $legacyRecipes = app(DishCustomizationService::class);
-        $dishRequirements = [];
+        $sellable = app(SellableDishService::class);
+        $dishes = collect();
         $dishSnapshots = [];
-        $stockDefinitions = [];
-        foreach ($dishes as $dish) {
-            // Seeded order items retain their existing standard-tier menu price.
-            $snapshot = $pricing->orderQuantitySnapshot($dish, 'standard', null, (int) $users[0]) ?: null;
-            $dishSnapshots[$dish->dish_id] = $snapshot === null ? null : json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-            if ($snapshot === null) {
-                $legacyRecipes->createRequiredRulesFromDishIngredients($dish);
-                $snapshot = $dish->ingredientRules()->get(['ingredient_id'])->map(fn ($rule) => [
-                    'ingredient_id' => (int) $rule->ingredient_id, 'unit' => 'portion', 'quantity' => 1,
-                ])->all();
+        foreach ($activeDishes as $dish) {
+            // Seed historical orders only for dishes that the customer workflow can
+            // currently sell and whose complete standard recipe can be snapshotted.
+            if (!$sellable->isSellable((int) $dish->dish_id)) {
+                continue;
             }
-            $dishRequirements[$dish->dish_id] = [];
-            foreach ($snapshot as $ingredient) {
-                $id = (int) $ingredient['ingredient_id'];
-                $unit = $ingredient['unit'];
-                $key = $id . '|' . $unit;
-                $shelf = $unit === 'g' ? Stock::GRAM_SHELF_SIZE : Stock::SHELF_SIZE;
-                $stockDefinitions[$key] = [
-                    'id' => $id, 'unit' => $unit, 'shelf' => $shelf,
-                    'low' => $unit === 'g' ? Stock::GRAM_LOW_LIMIT : Stock::LOW_LIMIT,
-                    'capacity' => Stock::dailyCapacity($unit),
-                ];
-                $dishRequirements[$dish->dish_id][$key] = (int) $ingredient['quantity'];
+
+            try {
+                $snapshot = $pricing->orderQuantitySnapshot($dish, 'standard', null, (int) $users[0]);
+            } catch (ValidationException $exception) {
+                $this->command->warn("Skipping order examples for '{$dish->dish_name}': its standard recipe is not completely measured in g/ml.");
+                continue;
             }
+
+            $isMeasured = is_array($snapshot) && $snapshot !== [] && collect($snapshot)->every(fn ($row) => in_array($row['unit'] ?? null, ['g', 'ml'], true)
+                && (int) ($row['ingredient_id'] ?? 0) > 0 && is_numeric($row['quantity'] ?? null) && (float) $row['quantity'] > 0);
+            if (!$isMeasured) {
+                $this->command->warn("Skipping order examples for '{$dish->dish_name}': it has no complete measured g/ml recipe snapshot.");
+                continue;
+            }
+
+            $dishes->put($dish->dish_id, $dish);
+            $dishSnapshots[$dish->dish_id] = json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         }
-        ksort($stockDefinitions, SORT_NATURAL);
-        $catalog = DB::table('ingredients')->get(['ingredient_id', 'ingredient_key', 'ingredient_name'])->keyBy('ingredient_id');
+
+        if ($dishes->isEmpty()) {
+            $this->command->warn('No example orders were generated: publish at least one active dish with a complete g/ml recipe, then run OrdersSeeder again.');
+            return;
+        }
+        $dishIds = $dishes->keys()->all();
 
         // ===== 3) Hàm hỗ trợ =====
         $pick = function (array $weights) {
@@ -148,7 +150,7 @@ class OrdersSeeder extends Seeder
         };
 
         // Thời gian từ lúc tạo đơn tới lúc thanh toán xong
-        $paidAtFor = fn (Carbon $c, string $method) => $c->copy()->addSeconds($method === 'Points' ? rand(60, 300) : rand(120, 720));
+        $paidAtFor = fn (Carbon $c) => $c->copy()->addSeconds(rand(120, 720));
 
         $buildItems = function (int $maxDishes, int $maxQty) use ($dishIds) {
             $picked = (array) array_rand(array_flip($dishIds), rand(1, min($maxDishes, count($dishIds))));
@@ -159,66 +161,14 @@ class OrdersSeeder extends Seeder
             return $items;
         };
 
-        // Nhu cầu nguyên liệu theo ngày kho, dùng để khống chế trần
-        $demand = [];
+        $preparationMinutesForItems = fn (array $items): int => Delivery::preparationMinutesForPortions(
+            array_sum(array_map(fn (array $item) => (int) ($item['qty'] ?? 0), $items))
+        );
 
-        // Giảm số lượng món cho tới khi nhu cầu khớp sức chứa kho theo từng đơn vị.
-        $fit = function (array &$items, string $stockDate) use (&$demand, $dishRequirements, $dishSnapshots, $stockDefinitions) {
-            for ($guard = 0; $guard < 300; $guard++) {
-                $req = [];
-                $legacyPortions = [];
-                foreach ($items as $it) {
-                    foreach ($dishRequirements[$it['dish_id']] as $ing => $quantity) {
-                        $req[$ing] = ($req[$ing] ?? 0) + $quantity * $it['qty'];
-                        if ($dishSnapshots[$it['dish_id']] === null) {
-                            $legacyPortions[$ing] = ($legacyPortions[$ing] ?? 0) + $it['qty'];
-                        }
-                    }
-                }
-
-                $bad = [];
-                foreach ($req as $ing => $q) {
-                    $stock = $stockDefinitions[$ing];
-                    if (($legacyPortions[$ing] ?? 0) > Stock::ORDER_LIMIT
-                        || ($demand[$stockDate][$ing] ?? 0) + $q > $stock['capacity'] - $stock['shelf']) {
-                        $bad[] = $ing;
-                    }
-                }
-
-                if (!$bad) {
-                    foreach ($req as $ing => $q) {
-                        $demand[$stockDate][$ing] = ($demand[$stockDate][$ing] ?? 0) + $q;
-                    }
-                    return $req;
-                }
-
-                $target = null;
-                foreach ($items as $k => $it) {
-                    if (!array_intersect(array_keys($dishRequirements[$it['dish_id']]), $bad)) {
-                        continue;
-                    }
-                    if ($target === null || $it['qty'] > $items[$target]['qty']) {
-                        $target = $k;
-                    }
-                }
-                if ($target === null) {
-                    return null;
-                }
-                if ($items[$target]['qty'] > 1) {
-                    $items[$target]['qty']--;
-                } elseif (count($items) > 1) {
-                    unset($items[$target]);
-                } else {
-                    return null;
-                }
-            }
-            return null;
-        };
-
-        // Giờ hàng tới sớm nhất khách được hẹn (phút trong ngày, làm tròn lên 5'), theo Delivery::earliestArrivalAt
-        $earliestMinute = function (Carbon $c, int $duration): int {
-            $byClock = $c->hour * 60 + $c->minute + ($c->second > 0 ? 1 : 0) + 45 + self::PREP_MINUTES + $duration;
-            $byOpening = self::OPEN_MINUTE + self::PREP_MINUTES + $duration;
+        // Giờ hàng tới sớm nhất tính từ mốc đã thanh toán: prep động + giao, làm tròn lên 5'.
+        $earliestMinute = function (Carbon $paidAt, int $duration, int $prepMinutes): int {
+            $byClock = $paidAt->hour * 60 + $paidAt->minute + ($paidAt->second > 0 ? 1 : 0) + $prepMinutes + $duration;
+            $byOpening = self::OPEN_MINUTE + $prepMinutes + $duration;
             return (int) (ceil(max($byClock, $byOpening) / 5) * 5);
         };
 
@@ -249,22 +199,24 @@ class OrdersSeeder extends Seeder
             $this->command->info("Generating {$bookingCount} bookings for {$year}-{$month}");
 
             for ($n = 0; $n < $bookingCount; $n++) {
-                $method = rand(0, 1) ? 'Points' : 'vnpay';
+                $method = 'vnpay';
                 $draft = null;
 
                 for ($attempt = 0; $attempt < 30 && $draft === null; $attempt++) {
+                    $items = $buildItems(5, 4);
+                    $prepMinutes = $preparationMinutesForItems($items);
                     $createdAt = $pickCreatedAt($year, $month, $maxDay, fn () => true);
                     if ($createdAt === null) {
                         continue;
                     }
-                    $paidAt = $paidAtFor($createdAt, $method);
+                    $paidAt = $paidAtFor($createdAt);
 
                     $lead = $pick($leadWeights);
                     $startAt = null;
 
-                    // Một phần đơn trong ngày đặt sát giờ: giờ nấu nằm trong 10' sau thanh toán
+                    // Một phần đơn trong ngày đặt sát giờ: đủ lead động rồi mới tới giờ khách.
                     if ($lead === 0 && rand(1, 100) <= 12) {
-                        $candidate = $paidAt->copy()->addMinutes(self::LEAD_MINUTES + 1 + rand(0, 9))->startOfMinute();
+                        $candidate = $paidAt->copy()->addMinutes($prepMinutes + 1 + rand(0, 9))->startOfMinute();
                         $cm = $candidate->hour * 60 + $candidate->minute;
                         if ($candidate->isSameDay($createdAt) && $cm >= 420 && $cm <= 1290) {
                             $startAt = $candidate;
@@ -273,7 +225,7 @@ class OrdersSeeder extends Seeder
 
                     if ($startAt === null) {
                         $minMinute = $lead === 0
-                            ? (int) (ceil(($paidAt->hour * 60 + $paidAt->minute + self::LEAD_MINUTES + 1) / 15) * 15)
+                            ? (int) (ceil(($paidAt->hour * 60 + $paidAt->minute + $prepMinutes + 1) / 15) * 15)
                             : 420;
                         $slot = $pickSlot($minMinute);
                         if ($slot === null) {
@@ -290,8 +242,16 @@ class OrdersSeeder extends Seeder
                     $endMinute = $startMinute + $duration;
                     $dateKey = $startAt->toDateString();
 
-                    $want = $pick([1 => 70, 2 => 22, 3 => 8]);
-                    $tables = (array) array_rand(array_flip($tableNumbers), $want);
+                    $want = min(count($tableNumbers), $pick([1 => 70, 2 => 22, 3 => 8]));
+                    $pool = $tableNumbers;
+                    $areas = $seatingAreas->filter(fn ($area) => $area->count() >= $want)->values();
+                    if ($areas->isNotEmpty() && rand(1, 100) <= 80) $pool = $areas->random()->keys()->all();
+                    $tables = (array) array_rand(array_flip($pool), $want);
+                    $selected = $seatingTables->only($tables);
+                    // Capacities are multiples of 5: spare 0–4 seats cannot be
+                    // replaced with a lower-capacity arrangement that still fits.
+                    $guests = max(1, $selected->sum(fn ($table) => $table->tableType->capacity) - rand(0, 4));
+                    $together = app(\App\Services\SeatingPlanner::class)->sameArea($selected);
                     $conflict = false;
                     foreach ($tables as $t) {
                         foreach ($occupied[$t][$dateKey] ?? [] as [$rs, $re]) {
@@ -305,18 +265,11 @@ class OrdersSeeder extends Seeder
                         continue;
                     }
 
-                    $items = $buildItems(5, 4);
-                    $req = $fit($items, $dateKey);
-                    if ($req === null) {
-                        continue;
-                    }
-
                     foreach ($tables as $t) {
                         $occupied[$t][$dateKey][] = [$startMinute, $endMinute];
                     }
 
-                    $cookAt = $startAt->copy()->subMinutes(self::LEAD_MINUTES);
-                    $immediate = $cookAt->lte($paidAt->copy()->addMinutes(self::IMMEDIATE_WINDOW));
+                    $cookAt = $startAt->copy()->subMinutes($prepMinutes);
                     $jobAt = $cookAt->copy()->addSeconds(rand(0, 59));
                     $endAt = $startAt->copy()->startOfDay()->addMinutes($endMinute);
 
@@ -338,15 +291,15 @@ class OrdersSeeder extends Seeder
                         'paid_at' => $paidAt,
                         'method' => $method,
                         'items' => array_values($items),
-                        'req' => $req,
-                        'stock_date' => $dateKey,
-                        'deduct_at' => $immediate ? $paidAt : $jobAt,
                         'cancelled' => false,
                         'booking' => [
+                            'guest_count' => $guests,
+                            'together' => $together,
                             'tables' => $tables,
                             'date' => $dateKey,
                             'start' => $startAt->format('H:i:s'),
                             'end' => $endAt->format('H:i:s'),
+                            'preparation_estimated_at' => $cookAt,
                             'status' => $status,
                             'updated_at' => $updatedAt,
                         ],
@@ -365,39 +318,42 @@ class OrdersSeeder extends Seeder
             $this->command->info("Generating {$deliveryCount} deliveries for {$year}-{$month}");
 
             for ($n = 0; $n < $deliveryCount; $n++) {
-                $method = rand(0, 1) ? 'Points' : 'vnpay';
+                $method = 'vnpay';
                 $wantPreferred = rand(1, 100) <= $preferredRate;
                 $duration = rand(5, 20);   // phút giao dự kiến (địa chỉ seed không tính được khoảng cách thật)
                 $draft = null;
 
                 for ($attempt = 0; $attempt < 30 && $draft === null; $attempt++) {
+                    $items = $buildItems(6, 5);
+                    $prepMinutes = $preparationMinutesForItems($items);
                     $preferred = $wantPreferred && $attempt < 20;
 
-                    $createdAt = $pickCreatedAt($year, $month, $maxDay, function (Carbon $c) use ($preferred, $duration, $earliestMinute) {
+                    $createdAt = $pickCreatedAt($year, $month, $maxDay, function (Carbon $c) use ($preferred, $duration, $prepMinutes, $earliestMinute) {
                         if ($preferred) {
-                            return $earliestMinute($c, $duration) <= self::CLOSE_MINUTE;
+                            return $c->hour * 60 + $c->minute + 12 + $prepMinutes + $duration <= self::CLOSE_MINUTE
+                                && self::OPEN_MINUTE + $prepMinutes + $duration <= self::CLOSE_MINUTE;
                         }
-                        // Chờ thanh toán tối đa 12' + chuẩn bị 15' + giao phải xong trước 22:00
-                        return $c->hour * 60 + $c->minute + 12 + self::PREP_MINUTES + $duration <= self::CLOSE_MINUTE;
+                        // Chờ thanh toán tối đa 12', sau đó prep động + giao phải xong trước 22:00.
+                        return $c->hour * 60 + $c->minute + 12 + $prepMinutes + $duration <= self::CLOSE_MINUTE;
                     });
                     if ($createdAt === null) {
                         continue;
                     }
-                    $paidAt = $paidAtFor($createdAt, $method);
+                    $paidAt = $paidAtFor($createdAt);
 
                     if ($preferred) {
-                        $arrivalMinute = rand(intdiv($earliestMinute($createdAt, $duration), 5), 264) * 5;
+                        $arrivalMinute = rand(intdiv($earliestMinute($paidAt, $duration, $prepMinutes), 5), 264) * 5;
                         $arrival = $createdAt->copy()->startOfDay()->addMinutes($arrivalMinute);
-                        $cookAt = $arrival->copy()->subMinutes($duration + self::PREP_MINUTES);
-                        $shipAt = $cookAt->copy()->addMinutes(self::PREP_MINUTES);
+                        $cookAt = $arrival->copy()->subMinutes($duration + $prepMinutes);
+                        $shipAt = $cookAt->copy()->addMinutes($prepMinutes);
                         $preferredTime = sprintf('%02d:%02d:00', intdiv($arrivalMinute, 60), $arrivalMinute % 60);
                     } else {
-                        $cookAt = $paidAt->copy()->startOfMinute();
+                        $cookAt = $paidAt->copy();
                         $open = $cookAt->copy()->setTime(7, 30, 0);
                         if ($cookAt->lt($open)) {
                             $cookAt = $open;
                         }
-                        $shipAt = $cookAt->copy()->addMinutes(self::PREP_MINUTES);
+                        $shipAt = $cookAt->copy()->addMinutes($prepMinutes);
                         $arrival = $shipAt->copy()->addMinutes($duration);
                         $preferredTime = null;
                         if ($arrival->hour * 60 + $arrival->minute > self::CLOSE_MINUTE) {
@@ -406,13 +362,6 @@ class OrdersSeeder extends Seeder
                     }
 
                     $stockDate = $cookAt->toDateString();
-                    $items = $buildItems(6, 5);
-                    $req = $fit($items, $stockDate);
-                    if ($req === null) {
-                        continue;
-                    }
-
-                    $immediate = $cookAt->lte($paidAt->copy()->addMinutes(self::IMMEDIATE_WINDOW));
                     $jobAt = $cookAt->copy()->addSeconds(rand(0, 59));
                     if ($jobAt->lte($paidAt)) {
                         $jobAt = $paidAt->copy()->startOfMinute()->addMinute()->addSeconds(rand(0, 5));
@@ -453,9 +402,6 @@ class OrdersSeeder extends Seeder
                         'paid_at' => $paidAt,
                         'method' => $method,
                         'items' => array_values($items),
-                        'req' => $req,
-                        'stock_date' => $stockDate,
-                        'deduct_at' => $immediate ? $paidAt : $jobAt,
                         'cancelled' => $cancelled,
                         'delivery' => [
                             'status' => $status,
@@ -528,9 +474,6 @@ class OrdersSeeder extends Seeder
         $billRows = [];
         $deliveryRows = [];
         $bookingRows = [];
-        $reservationRows = [];
-        $eventsByDate = [];
-        $reservedByDate = [];
 
         foreach ($drafts as $d) {
             $createdAt = $d['created_at'];
@@ -556,52 +499,27 @@ class OrdersSeeder extends Seeder
                 ];
             }
 
-            $consumed = !$d['cancelled'] && $d['deduct_at']->lte($now);
-            $pending = !$d['cancelled'] && !$consumed;
-
             $orderRows[] = [
                 'order_id' => $orderId,
                 'order_stt' => $orderStt,
                 'user_id' => $d['user_id'],
                 'order_type' => $d['type'],
+                'guest_count' => $d['type'] === 'booking_table' ? $d['booking']['guest_count'] : null,
+                'seating_together' => $d['type'] === 'booking_table' && $d['booking']['together'],
                 'subtotal_price' => $subtotal,
-                'stock_deducted_at' => $consumed ? $fmt($d['deduct_at']) : null,
+                'stock_deducted_at' => null,
                 'created_at' => $fmt($createdAt),
                 'updated_at' => $fmt($createdAt),
             ];
-
-            if ($consumed) {
-                $eventsByDate[$d['stock_date']][] = [
-                    'at' => $d['deduct_at']->getTimestamp(),
-                    'at_str' => $fmt($d['deduct_at']),
-                    'order_id' => $orderId,
-                    'req' => $d['req'],
-                ];
-            }
-            if ($pending) {
-                foreach ($d['req'] as $ing => $qty) {
-                    $reservationRows[] = [
-                        'order_id' => $orderId,
-                        'ingredient_id' => $stockDefinitions[$ing]['id'],
-                        'unit_code' => $stockDefinitions[$ing]['unit'],
-                        'stock_date' => $d['stock_date'],
-                        'quantity' => $qty,
-                        'created_at' => $fmt($d['paid_at']),
-                        'updated_at' => $fmt($d['paid_at']),
-                    ];
-                    $reservedByDate[$d['stock_date']][$ing] = ($reservedByDate[$d['stock_date']][$ing] ?? 0) + $qty;
-                }
-            }
 
             $salePercent = $saleOffAt($createdAt);
             $saleOffTotal = $salePercent !== null ? round($subtotal * (1 - $salePercent / 100), 2) : null;
             if ($salePercent !== null) {
                 $saleOffCount++;
             }
-            // Đúng như code thanh toán thật: trả bằng Điểm thì total_price = 0 (số tiền sau giảm nằm ở
-            // sale_off_total_price); trả bằng VNPay thì total_price = số tiền thực thu (đã giảm nếu có)
-            $billTotal = ($d['method'] === 'Points' && $pointsBillsAreZero) ? 0 : (int) round($saleOffTotal ?? $subtotal);
-            $txnRef = $d['method'] === 'vnpay' ? $orderId . '_' . $d['paid_at']->getTimestamp() : null;
+            // All seeded operational-looking payments use VNPay only.
+            $billTotal = (int) round($saleOffTotal ?? $subtotal);
+            $txnRef = $orderId . '_' . $d['paid_at']->getTimestamp();
 
             if ($d['type'] === 'booking_table') {
                 $b = $d['booking'];
@@ -615,9 +533,11 @@ class OrdersSeeder extends Seeder
                         'booking_stt' => $bookingStt,
                         'order_id' => $orderId,
                         'table_number' => $tableNumber,
+                        'restaurant_table_id' => $seatingTables->get($tableNumber)->restaurant_table_id,
                         'booking_date' => $b['date'],
                         'start_time' => $b['start'],
                         'end_time' => $b['end'],
+                            'preparation_estimated_at' => $fmt($b['preparation_estimated_at']),
                         'B_payment_status' => 'paid',
                         'booking_status' => $b['status'],
                         'created_at' => $fmt($createdAt),
@@ -645,6 +565,7 @@ class OrdersSeeder extends Seeder
                     'D_payment_status' => $d['cancelled'] ? 'refunded' : 'paid',
                     'delivery_status' => $dl['status'],
                     'paid_at' => $fmt($d['paid_at']),
+                    'preparation_estimated_at' => $fmt($dl['cook_at']),
                     'cooking_at' => $fmt($dl['cook_at']),
                     'ship_at' => $fmt($dl['ship_at']),
                     'delivery_started_at' => $started ? $fmt($dl['ship_at']) : null,
@@ -666,6 +587,7 @@ class OrdersSeeder extends Seeder
                 'user_id' => $d['user_id'],
                 'vnp_txn_ref' => $txnRef,
                 'payment_method' => $d['method'],
+                'payment_confirmed_at' => $fmt($d['paid_at']),
                 'created_at' => $fmt($d['paid_at']),
             ];
         }
@@ -677,140 +599,13 @@ class OrdersSeeder extends Seeder
             }
         };
 
-        $this->command->info('Inserting ' . count($orderRows) . ' orders...');
+        $this->command->info('Inserting ' . count($orderRows) . ' illustrative orders (no inventory movements)...');
         $insert('orders', $orderRows);
         $insert('order_items', $itemRows);
         $insert('bills', $billRows);
         $insert('deliveries', $deliveryRows, 300);
         $insert('booking_tables', $bookingRows);
-        $insert('ingredient_stock_reservations', $reservationRows);
-        unset($orderRows, $itemRows, $billRows, $deliveryRows, $bookingRows, $reservationRows);
-
-        // ===== 6) Mô phỏng kho theo từng ngày (giống consumeForOrder) =====
-        $this->command->info('Simulating ingredient stock...');
-
-        $dates = [];
-        for ($day = Carbon::create($startYear, $startMonth, 1)->startOfDay(); $day->toDateString() <= $todayKey; $day->addDay()) {
-            $dates[] = $day->toDateString();
-        }
-        foreach (array_keys($reservedByDate) as $reservedDate) {
-            if ($reservedDate > $todayKey) {
-                $dates[] = $reservedDate;
-            }
-        }
-        sort($dates);
-
-        $stockId = 0;
-        $txBuffer = [];
-
-        foreach ($dates as $date) {
-            $isPastOrToday = $date <= $todayKey;
-            $state = [];
-
-            $stockKeys = $isPastOrToday ? array_keys($stockDefinitions) : array_keys($reservedByDate[$date]);
-            foreach ($stockKeys as $ing) {
-                $shelf = $stockDefinitions[$ing]['shelf'];
-                $state[$ing] = ['start' => $shelf, 'left' => $shelf, 'refill' => 0, 'upd' => null];
-            }
-
-            $rowId = [];
-            foreach ($state as $ing => $unused) {
-                $rowId[$ing] = ++$stockId;
-            }
-
-            $events = $eventsByDate[$date] ?? [];
-            usort($events, fn ($a, $b) => $a['at'] <=> $b['at']);
-            $reserved = $reservedByDate[$date] ?? [];
-            $dayTx = [];
-
-            foreach ($events as $ev) {
-                foreach ($ev['req'] as $ing => $needed) {
-                    $stock = $stockDefinitions[$ing];
-                    $st = &$state[$ing];
-                    $held = $reserved[$ing] ?? 0;
-
-                    if ($st['left'] < $needed) {
-                        $fund = max(0, $stock['capacity'] - $st['start'] - $held);
-                        $add = min(max(0, max($stock['shelf'], $needed) - $st['left']), $fund);
-                        if ($add > 0) {
-                            $st['start'] += $add;
-                            $st['left'] += $add;
-                            $st['refill']++;
-                        }
-                    }
-                    if ($needed > $st['left']) {
-                        throw new \RuntimeException("Seeded order {$ev['order_id']} exceeds stock capacity for {$ing} on {$date}.");
-                    }
-
-                    $before = $st['left'];
-                    $after = $before - $needed;
-                    $st['left'] = $after;
-
-                    if ($after <= $stock['low']) {
-                        $fund = max(0, $stock['capacity'] - $st['start'] - $held);
-                        $add = min(max(0, $stock['shelf'] - $st['left']), $fund);
-                        if ($add > 0) {
-                            $st['start'] += $add;
-                            $st['left'] += $add;
-                            $st['refill']++;
-                        }
-                    }
-
-                    $st['upd'] = $ev['at_str'];
-                    $dayTx[] = [
-                        'order_id' => $ev['order_id'],
-                        'ingredient_stock_id' => $rowId[$ing],
-                        'ingredient_name' => $catalog[$stock['id']]->ingredient_name ?? '',
-                        'quantity_before' => $before,
-                        'quantity_deducted' => $needed,
-                        'quantity_after' => $after,
-                        'created_at' => $ev['at_str'],
-                        'updated_at' => $ev['at_str'],
-                    ];
-                    unset($st);
-                }
-            }
-
-            $dayCreated = Carbon::parse($date)->setTime(7, 0, 0);
-            if ($dayCreated->gt($now)) {
-                $dayCreated = $now->copy();
-            }
-            $createdStr = $fmt($dayCreated);
-
-            $stockRows = [];
-            foreach ($state as $ing => $st) {
-                $stock = $stockDefinitions[$ing];
-                $ingredient = $catalog[$stock['id']];
-                $stockRows[] = [
-                    'ingredient_stock_id' => $rowId[$ing],
-                    'ingredient_id' => $stock['id'],
-                    'unit_code' => $stock['unit'],
-                    'ingredient_key' => $ingredient->ingredient_key,
-                    'ingredient_name' => $ingredient->ingredient_name ?? '',
-                    'stock_date' => $date,
-                    'quantity_start' => $st['start'],
-                    'quantity_left' => $st['left'],
-                    'refill_count' => $st['refill'],
-                    'created_at' => $createdStr,
-                    'updated_at' => $st['upd'] ?? $createdStr,
-                ];
-            }
-            $insert('ingredient_stocks', $stockRows, 500);
-
-            foreach ($dayTx as $tx) {
-                $txBuffer[] = $tx;
-            }
-            if (count($txBuffer) >= 5000) {
-                $insert('ingredient_stock_transactions', $txBuffer, 1000);
-                $txBuffer = [];
-            }
-        }
-        if ($txBuffer) {
-            $insert('ingredient_stock_transactions', $txBuffer, 1000);
-        }
-
-        // Đã chèn ingredient_stock_id thủ công nên phải đồng bộ lại sequence
-        DB::statement("SELECT setval(pg_get_serial_sequence('ingredient_stocks', 'ingredient_stock_id'), (SELECT COALESCE(MAX(ingredient_stock_id), 1) FROM ingredient_stocks))");
+        unset($orderRows, $itemRows, $billRows, $deliveryRows, $bookingRows);
 
         $this->command->info('Seeding orders completed. Skipped orders: ' . $skipped);
         $this->command->info('Orders with sale-off discount: ' . $saleOffCount);

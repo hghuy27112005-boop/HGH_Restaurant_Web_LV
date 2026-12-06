@@ -11,7 +11,9 @@ return new class extends Migration
         Schema::create('table_types', function (Blueprint $table) {
             $table->id('table_type_id');
             $table->string('table_type_name', 50)->unique();
-            $table->integer('capacity')->unique();
+            $table->string('table_type_name_en', 50)->nullable();
+            $table->integer('capacity');
+            $table->boolean('is_default')->default(false);
         });
     }
 

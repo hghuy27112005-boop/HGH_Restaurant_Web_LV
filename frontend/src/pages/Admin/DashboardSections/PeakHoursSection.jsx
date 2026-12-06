@@ -24,7 +24,7 @@ const HourChart = ({ data, height }) => (
             <Tooltip
                 formatter={(value) => [
                     `${value} ${document.documentElement.lang === 'en' ? 'orders' : 'đơn'}`,
-                    i18n.t('Số đơn hàng', { ns: 'legacy', keySeparator: false }),
+                    i18n.t('dashboardMetrics.completedOrders'),
                 ]}
                 labelFormatter={(h) => `${h}h`}
                 cursor={false}

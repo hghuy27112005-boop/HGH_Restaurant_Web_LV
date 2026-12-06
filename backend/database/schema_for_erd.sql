@@ -1,5 +1,5 @@
 -- HGHRestaurantWeb | PostgreSQL schema for ERD and PowerDesigner
--- Source: all 46 files in backend/database/migrations, verified on PostgreSQL 16.
+-- Source: root create migrations in backend/database/migrations, verified on PostgreSQL 16.
 -- Run the entire script once in a new, empty database with UTF-8 encoding.
 -- The executing role needs permission to create objects and install btree_gist.
 -- Includes schema only. Laravel creates its own migrations history table.
@@ -19,8 +19,6 @@ CREATE TABLE users (
     tele_number VARCHAR(20),
     avatar_url TEXT,
     role VARCHAR(255) NOT NULL DEFAULT 'user',
-    points INTEGER NOT NULL DEFAULT 0,
-    membership VARCHAR(255) NOT NULL DEFAULT 'bronze',
     provider VARCHAR(20),
     provider_id VARCHAR(100),
     preferred_language VARCHAR(2) NOT NULL DEFAULT 'vi',
@@ -36,7 +34,6 @@ CREATE TABLE users (
     CONSTRAINT users_email_unique UNIQUE (email),
     CONSTRAINT users_provider_provider_id_unique UNIQUE (provider, provider_id),
     CONSTRAINT users_tele_number_unique UNIQUE (tele_number),
-    CONSTRAINT users_membership_check CHECK (membership IN ('bronze', 'silver', 'gold', 'platinum', 'diamond', 'administrator')),
     CONSTRAINT users_role_check CHECK (role IN ('admin', 'staff', 'user'))
 );
 
@@ -128,7 +125,6 @@ CREATE TABLE dish_types (
     type_id BIGSERIAL,
     type_name VARCHAR(100) NOT NULL,
     supports_tiered_portions BOOLEAN NOT NULL DEFAULT TRUE,
-    allows_customer_recipe_customization BOOLEAN NOT NULL DEFAULT TRUE,
     CONSTRAINT dish_types_pkey PRIMARY KEY (type_id),
     CONSTRAINT dish_types_type_name_unique UNIQUE (type_name)
 );
@@ -171,9 +167,10 @@ CREATE TABLE dish_price_profiles (
 CREATE TABLE table_types (
     table_type_id BIGSERIAL,
     table_type_name VARCHAR(50) NOT NULL,
+    table_type_name_en VARCHAR(50),
     capacity INTEGER NOT NULL,
+    is_default BOOLEAN NOT NULL DEFAULT FALSE,
     CONSTRAINT table_types_pkey PRIMARY KEY (table_type_id),
-    CONSTRAINT table_types_capacity_unique UNIQUE (capacity),
     CONSTRAINT table_types_table_type_name_unique UNIQUE (table_type_name)
 );
 
@@ -201,37 +198,10 @@ CREATE TABLE orders (
     CONSTRAINT orders_order_type_check CHECK (order_type IN ('booking_table', 'delivery'))
 );
 
-CREATE TABLE dish_customizations (
-    dish_customization_id BIGSERIAL,
-    user_id BIGINT NOT NULL,
-    dish_id BIGINT NOT NULL,
-    recipe_name VARCHAR(255) NOT NULL DEFAULT 'Công thức thay thế 1',
-    recipe_name_en VARCHAR(255),
-    seed_key VARCHAR(255),
-    ingredients TEXT NOT NULL,
-    recipe_instructions TEXT NOT NULL,
-    recipe_instructions_en TEXT,
-    removed_ingredients JSON,
-    replacements JSON,
-    add_on_ingredients JSON,
-    selection JSON,
-    created_at TIMESTAMP(0) WITHOUT TIME ZONE,
-    updated_at TIMESTAMP(0) WITHOUT TIME ZONE,
-    CONSTRAINT dish_customizations_pkey PRIMARY KEY (dish_customization_id),
-    CONSTRAINT dish_customizations_seed_key_unique UNIQUE (seed_key),
-    CONSTRAINT uq_dish_customization_user_dish_name UNIQUE (user_id, dish_id, recipe_name),
-    CONSTRAINT dish_customizations_dish_id_foreign FOREIGN KEY (dish_id) REFERENCES dishes(dish_id) ON DELETE CASCADE,
-    CONSTRAINT dish_customizations_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
-);
-
 CREATE TABLE order_items (
     order_item_id BIGSERIAL,
     order_id VARCHAR(20) NOT NULL,
     dish_id BIGINT NOT NULL,
-    customization_id BIGINT,
-    customization_name VARCHAR(255),
-    ingredients TEXT,
-    removed_ingredients JSON,
     quantity INTEGER NOT NULL,
     unit_price NUMERIC(10,2) NOT NULL DEFAULT 30000,
     price_tier VARCHAR(16) NOT NULL DEFAULT 'standard',
@@ -239,8 +209,7 @@ CREATE TABLE order_items (
     created_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT order_items_pkey PRIMARY KEY (order_item_id),
-    CONSTRAINT uq_order_dish_price_variant UNIQUE (order_id, dish_id, customization_id, price_tier),
-    CONSTRAINT order_items_customization_id_foreign FOREIGN KEY (customization_id) REFERENCES dish_customizations(dish_customization_id) ON DELETE SET NULL,
+    CONSTRAINT uq_order_dish_price_tier UNIQUE (order_id, dish_id, price_tier),
     CONSTRAINT order_items_dish_id_foreign FOREIGN KEY (dish_id) REFERENCES dishes(dish_id),
     CONSTRAINT order_items_order_id_foreign FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE CASCADE
 );
@@ -302,6 +271,7 @@ CREATE TABLE bills (
     user_id BIGINT,
     vnp_txn_ref VARCHAR(50),
     payment_method VARCHAR(50),
+    payment_confirmed_at TIMESTAMP(0) WITHOUT TIME ZONE,
     created_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT bills_pkey PRIMARY KEY (bill_id),
     CONSTRAINT bills_order_id_unique UNIQUE (order_id),
@@ -339,21 +309,7 @@ CREATE TABLE personal_access_tokens (
 CREATE INDEX personal_access_tokens_expires_at_index ON personal_access_tokens (expires_at);
 CREATE INDEX personal_access_tokens_tokenable_type_tokenable_id_index ON personal_access_tokens (tokenable_type, tokenable_id);
 
--- Loyalty points and user statistics
-
-CREATE TABLE points (
-    point_id BIGSERIAL,
-    user_id BIGINT NOT NULL,
-    bill_id VARCHAR(255) NOT NULL,
-    points_earned INTEGER NOT NULL DEFAULT 0,
-    points_redeemed INTEGER NOT NULL DEFAULT 0,
-    booking_total_price NUMERIC(12,2) NOT NULL DEFAULT 0,
-    delivery_total_price NUMERIC(12,2) NOT NULL DEFAULT 0,
-    created_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT points_pkey PRIMARY KEY (point_id),
-    CONSTRAINT points_bill_id_foreign FOREIGN KEY (bill_id) REFERENCES bills(bill_id) ON DELETE CASCADE,
-    CONSTRAINT points_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
-);
+-- User order and spending statistics
 
 CREATE TABLE statistics (
     statistic_id BIGSERIAL,
@@ -362,7 +318,6 @@ CREATE TABLE statistics (
     booking_orders INTEGER NOT NULL DEFAULT 0,
     delivery_orders INTEGER NOT NULL DEFAULT 0,
     total_spent NUMERIC(14,2) NOT NULL DEFAULT 0,
-    total_points INTEGER NOT NULL DEFAULT 0,
     updated_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT statistics_pkey PRIMARY KEY (statistic_id),
     CONSTRAINT statistics_user_id_unique UNIQUE (user_id),
@@ -429,6 +384,12 @@ CREATE TABLE ingredients (
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     quantity_category VARCHAR(24) NOT NULL DEFAULT 'fixed',
     quantity_unit VARCHAR(12),
+    stock_kind VARCHAR(12),
+    approval_status VARCHAR(16) NOT NULL DEFAULT 'pending',
+    purchase_unit VARCHAR(32),
+    purchase_to_stock_factor NUMERIC(14,4),
+    preparation_basis VARCHAR(24),
+    yield_percent NUMERIC(6,3),
     cost_per_unit NUMERIC(12,4),
     quantity_step NUMERIC(10,2),
     created_at TIMESTAMP(0) WITHOUT TIME ZONE,
@@ -465,50 +426,109 @@ CREATE TABLE dish_recipe_measurements (
 CREATE TABLE ingredient_stocks (
     ingredient_stock_id BIGSERIAL,
     ingredient_id BIGINT NOT NULL,
-    unit_code VARCHAR(12) NOT NULL DEFAULT 'portion',
+    unit_code VARCHAR(12) NOT NULL,
     ingredient_key VARCHAR(255) NOT NULL,
     ingredient_name VARCHAR(255),
-    stock_date DATE NOT NULL,
-    quantity_start INTEGER NOT NULL DEFAULT 50,
-    quantity_left INTEGER NOT NULL DEFAULT 50,
-    refill_count INTEGER NOT NULL DEFAULT 0,
+    quantity_left NUMERIC(14,3) NOT NULL DEFAULT 0,
     created_at TIMESTAMP(0) WITHOUT TIME ZONE,
     updated_at TIMESTAMP(0) WITHOUT TIME ZONE,
     CONSTRAINT ingredient_stocks_pkey PRIMARY KEY (ingredient_stock_id),
-    CONSTRAINT uq_ingredient_stock_date_unit UNIQUE (ingredient_id, stock_date, unit_code),
+    CONSTRAINT uq_ingredient_stock_unit UNIQUE (ingredient_id, unit_code),
     CONSTRAINT ingredient_stocks_ingredient_id_foreign FOREIGN KEY (ingredient_id) REFERENCES ingredients(ingredient_id) ON DELETE CASCADE
 );
 
 CREATE TABLE ingredient_stock_transactions (
     ingredient_transaction_id BIGSERIAL,
-    order_id VARCHAR(20) NOT NULL,
+    order_id VARCHAR(20),
     ingredient_stock_id BIGINT NOT NULL,
+    inventory_lot_id BIGINT,
+    actor_user_id BIGINT,
+    transaction_type VARCHAR(24) NOT NULL,
+    unit_code VARCHAR(12) NOT NULL,
+    quantity NUMERIC(14,3) NOT NULL,
+    cost_per_stock_unit NUMERIC(14,4),
     ingredient_name VARCHAR(255),
-    quantity_before INTEGER NOT NULL,
-    quantity_deducted INTEGER NOT NULL,
-    quantity_after INTEGER NOT NULL,
-    created_at TIMESTAMP(0) WITHOUT TIME ZONE,
-    updated_at TIMESTAMP(0) WITHOUT TIME ZONE,
+    quantity_before NUMERIC(14,3) NOT NULL,
+    quantity_deducted NUMERIC(14,3) NOT NULL,
+    quantity_after NUMERIC(14,3) NOT NULL,
+    reason VARCHAR(500),
+    reference_code VARCHAR(100),
+    reverses_transaction_id BIGINT,
+    created_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT ingredient_stock_transactions_pkey PRIMARY KEY (ingredient_transaction_id),
-    CONSTRAINT ingredient_stock_transactions_ingredient_stock_id_foreign FOREIGN KEY (ingredient_stock_id) REFERENCES ingredient_stocks(ingredient_stock_id) ON DELETE CASCADE,
-    CONSTRAINT ingredient_stock_transactions_order_id_foreign FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE CASCADE
+    CONSTRAINT ingredient_stock_transactions_ingredient_stock_id_foreign FOREIGN KEY (ingredient_stock_id) REFERENCES ingredient_stocks(ingredient_stock_id) ON DELETE RESTRICT,
+    CONSTRAINT ingredient_stock_transactions_order_id_foreign FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE SET NULL,
+    CONSTRAINT ingredient_stock_transactions_actor_user_id_foreign FOREIGN KEY (actor_user_id) REFERENCES users(user_id) ON DELETE SET NULL
 );
 
 CREATE TABLE ingredient_stock_reservations (
     reservation_id BIGSERIAL,
     order_id VARCHAR(20) NOT NULL,
     ingredient_id BIGINT NOT NULL,
-    unit_code VARCHAR(12) NOT NULL DEFAULT 'portion',
-    stock_date DATE NOT NULL,
-    quantity INTEGER NOT NULL,
+    unit_code VARCHAR(12) NOT NULL,
+    quantity NUMERIC(14,3) NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'active',
+    reserved_by BIGINT,
+    release_reason VARCHAR(500),
+    released_by BIGINT,
+    consumed_by BIGINT,
+    released_at TIMESTAMP(0) WITHOUT TIME ZONE,
+    consumed_at TIMESTAMP(0) WITHOUT TIME ZONE,
     created_at TIMESTAMP(0) WITHOUT TIME ZONE,
     updated_at TIMESTAMP(0) WITHOUT TIME ZONE,
     CONSTRAINT ingredient_stock_reservations_pkey PRIMARY KEY (reservation_id),
-    CONSTRAINT uq_reservation_order_ingredient_unit UNIQUE (order_id, ingredient_id, unit_code),
     CONSTRAINT ingredient_stock_reservations_ingredient_id_foreign FOREIGN KEY (ingredient_id) REFERENCES ingredients(ingredient_id) ON DELETE CASCADE,
-    CONSTRAINT ingredient_stock_reservations_order_id_foreign FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE CASCADE
+    CONSTRAINT ingredient_stock_reservations_order_id_foreign FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE RESTRICT,
+    CONSTRAINT ingredient_stock_reservations_reserved_by_foreign FOREIGN KEY (reserved_by) REFERENCES users(user_id) ON DELETE SET NULL,
+    CONSTRAINT ingredient_stock_reservations_released_by_foreign FOREIGN KEY (released_by) REFERENCES users(user_id) ON DELETE SET NULL,
+    CONSTRAINT ingredient_stock_reservations_consumed_by_foreign FOREIGN KEY (consumed_by) REFERENCES users(user_id) ON DELETE SET NULL
 );
-CREATE INDEX idx_reservation_ingredient_date ON ingredient_stock_reservations (ingredient_id, stock_date);
+CREATE INDEX idx_reservation_ingredient_status ON ingredient_stock_reservations (ingredient_id, status);
+CREATE INDEX idx_reservation_order_status ON ingredient_stock_reservations (order_id, status);
+
+CREATE TABLE ingredient_stock_lots (
+    inventory_lot_id BIGSERIAL,
+    ingredient_stock_id BIGINT NOT NULL,
+    lot_type VARCHAR(24) NOT NULL DEFAULT 'purchase',
+    batch_code VARCHAR(100),
+    received_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL,
+    expiry_date DATE,
+    purchase_quantity NUMERIC(14,3),
+    purchase_unit VARCHAR(32),
+    purchase_to_stock_factor NUMERIC(14,4),
+    purchase_cost NUMERIC(14,2),
+    quantity_received NUMERIC(14,3) NOT NULL,
+    quantity_remaining NUMERIC(14,3) NOT NULL,
+    cost_per_stock_unit NUMERIC(14,4),
+    created_by BIGINT,
+    created_at TIMESTAMP(0) WITHOUT TIME ZONE,
+    updated_at TIMESTAMP(0) WITHOUT TIME ZONE,
+    CONSTRAINT ingredient_stock_lots_pkey PRIMARY KEY (inventory_lot_id),
+    CONSTRAINT ingredient_stock_lots_ingredient_stock_id_foreign FOREIGN KEY (ingredient_stock_id) REFERENCES ingredient_stocks(ingredient_stock_id) ON DELETE RESTRICT,
+    CONSTRAINT ingredient_stock_lots_created_by_foreign FOREIGN KEY (created_by) REFERENCES users(user_id) ON DELETE SET NULL
+);
+CREATE INDEX idx_stock_lots_fefo ON ingredient_stock_lots (ingredient_stock_id, expiry_date, received_at);
+ALTER TABLE ingredient_stock_transactions
+    ADD CONSTRAINT ingredient_stock_transactions_inventory_lot_id_foreign
+    FOREIGN KEY (inventory_lot_id) REFERENCES ingredient_stock_lots(inventory_lot_id) ON DELETE RESTRICT;
+
+CREATE TABLE ingredient_reservation_allocations (
+    allocation_id BIGSERIAL,
+    reservation_id BIGINT NOT NULL,
+    inventory_lot_id BIGINT NOT NULL,
+    quantity NUMERIC(14,3) NOT NULL,
+    cost_per_stock_unit_snapshot NUMERIC(14,4),
+    status VARCHAR(16) NOT NULL DEFAULT 'active',
+    released_at TIMESTAMP(0) WITHOUT TIME ZONE,
+    consumed_at TIMESTAMP(0) WITHOUT TIME ZONE,
+    created_at TIMESTAMP(0) WITHOUT TIME ZONE,
+    updated_at TIMESTAMP(0) WITHOUT TIME ZONE,
+    CONSTRAINT ingredient_reservation_allocations_pkey PRIMARY KEY (allocation_id),
+    CONSTRAINT uq_reservation_lot UNIQUE (reservation_id, inventory_lot_id),
+    CONSTRAINT ingredient_reservation_allocations_reservation_id_foreign FOREIGN KEY (reservation_id) REFERENCES ingredient_stock_reservations(reservation_id) ON DELETE RESTRICT,
+    CONSTRAINT ingredient_reservation_allocations_inventory_lot_id_foreign FOREIGN KEY (inventory_lot_id) REFERENCES ingredient_stock_lots(inventory_lot_id) ON DELETE RESTRICT
+);
+CREATE INDEX idx_lot_allocation_status ON ingredient_reservation_allocations (inventory_lot_id, status);
 
 CREATE TABLE dish_ingredient_rules (
     id BIGSERIAL,
@@ -525,6 +545,25 @@ CREATE TABLE dish_ingredient_rules (
     CONSTRAINT dish_ingredient_rules_ingredient_id_foreign FOREIGN KEY (ingredient_id) REFERENCES ingredients(ingredient_id) ON DELETE CASCADE
 );
 CREATE INDEX dish_ingredient_rules_dish_id_role_slot_key_index ON dish_ingredient_rules (dish_id, role, slot_key);
+
+CREATE TABLE dish_recipe_versions (
+    id BIGSERIAL,
+    dish_id BIGINT NOT NULL,
+    version INTEGER NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'draft',
+    snapshot JSON NOT NULL,
+    created_by BIGINT,
+    published_by BIGINT,
+    published_at TIMESTAMP(0) WITHOUT TIME ZONE,
+    created_at TIMESTAMP(0) WITHOUT TIME ZONE,
+    updated_at TIMESTAMP(0) WITHOUT TIME ZONE,
+    CONSTRAINT dish_recipe_versions_pkey PRIMARY KEY (id),
+    CONSTRAINT dish_recipe_versions_dish_id_version_unique UNIQUE (dish_id, version),
+    CONSTRAINT dish_recipe_versions_dish_id_foreign FOREIGN KEY (dish_id) REFERENCES dishes(dish_id) ON DELETE CASCADE,
+    CONSTRAINT dish_recipe_versions_created_by_foreign FOREIGN KEY (created_by) REFERENCES users(user_id) ON DELETE SET NULL,
+    CONSTRAINT dish_recipe_versions_published_by_foreign FOREIGN KEY (published_by) REFERENCES users(user_id) ON DELETE SET NULL
+);
+CREATE INDEX dish_recipe_versions_dish_id_status_index ON dish_recipe_versions (dish_id, status);
 
 -- Recommendation exclusions and content moderation
 
@@ -581,44 +620,6 @@ CREATE TABLE user_notification_preferences (
     CONSTRAINT user_notification_preferences_pkey PRIMARY KEY (id),
     CONSTRAINT user_notification_preferences_user_id_type_unique UNIQUE (user_id, type),
     CONSTRAINT user_notification_preferences_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
-);
-
--- Community recipes
-
-CREATE TABLE community_recipes (
-    id BIGSERIAL,
-    dish_id BIGINT NOT NULL,
-    user_id BIGINT NOT NULL,
-    recipe JSON NOT NULL,
-    seed_key VARCHAR(255),
-    created_at TIMESTAMP(0) WITHOUT TIME ZONE,
-    updated_at TIMESTAMP(0) WITHOUT TIME ZONE,
-    CONSTRAINT community_recipes_pkey PRIMARY KEY (id),
-    CONSTRAINT community_recipes_seed_key_unique UNIQUE (seed_key),
-    CONSTRAINT community_recipes_dish_id_foreign FOREIGN KEY (dish_id) REFERENCES dishes(dish_id) ON DELETE CASCADE,
-    CONSTRAINT community_recipes_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
-);
-
-CREATE TABLE community_recipe_likes (
-    recipe_id BIGINT NOT NULL,
-    user_id BIGINT NOT NULL,
-    CONSTRAINT community_recipe_likes_pkey PRIMARY KEY (recipe_id, user_id),
-    CONSTRAINT community_recipe_likes_recipe_id_foreign FOREIGN KEY (recipe_id) REFERENCES community_recipes(id) ON DELETE CASCADE,
-    CONSTRAINT community_recipe_likes_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
-);
-
-CREATE TABLE community_recipe_comments (
-    id BIGSERIAL,
-    recipe_id BIGINT NOT NULL,
-    user_id BIGINT NOT NULL,
-    comment TEXT NOT NULL,
-    comment_en TEXT,
-    seed_key VARCHAR(255),
-    created_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT community_recipe_comments_pkey PRIMARY KEY (id),
-    CONSTRAINT community_recipe_comments_seed_key_unique UNIQUE (seed_key),
-    CONSTRAINT community_recipe_comments_recipe_id_foreign FOREIGN KEY (recipe_id) REFERENCES community_recipes(id) ON DELETE CASCADE,
-    CONSTRAINT community_recipe_comments_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
 
 -- Dish proposals, voting, and administrative review
@@ -701,7 +702,6 @@ CREATE TABLE admin_dish_suggestions (
     dish_id BIGINT,
     created_at TIMESTAMP(0) WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     reviewed_at TIMESTAMP(0) WITHOUT TIME ZONE,
-    award_paid_at TIMESTAMP(0) WITHOUT TIME ZONE,
     CONSTRAINT admin_dish_suggestions_pkey PRIMARY KEY (id),
     CONSTRAINT admin_dish_suggestions_cycle_key_unique UNIQUE (cycle_key),
     CONSTRAINT admin_dish_suggestions_dish_id_foreign FOREIGN KEY (dish_id) REFERENCES dishes(dish_id) ON DELETE SET NULL,
@@ -751,15 +751,15 @@ RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_membership VARCHAR(20);
+    v_role VARCHAR(20);
 BEGIN
-    SELECT u.membership
-    INTO v_membership
+    SELECT u.role
+    INTO v_role
     FROM orders o
     JOIN users u ON u.user_id = o.user_id
     WHERE o.order_id = NEW.order_id;
 
-    IF v_membership = 'administrator' THEN
+    IF v_role = 'admin' THEN
         NEW.total_price := 0.00;
         NEW.payment_method := 'ADMIN_TEST_FREE';
     END IF;

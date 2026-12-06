@@ -1,4 +1,31 @@
+import { seatingEn } from './seating.js';
+import { restaurantEn } from './restaurant.js';
 const en = {
+    seating: seatingEn,
+    restaurant: restaurantEn,
+    refunds: {
+        title: 'Refund requests', help: 'Track VNPay refund progress and confirm once you have received the refund.',
+        refresh: 'Refresh', loading: 'Loading…', empty: 'You have no refund requests.', loadFailed: 'Could not load refund requests.',
+        confirmFailed: 'Could not confirm refund receipt.', confirmReceived: 'I received the refund', order: 'Order',
+        status: 'Status', requestedAt: 'Requested', refundedAt: 'Restaurant recorded refund', reason: 'Request note',
+        requestReason: 'Reason', cancelQuotaNote: '{{count}} cancellation attempts remain this week. A valid request uses an attempt once it is accepted.',
+        bankAccountNumber: 'Refund bank account number', bankName: 'Bank', accountHolderName: 'Account holder name',
+        processingAt: 'Processing started', receivedAt: 'Customer confirmed receipt', actor: 'Staff ID', referenceOptional: 'Reference (optional)',
+        customer: 'Customer', originalProviderReference: 'Original VNPay payment reference',
+        originalTxnRef: 'Original VNPay transaction reference', originalTransactionNo: 'Original VNPay transaction number',
+        dashboardTitle: 'VNPay payment and refund reconciliation', grossVnpay: 'Gross VNPay collected', vnpayRefunds: 'VNPay refunds recorded', netRevenue: 'Net order revenue',
+        sendToVnpay: 'Send refund request to VNPay', retryVnpay: 'Retry with VNPay',
+        adminTitle: 'Refund requests', adminHelp: 'Verify the VNPay result before recording a refund.',
+        adminLoadFailed: 'Could not load the refund queue.', adminUpdated: 'Refund request updated.', adminActionFailed: 'Could not update the refund request.',
+        startProcessing: 'Open VNPay refund', confirmRefunded: 'Refund', markFailed: 'Record failure', retry: 'Retry processing', failureReason: 'Reason for failure',
+        statuses: { pending: 'Request submitted', processing: 'Refund pending', refunded: 'Refund recorded · awaiting your confirmation', refund_received: 'Refund receipt confirmed', failed: 'Not processed · awaiting restaurant follow-up' },
+    },
+    bookingTransfer: { queueTitle: 'Transfer requests', queueLoadFailed: 'Could not load transfer requests.', queueActionFailed: 'Could not accept this transfer request.', queueEmpty: 'There are no pending transfer requests.', accept: 'Accept transfer' },
+    dashboardMetrics: {
+        ytdRevenue: 'Revenue year to date', ytdCompletedOrders: 'Completed paid orders year to date',
+        ytdBookingRevenue: 'Booking revenue year to date', ytdDeliveryRevenue: 'Delivery revenue year to date',
+        completedOrders: 'Completed paid orders', completedBookings: 'Completed bookings', completedDeliveries: 'Completed deliveries',
+    },
     common: {
         close: 'Close',
         closeMenu: 'Close menu',
@@ -11,6 +38,8 @@ const en = {
         home: 'Home',
         dateLabel: 'Date:',
         menu: 'Menu',
+        updates: 'Updates',
+        courierDeliveries: 'Courier deliveries',
         cart: 'Cart',
         login: 'Log in / Sign up',
         loginShort: 'Log in',
@@ -20,6 +49,18 @@ const en = {
         admin: 'Administrator',
         user: 'User',
         guest: 'Guest',
+    },
+    customerUpdates: {
+        title: 'Updates', emptyTables: 'Available tables', discountSchedule: 'Discount event schedule',
+        tableIntro: 'Choose a date and time range to view table availability by floor and zone.',
+        date: 'Date', startTime: 'Start time', endTime: 'End time', check: 'Check availability',
+        availabilityNote: 'Availability reflects the booking schedule when checked. A free table is not held; the system will check again when you book.',
+        available: 'Available', occupied: 'Booked', checking: 'Checking tables…', notChecked: 'Not checked for this time', notCheckedShort: 'Not checked', guestCount: '{{count}} guests',
+        availabilityError: 'Could not check table availability. Please try again.', tableTimeInvalid: 'The end time must be later than the start time.', dateInPast: 'Past table schedules cannot be checked.',
+        noTables: 'There are no tables on the public layout yet.', floorFilter: 'Show floor', allFloors: 'All floors', floor: 'Floor {{floor}}', groundFloor: 'Ground floor', zone: 'Zone {{zone}}',
+        eventMonth: 'Events in {{month}}', statusFilter: 'Filter events by status', all: 'All', discount: 'Discount',
+        noEvents: 'There are no matching events this month.', loading: 'Loading information…', loadError: 'Could not load information. Please reload the page.',
+        status: { ongoing: 'Ongoing', upcoming: 'Upcoming', ended: 'Ended' },
     },
     avatarReview: {
         checking: 'Reviewing image…',
@@ -32,7 +73,6 @@ const en = {
         orderPhoneRequired: "Please add a phone number to place an order.",
         orderPhoneCheckFailed: "Could not check your phone number. Please try again.",
         retryPhoneCheck: "Try again",
-        generatedQuantitiesReadOnly: "Portion quantities are read-only to prevent manual changes to the approved amounts. Adjust the allowed limits and reconfirm the ingredients to generate new quantities.",
         pricingPercentages: "Enter a gross margin from 5% to 20% and tax from 0% to 10%.",
         ingredientMinimum: "Unit cost, quantity step, maximum quantity, and amount per serving must be at least 1.",
         emailDomain: "Use a @gmail.com or @student.ctu.edu.vn email address.",
@@ -49,6 +89,7 @@ const en = {
     },
     apiErrors: {
         serverError: 'Something went wrong. Please try again.',
+        networkError: 'Could not connect to the server. Please try again.',
         bookingConflictCheckFailed: 'Could not check table availability. Please try again.',
         tableAvailabilityCheckFailed: 'Could not load available tables. Please try again.',
         bookingRequestFailed: 'Could not process the booking request. Please try again.',
@@ -79,8 +120,11 @@ const en = {
         deliveryPreparing: 'Delivery order preparing',
         accountLocked: 'Account locked',
         accountUnlocked: 'Account unlocked',
+        deliveryReceiptOtp: 'Delivery receipt code',
+        refundUpdate: 'VNPay refund update',
         inApp: 'On website',
         email: 'Email',
+        requiredOn: 'Required · On',
         loading: 'Loading settings...',
         save: 'Save settings',
         saving: 'Saving...',
@@ -98,6 +142,9 @@ const en = {
         loadError: 'Could not load notifications.',
         markReadError: 'Could not update notification status.',
         markAllReadError: 'Could not mark notifications as read.',
+        preparationReminderTitle: 'Preparation time reminders',
+        preparationReminderEmpty: 'There are no preparation reminders.',
+        loadMore: 'Load more',
     },
     menuRecommend: {
         optionLabel: "🎯 Recommend by dish name",
@@ -119,6 +166,7 @@ const en = {
         errorGeneric: "Unable to load dish recommendations. Please try again.",
         orderDelivery: "Order delivery",
         orderBooking: "Book a table",
+        outOfStock: "Out of stock",
     },
     chatbot: {
         visualUploading: "Checking images before sending…",
@@ -149,21 +197,19 @@ const en = {
         script: {
             stepLabel: 'Step {{n}}: {{text}}',
             stepOpenMenu: "Open Menu. Use Search or Filter to find a dish faster.",
-            stepOpenDish: "Find the dish you want to customize and select View dish details.",
-            stepAddBooking: "Select a dish, choose the table booking option, pick a portion and recipe if available, set the quantity and add it to your cart.",
-            stepAddDelivery: "Select a dish, choose the delivery option, pick a portion and recipe if available, set the quantity and add it to your cart.",
+            stepAddBooking: "Select a dish, choose the table booking option, pick a portion, set the quantity and add it to your cart.",
+            stepAddDelivery: "Select a dish, choose the delivery option, pick a portion, set the quantity and add it to your cart.",
             stepOpenBooking: "Open Cart and choose Booking.",
             stepOpenDelivery: "Open Cart and choose Delivery.",
-            stepPickTableTypes: "Choose the total number of tables, then choose how many you need of each size.",
-            afterOpenDish: 'Tell me when you reach Dish Details and I’ll show you how to customize your recipe.',
+            stepPickTableTypes: "In Choose seating, open Choose tables, enter your party size, then use Help me choose tables or Choose on the floor plan.",
             afterAddBooking: 'Tell me when you’ve added your dishes and I’ll guide you through the Booking tab in Cart.',
             afterAddDelivery: 'Tell me when you’ve added your dishes and I’ll guide you through the Delivery tab in Cart.',
             afterPayment: 'Tell me when you reach Payment Result and I’ll show you how to view and save your invoice.',
             stepEditQty: 'Adjust the quantity of each dish if needed',
             stepPickDateTime: "Choose your date, arrival time and departure time, then continue.",
-            stepPickTables: 'Choose the table(s) you want to book',
+            stepPickTables: 'Choose an option or select tables on the floor plan, then use Confirm selection at the bottom to save and close.',
             stepConfirmBooking: 'Review the details in Confirm & Pay, then use the button to confirm the booking and proceed to payment.',
-            stepPay: "Choose VNPay or points and confirm. VNPay takes you to its own site, where I can’t guide you.",
+            stepPay: "Choose VNPay and confirm. VNPay takes you to its own site, where I can’t guide you.",
             stepAddress: 'Enter the delivery address and wait for the delivery fee. If you want it delivered where you are, you can use your current location.',
             stepPickDeliveryTime: 'To schedule delivery, turn on Preferred delivery time and enter the hour and minute. Check both the estimated delivery date and time before continuing.',
             stepConfirmDelivery: 'Confirm the order details, review the summary, then continue and confirm the order to open payment.',
@@ -193,12 +239,10 @@ const en = {
         },
         options: {
             orderFood: 'Order food',
-            modifyDish: 'Customize a dish',
             viewHistory: 'View transaction history',
             cancelOrder: 'Cancel an order',
             viewProfile: 'View or edit personal info',
             logout: 'Log out',
-            gotoMenuTry: 'Go to the menu to try it',
             backToRoot: 'Back to main menu',
             orderBooking: 'Book a table at the restaurant',
             orderDelivery: 'Order delivery',
@@ -212,6 +256,9 @@ const en = {
         },
     },
     adminDish: {
+        recipeNotPublished: 'No approved and published recipe', recipeMissingPublishHelp: 'This legacy dish has no approved published recipe version, so it is hidden from the customer menu and blocked at checkout. Open Edit, complete the recipe, save a draft, and publish it before selling again.',
+        statusTotal: 'Total dishes', statusAvailable: 'Published, in stock', statusUnpublished: 'Not published', statusHidden: 'Manually hidden', statusOutOfStock: 'Published, out of stock', statusFilterAll: 'All statuses', statusFilterBestseller: 'Bestsellers',
+        saveDraft: 'Save draft', publishDraft: 'Approve and publish', draftSaved: 'Recipe draft saved.', draftNeedsDishAndIngredients: 'Enter a dish name and choose ingredients before saving a draft.', publishDraftBlocked: 'Cannot publish yet. Check ingredient approval, quantities, and stock.', publishedRecipeDraftOnly: 'Hide this dish before editing. Changes stay hidden after saving; use Show or Approve and publish separately to sell it again.',
         addIngredient: "Add ingredient",
         removeIngredient: "Remove ingredient row {{count}}",
         emptyIngredient: "Please enter a name for every ingredient row.",
@@ -231,7 +278,12 @@ const en = {
         quantityRangeHelp: "Enter the same minimum and maximum to use a fixed amount across all three sizes. Otherwise, the range must span at least one step.",
         stockSettingsLocked: 'Category, unit, unit cost, and increment come from stock.',
         stockAmountPerServing: 'Amount per serving',
-        noVariableIngredientsNote: "This dish has no variable ingredients, so all three price tiers use the same quantities. Choose “Other main ingredient” if another component should scale with price.",
+        ingredientApprovalRequired: 'Approve this ingredient in Inventory and confirm its standard unit (g/ml) before using it in a recipe.',
+        confirmServingQuantities: "Gemini amounts are draft suggestions. Staff must review and confirm the g/ml amount for each serving size. Price is not used to set quantities.",
+        rawInputBasis: "Amounts use raw input weight.",
+        edibleWeightBasis: "Amounts use edible weight (yield {{yield}}%).",
+        preparationBasisPending: "Preparation basis pending approval.",
+        costRecordedFromInventory: "Cost is recorded separately from stock receipts; price never determines recipe quantities.",
         quantitySettingsIncomplete: "Check the unit cost, step, and minimum/maximum range for each variable ingredient; the range must span at least one configured step.",
         completeFieldsBeforeSave: "Complete the required dish, ingredient, quantity range, and recipe fields before saving.",
         aiUnavailable: "Gemini is busy or responding too slowly. Please retry; you can still enter and edit ingredients manually.",
@@ -311,6 +363,10 @@ const en = {
         loadError: 'Could not load ingredient stock: {{details}}',
         historyError: 'Could not load ingredient history: {{details}}',
     },
+    adminStockPermissions: {
+        view: 'Inventory: view balances and ledger', approve: 'Inventory: approve ingredients', receive: 'Inventory: receive stock', issue: 'Inventory: issue stock', count: 'Inventory: count and correct',
+        button: 'Stock permissions', title: 'Manage stock permissions', save: 'Save permissions', saved: 'Stock permissions updated.', failed: 'Could not update stock permissions.',
+    },
     booking: {
         tableCountMismatch: 'Please select exactly {{required}} table(s). You selected {{selected}}.',
         tableCountMissing: 'Please select all {{required}} table(s).',
@@ -323,15 +379,22 @@ const en = {
         tableTypeLarge: 'large',
     },
     orders: {
+        transferScheduleLocked: 'Schedule from the transferred booking (kept unchanged)',
+        confirmCooking: 'Kitchen confirms cooking', transferSubmitted: 'Transfer request sent to the restaurant.',
+        orderLabel: 'Order', order: 'Order', markReady: 'Food is ready', cancel: 'Cancel order', cancelBooking: 'Cancel table booking', submitCancel: 'Submit cancellation', refundState: 'Refund status', refundAmount: 'Refund amount', estimatedDeliveryStart: 'Estimated delivery start', estimatedDeliveryArrival: 'Estimated arrival', unscheduledEstimateNotice: 'For orders without a scheduled time, estimates appear when the kitchen starts cooking.', confirmDeliveryReceived: 'I have received the order', deliveryReceived: 'You confirmed that you received the order.', deliveryReceiptFailed: 'Could not confirm receipt. Please try again.', actualCookingStarted: 'Kitchen started at', courierDeliveries: 'Courier deliveries', courierEmpty: 'No deliveries are assigned to you.', courierLoadFailed: 'Could not load your assigned deliveries.', courierArrival: 'I have arrived at the customer', courierArrived: 'Arrival recorded. Please ask the customer for the receipt code.', receiptCode: 'Enter the customer’s 6-digit code', verifyReceipt: 'Verify code', receiptVerified: 'Code verified. The customer can now confirm receipt.', receiptIncorrect: 'The code is incorrect or expired. The delivery is still waiting for receipt confirmation.', receiptLocked: 'Code verification is locked. Ask dispatch to review the delivery.', receiptResult: 'Receipt code result', dispatchArrived: 'The courier has arrived', dispatchSendCode: 'Confirm arrival and send receipt code', resendReceiptCode: 'Send a new receipt code', edit: 'Edit order', transfer: 'Transfer order', transferAddress: 'Delivery address', transferReason: 'Reason for transfer', submitTransfer: 'Send request', transferFailed: 'Could not submit the transfer request.', arrived: 'I have arrived', arrivalReported: 'You have reported your arrival.', wantsToLeave: 'I want to leave', presenceFailed: 'Could not send the presence update.', useCurrentLocation: 'Use my current location', locationLoading: 'Getting location…', locationUnsupported: 'Your browser does not support location.', locationFailed: 'Could not find an address for the current location.', locationResolved: 'Address found for your current location.',
         total: 'Total:',
         exportingPdf: 'Preparing your PDF...',
-        pointsLoadError: 'Could not load points: {{details}}',
         noOrdersWithStatus: 'No orders with status "{{status}}"',
         modifyBookingSuccess_one: 'Table booking updated successfully. You have {{remaining}} edit remaining this week.',
         modifyBookingSuccess_other: 'Table booking updated successfully. You have {{remaining}} edits remaining this week.',
         modifyDeliverySuccess_one: 'Delivery order updated successfully. You have {{remaining}} edit remaining this week.',
         modifyDeliverySuccess_other: 'Delivery order updated successfully. You have {{remaining}} edits remaining this week.',
+        status: {
+            delivery: { waiting_payment: 'Awaiting payment', awaiting_review: 'Awaiting order review', scheduled: 'Order accepted', preparing: 'Preparing', ready_for_pickup: 'Food is ready', shipping: 'Out for delivery', awaiting_receipt_otp: 'Waiting for receipt code verification', awaiting_customer: 'Waiting for customer receipt confirmation', delivery_exception: 'Delivery needs review', completed: 'Completed', failed: 'Delivery failed', cancelled: 'Cancelled' },
+            booking: { waiting_info: 'Waiting for order information', waiting_confirmation: 'Awaiting confirmation', waiting_payment: 'Awaiting payment', awaiting_review: 'Awaiting review', confirmed: 'Order accepted', scheduled: 'Scheduled', preparing: 'Preparing', preorder_ready: 'Dishes prepared', guest_arrived: 'Guest arrival confirmed', served: 'Guest dining', guest_left: 'Completed', no_show: 'Guest no-show', compensated: 'Compensated', transfer_requested: 'Transfer pending', completed: 'Completed', rejected: 'Rejected / refund pending', cancelled: 'Cancelled, refund pending', converted_to_delivery: 'Transferred to delivery' },
+        },
     },
+    bookingTransfer: { queueTitle: 'Transfer requests', queueLoadFailed: 'Could not load transfer requests.', queueActionFailed: 'Could not accept this transfer request.', queueEmpty: 'There are no pending transfer requests.', accept: 'Accept transfer', awaiting_dispatch: 'Waiting for dispatch review', accepted: 'Accepted', rejected: 'Declined', expired: 'Expired', cancelled: 'Cancelled' },
     auth: {
         accountLocked: 'Your account has been locked. Reason: violation of restaurant policies.',
         accountLockedUntil: 'Your account has been locked until {{until}}. Reason: violation of restaurant policies.',
@@ -341,26 +404,8 @@ const en = {
         sortDescending: 'Sort {{label}} descending',
         sortAscending: 'Sort {{label}} ascending',
     },
-    recipeEditing: {
-        notification: "Notification",
-        saveDuplicate: "Recipe “{{recipe}}” is already in your collection.\nCannot save a duplicate recipe.",
-
-        optionsUnavailable: "Could not load compatible ingredient choices right now. Please try again.",
-        addOns: "Additional ingredients",
-        previewUnavailable: "We couldn't prepare the cooking instructions for this recipe right now. Please try again later.",
-        deleteRecipe: "Delete recipe",
-        deleteConfirm: "Delete “{{recipe}}” from your recipes?",
-        deleteFailed: "Unable to delete the recipe. Please try again.",
-
-        "backToOriginal": "Back to original",
-        "ruleHint": "Keep required ingredients or choose a suitable substitute for this dish. Choices update with your selection; use Back to original to restore the original ingredient."
-},
     pricing: {
-        noSurcharge: 'No extra charge',
-        surcharge: '{{amount}} extra for added ingredients',
         selectedPortion: 'Portion: {{portion}}',
-        priceUnavailable: 'This recipe is not available at this price. Please choose another recipe.',
-        selectedPrice: 'Selected portion price: {{amount}}',
         portionSizes: 'Choose a portion',
         addToCart: 'Add to cart',
         portionLow: 'Small',
@@ -380,14 +425,17 @@ const en = {
         quantity: 'This dish exceeds the quantity limit. Please reduce the quantity.',
     },
     dishCommunity: {
-        duplicateRecipe: "Recipe “{{recipe}}” has already been shared by {{author}}.\nCannot share a duplicate recipe.",
         "choose": "Choose a dish to rate",
         "prompt": "Please choose a dish to rate",
+        "eatenThisMonth": "Eaten this month · available to review",
+        "notEatenThisMonth": "Not eaten this month · review unavailable",
+        "notEligible": "Not eligible for review",
+        "reviewedThisMonth": "Reviewed this month · you can update it",
+        "noEatenThisMonth": "You have no dishes from completed orders this month.",
+        "allDishesEaten": "You have eaten every dish currently on sale this month.",
+        "menuEatenFilter": "Show only dishes eaten this month",
         "reviews": "Customer reviews",
-        "recipes": "Alternative recipes",
-        "share": "Share a recipe",
         "noReviews": "No reviews for this dish yet.",
-        "noRecipes": "No recipes have been shared yet.",
         "search": "Search by dish name",
         "type": "Dish type",
         "allTypes": "All dish types",
@@ -405,85 +453,71 @@ const en = {
         "loading": "Loading...",
         "error": "Unable to load or save data. Please try again.",
         "none": "None",
-        "selectRecipe": "Choose a saved recipe",
-        "shareHint": "Share a recipe you created on the dish customization page so everyone can use it.",
-        "createRecipe": "Create / edit a dish recipe",
-        "author": "Shared by",
-        "restaurantAuthor": "Administrator",
-        "removed": "Removed ingredients",
-        "replaced": "Replaced ingredients",
-        "added": "Added ingredients",
-        "ingredients": "New recipe ingredients",
-        "instructions": "New recipe",
-        "likes": "likes",
-        "comments": "comments",
-        "useRecipe": "Save to use",
-        "recipeSaved": "Recipe saved to your collection.",
-        "recipeShared": "Your recipe has been shared successfully.",
-        "writeComment": "Write a comment",
-        "sendComment": "Post comment"
-        ,"voteTitle": "Vote for new dishes"
-        ,"voteTickets": "Available vote tickets"
-        ,"receiveTicket": "Receive daily vote ticket"
-        ,"claimToday": "Today's vote ticket received"
-        ,"phoneRequired": "Add a phone number to your profile to join voting. Each number can be used by one voting account per month."
-        ,"proposeDish": "Suggest a new dish"
-        ,"proposalName": "Dish name"
-        ,"proposer": "Suggested by"
-        ,"proposalNameEn": "Dish name (English)"
-        ,"proposalImage": "Image URL"
-        ,"proposalIngredients": "Ingredients (comma separated)"
-        ,"proposalIngredientsEn": "Ingredients (English)"
-        ,"proposalRecipe": "Cooking instructions"
-        ,"proposalRecipeEn": "Cooking instructions (English)"
-        ,"aiIngredientsOnly": "AI only identifies ingredients and drafts the recipe; suggestions are not translated."
-        ,"submitProposal": "Submit dish suggestion"
-        ,"editComplete": "Edit and complete dish"
-        ,"confirmReject": "Reject this customer dish suggestion?"
-        ,"submittedInEnglish": "Submitted in English; content has not been translated."
-        ,"submittedInVietnamese": "Submitted in Vietnamese; content has not been translated."
-        ,"sendProposal": "Submit suggestion"
-        ,"vote": "Vote"
-        ,"votes": "votes"
-        ,"closesAt": "Closes at"
-        ,"noProposals": "No dishes have been suggested this month."
-        ,"proposalValidationUnavailable": "We can't check the dish name and photo right now. Please try again shortly."
-        ,"proposalImageMismatch": "The photo does not clearly match the dish name. Please upload a clear photo of the dish you entered."
-        ,"proposalLimit": "Each person may suggest one dish per month."
-        ,"proposalSent": "Dish suggestion submitted."
-          ,"proposePrompt": "Share a new dish idea with the restaurant"
-          ,"proposalUsed": "Suggested this month"
-          ,"proposalSuccess": "Your dish has been added to the suggestion ballot"
-          ,"duplicateSold": "You cannot suggest a dish that is already being sold"
-          ,"duplicateProposed": "You cannot suggest a dish that has already been proposed"
-          ,"processing": "Processing..."
-          ,"viewDetails": "View details"
-          ,"close": "Close"
-          ,"votePhoneHint": "You can save tickets until the last day of the month. Each vote is recorded by voter and date."
-          ,"voteHours": "Voting is open daily from 7:00 AM until before 10:00 PM."
-          ,"voteHoursClosed": "Voting is closed right now. You can vote from 7:00 AM until before 10:00 PM."
-          ,"phoneAlreadyUsed": "This phone number was already used to vote by another account this month."
-          ,"phoneLocked": "You have voted with another phone number this month; you cannot switch numbers to vote again."
-          ,"voteClosed": "This month's voting has ended"
-          ,"voteForDish": "Vote for a dish"
-          ,"voteQuantity": "Number of votes"
-          ,"back": "Back"
-          ,"decreaseVote": "Decrease votes"
-          ,"increaseVote": "Increase votes"
-          ,"winnerTie": "Several dishes tied for first place this month, so no dish was selected."
-          ,"winnerNoVotes": "No dish won this month because no votes were cast."
-          ,"ballotNotClosed": "Voting can only be finalized after 10:00 PM on the last day of its voting month."
-          ,"receiveWinner": "Receive winning dish"
-          ,"winnerReceived": "The winning dish is ready to complete under Customer Dish Suggestions."
-          ,"addToMenu": "Add dish"
-          ,"addingToMenu": "Adding dish…"
-          ,"addedToMenu": "Dish added successfully."
-          ,"winnerUnavailable": "There is no unique winning dish to receive yet."
-        ,"adminSuggestions": "Customer dish suggestions"
-        ,"approve": "Approve and add to menu"
-        ,"reject": "Reject"
-        ,"menuPrice": "Price"
-        ,"menuType": "Dish type"
+        "notification": "Notification",
+        "ingredients": "Ingredients",
+        "instructions": "Cooking instructions",
+        "voteTitle": "Vote for new dishes",
+        "voteTickets": "Available vote tickets",
+        "receiveTicket": "Receive daily vote ticket",
+        "claimToday": "Today's vote ticket received",
+        "phoneRequired": "Add a phone number to your profile to join voting. Each number can be used by one voting account per month.",
+        "proposeDish": "Suggest a new dish",
+        "proposalName": "Dish name",
+        "proposer": "Suggested by",
+        "proposalNameEn": "Dish name (English)",
+        "proposalImage": "Image URL",
+        "proposalIngredients": "Ingredients (comma separated)",
+        "proposalIngredientsEn": "Ingredients (English)",
+        "proposalRecipe": "Cooking instructions",
+        "proposalRecipeEn": "Cooking instructions (English)",
+        "aiIngredientsOnly": "AI only identifies ingredients and drafts the recipe; suggestions are not translated.",
+        "submitProposal": "Submit dish suggestion",
+        "editComplete": "Edit and complete dish",
+        "confirmReject": "Reject this customer dish suggestion?",
+        "submittedInEnglish": "Submitted in English; content has not been translated.",
+        "submittedInVietnamese": "Submitted in Vietnamese; content has not been translated.",
+        "sendProposal": "Submit suggestion",
+        "vote": "Vote",
+        "votes": "votes",
+        "closesAt": "Closes at",
+        "noProposals": "No dishes have been suggested this month.",
+        "proposalValidationUnavailable": "We can't check the dish name and photo right now. Please try again shortly.",
+        "proposalImageMismatch": "The photo does not clearly match the dish name. Please upload a clear photo of the dish you entered.",
+        "proposalLimit": "Each person may suggest one dish per month.",
+        "proposalSent": "Dish suggestion submitted.",
+          "proposePrompt": "Share a new dish idea with the restaurant",
+          "proposalUsed": "Suggested this month",
+          "proposalSuccess": "Your dish has been added to the suggestion ballot",
+          "duplicateSold": "You cannot suggest a dish that is already being sold",
+          "duplicateProposed": "You cannot suggest a dish that has already been proposed",
+          "processing": "Processing...",
+          "viewDetails": "View details",
+          "close": "Close",
+          "votePhoneHint": "You can save tickets until the last day of the month. Each vote is recorded by voter and date.",
+          "voteHours": "Voting is open daily from 7:00 AM until before 10:00 PM.",
+          "voteHoursClosed": "Voting is closed right now. You can vote from 7:00 AM until before 10:00 PM.",
+          "phoneAlreadyUsed": "This phone number was already used to vote by another account this month.",
+          "phoneLocked": "You have voted with another phone number this month; you cannot switch numbers to vote again.",
+          "voteClosed": "This month's voting has ended",
+          "voteForDish": "Vote for a dish",
+          "voteQuantity": "Number of votes",
+          "back": "Back",
+          "decreaseVote": "Decrease votes",
+          "increaseVote": "Increase votes",
+          "winnerTie": "Several dishes tied for first place this month, so no dish was selected.",
+          "winnerNoVotes": "No dish won this month because no votes were cast.",
+          "ballotNotClosed": "Voting can only be finalized after 10:00 PM on the last day of its voting month.",
+          "receiveWinner": "Receive winning dish",
+          "winnerReceived": "The winning dish is ready to complete under Customer Dish Suggestions.",
+          "addToMenu": "Add dish",
+          "addingToMenu": "Adding dish…",
+          "addedToMenu": "Dish added successfully.",
+          "winnerUnavailable": "There is no unique winning dish to receive yet.",
+        "adminSuggestions": "Customer dish suggestions",
+        "approve": "Approve and add to menu",
+        "reject": "Reject",
+        "menuPrice": "Price",
+        "menuType": "Dish type",
 },
     rating: {
         starAria: '{{count}} stars',

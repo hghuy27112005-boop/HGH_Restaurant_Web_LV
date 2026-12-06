@@ -1,4 +1,6 @@
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { syncTunnelEnv, isProvisioningFailure } from './scripts/tunnel-config.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -9,7 +11,6 @@ const frontend = path.dirname(fileURLToPath(import.meta.url));
 const backend = path.resolve(frontend, '../backend');
 const origin = 'http://127.0.0.1:8000';
 const viteOrigin = 'http://127.0.0.1:5173';
-const tunnelHostPattern = /(?:<your-tunnel>|[a-z0-9-]+)\.trycloudflare\.com/gi;
 const tunnelUrlPattern = /https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/i;
 const stop = new AbortController();
 
@@ -43,95 +44,63 @@ async function waitUntil(check, timeoutMs, errorMessage) {
     throw new Error(errorMessage);
 }
 
-function updateEnv(directory, update) {
-    const filename = path.join(directory, '.env');
-    const source = fs.existsSync(filename) ? filename : `${filename}.cloudflared.backup`;
-    const original = fs.readFileSync(source, 'utf8');
-    const newline = original.includes('\r\n') ? '\r\n' : '\n';
-    const entries = original.split(/\r?\n/);
-    const set = (name, value, fallback) => {
-        const index = entries.findIndex(line => line.startsWith(`${name}=`));
-        if (index >= 0) {
-            const previous = entries[index].slice(name.length + 1);
-            entries[index] = `${name}=${typeof value === 'function' ? value(previous) : value}`;
-        } else {
-            const next = typeof value === 'function' ? fallback : value;
-            if (next !== undefined) {
-                entries.splice(entries.at(-1) === '' ? entries.length - 1 : entries.length, 0, `${name}=${next}`);
-            }
-        }
-    };
-    update(set);
-
-    const temp = `${filename}.cloudflared.${process.pid}.tmp`;
-    try {
-        fs.writeFileSync(temp, entries.join(newline), { mode: 0o600, flag: 'wx' });
-        fs.renameSync(temp, filename);
-    } finally {
-        fs.rmSync(temp, { force: true });
-    }
-}
-
-function updateTunnelEnv(url) {
-    const { hostname } = new URL(url);
-    updateEnv(backend, set => {
-        set('APP_URL', url);
-        set('APP_FRONTEND_URL', url);
-        set('ASSET_URL', url);
-        set('SANCTUM_STATEFUL_DOMAINS', previous => {
-            const domains = previous.replace(/^["']|["']$/g, '').split(',')
-                .map(domain => domain.trim())
-                .filter(domain => domain && !domain.endsWith('.trycloudflare.com'));
-            return [...domains, hostname].join(',');
-        }, hostname);
-        for (const key of ['GOOGLE_REDIRECT_URL', 'FACEBOOK_REDIRECT_URL', 'VNPAY_RETURN_URL', 'VNPAY_IPN_URL']) {
-            set(key, previous => previous.replace(tunnelHostPattern, hostname));
-        }
-    });
-    updateEnv(frontend, set => {
-        set('VITE_MODE', 'cloudflared');
-        set('VITE_API_URL', `${url}/api`);
-        set('VITE_CLOUDFLARED_URL', url);
-        set('APP_URL', url);
-    });
-}
-
 let cloudflared;
 function stopTunnel() {
     stop.abort();
     cloudflared?.kill();
 }
 process.once('SIGINT', stopTunnel);
+process.once('SIGTERM', stopTunnel);
 
 try {
     const bundled = path.join(frontend, 'cloudflared.exe');
     const executable = process.platform === 'win32' && fs.existsSync(bundled) ? bundled : 'cloudflared';
-    cloudflared = spawn(executable, ['tunnel', '--url', origin]);
+    await waitUntil(() => isHealthy(`${origin}/up`), 10_000, 'Laravel is not running. Start php artisan serve first.');
+    await waitUntil(isViteHealthy, 10_000, 'Vite is not running on port 5173. Start npm run dev first.');
     let tunnelUrl;
     let startupError;
-    cloudflared.on('error', error => { startupError = error; });
-    const closed = new Promise(resolve => cloudflared.once('close', (code, signal) => {
-        startupError ??= new Error(`cloudflared stopped (code ${code ?? signal}).`);
-        resolve();
-    }));
-
-    for (const stream of [cloudflared.stdout, cloudflared.stderr]) {
-        createInterface({ input: stream }).on('line', line => {
-            const match = line.match(tunnelUrlPattern);
-            if (match && !tunnelUrl) tunnelUrl = match[0];
-            console.log(line);
-        });
+    let closed;
+    const retryDelays = [15000, 45000];
+    for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+        stop.signal.throwIfAborted();
+        tunnelUrl = undefined;
+        startupError = undefined;
+        let provisioningFailure = '';
+        cloudflared = spawn(executable, ['tunnel', '--url', origin], { windowsHide: true });
+        cloudflared.on('error', error => { startupError = error; });
+        closed = new Promise(resolve => cloudflared.once('close', (code, signal) => {
+            startupError ??= new Error(provisioningFailure || `cloudflared stopped (code ${code ?? signal}).`);
+            resolve();
+        }));
+        for (const stream of [cloudflared.stdout, cloudflared.stderr]) {
+            createInterface({ input: stream }).on('line', line => {
+                const match = line.match(tunnelUrlPattern);
+                if (match && !tunnelUrl) tunnelUrl = match[0];
+                if (isProvisioningFailure(line)) provisioningFailure = line;
+                console.log(line);
+            });
+        }
+        console.log(`Waiting for Cloudflare and Laravel (attempt ${attempt + 1}/3)...`);
+        try {
+            await waitUntil(async () => {
+                if (startupError) throw startupError;
+                return tunnelUrl && await isHealthy(`${tunnelUrl}/up`);
+            }, 150_000, 'Quick Tunnel did not reach Laravel. Check the cloudflared connection log above.');
+            break;
+        } catch (error) {
+            cloudflared.kill();
+            await closed;
+            if (stop.signal.aborted || !isProvisioningFailure(error.message) || attempt === retryDelays.length) throw error;
+            console.log(`Cloudflare did not issue a tunnel ID. Retrying in ${retryDelays[attempt] / 1000}s...`);
+            await sleep(retryDelays[attempt], undefined, { signal: stop.signal });
+        }
     }
-
-    console.log('Waiting for the tunnel and Laravel at http://127.0.0.1:8000/up...');
-    await waitUntil(async () => {
-        if (startupError) throw startupError;
-        return tunnelUrl && await isHealthy(`${tunnelUrl}/up`);
-    }, 150_000, 'Quick Tunnel did not reach Laravel. Check the cloudflared connection log above.');
 
     stop.signal.throwIfAborted();
     if (startupError) throw startupError;
-    updateTunnelEnv(tunnelUrl);
+    syncTunnelEnv({ backend, frontend }, tunnelUrl);
+    await promisify(execFile)('php', ['artisan', 'config:clear'], { cwd: backend, windowsHide: true, signal: stop.signal });
+    console.log(`VNPay return URL: ${tunnelUrl}/vnpay/return`);
     console.log(`Waiting for Vite at ${viteOrigin}/@vite/client...`);
     await waitUntil(async () => {
         if (startupError) throw startupError;
@@ -152,10 +121,12 @@ try {
         console.log('\nTunnel stopped.');
     } else {
         console.error(`\nTunnel error: ${error.message}`);
+        if (isProvisioningFailure(error.message)) console.error('Cloudflare refused Quick Tunnel provisioning (possibly a rate limit or service error). Wait before retrying; check https://www.cloudflarestatus.com/. This is not a Laravel or VNPay payment error.');
         process.exitCode = 1;
     }
     console.log('Run npm run tunnel in this window to start it again.');
 } finally {
     cloudflared?.kill();
     process.removeListener('SIGINT', stopTunnel);
+    process.removeListener('SIGTERM', stopTunnel);
 }

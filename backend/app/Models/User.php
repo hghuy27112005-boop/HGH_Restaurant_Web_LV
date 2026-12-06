@@ -23,15 +23,15 @@ class User extends Authenticatable
         'tele_number',
         'avatar_url',
         'role',
-        'points',
-        'membership',
          'provider',
         'provider_id',
         'locked_until',
         'preferred_language',
+        'stock_permissions',
     ];
 
-    // Số lượt hủy / sửa đơn mỗi tuần cho mỗi khách
+    // cancel_attempts_left is shared by cancellations and accepted booking-to-delivery transfers;
+    // modify_attempts_left is the independent edit allowance. Both roll over on the app-timezone Monday.
     public const WEEKLY_ATTEMPTS = 2;
 
     protected $hidden = [
@@ -46,6 +46,7 @@ class User extends Authenticatable
         'locked_until' => 'datetime',
         'attempts_week_start' => 'date',
         'refund_pending_until' => 'datetime',
+        'stock_permissions' => 'array',
     ];
 
     public function getAuthPassword()
@@ -74,19 +75,19 @@ class User extends Authenticatable
         return $this->hasMany(Order::class, 'user_id', 'user_id');
     }
 
-    public function points()
+    public function hasOrderTaskPermission(string $permission): bool
     {
-        return $this->hasMany(Points::class, 'user_id', 'user_id');
+        if ($this->role === 'admin') return true;
+        if ($this->role !== 'staff') return false;
+        $assigned = UserOrderTaskPermission::where('user_id', $this->user_id)->value('permissions');
+        if ($assigned === null) return $permission === 'kitchen';
+        $assigned = is_array($assigned) ? $assigned : json_decode($assigned, true);
+        return in_array($permission, $assigned ?: [], true);
     }
 
     public function statistics()
     {
         return $this->hasOne(Statistics::class, 'user_id', 'user_id');
-    }
-
-    public function dishCustomizations()
-    {
-        return $this->hasMany(DishCustomization::class, 'user_id', 'user_id');
     }
 
     // ============================================
@@ -115,7 +116,7 @@ class User extends Authenticatable
     }
 
     /**
-     * Reset lười số lượt hủy/sửa theo tuần thực tế (thứ 2 → Chủ nhật, giờ app.timezone).
+     * Reset lười theo tuần lịch thứ Hai 00:00 đến Chủ nhật 23:59:59 trong config('app.timezone').
      * Dùng UPDATE có điều kiện thay vì đọc-rồi-ghi: nếu một request khác (vd hủy đơn)
      * vừa reset + trừ lượt xong thì UPDATE này không khớp dòng nào, không ghi đè lại thành 2/2.
      * Gọi hàm này TRƯỚC khi đọc/sửa số lượt (refresh() sẽ bỏ các thay đổi chưa save của model).
@@ -148,20 +149,29 @@ class User extends Authenticatable
     // GIỚI HẠN HỦY ĐƠN THEO TUẦN
     // ============================================
 
-    public static function cancelAttemptsExhaustedError(): array
+    public static function cancelAttemptsExhaustedError(?string $language = 'vi'): array
     {
+        if ($language === 'en') return [
+            'code' => 'cancel_attempts_exhausted',
+            'message' => 'You have used this calendar week’s limit of ' . self::WEEKLY_ATTEMPTS
+                . ' cancellation/transfer actions shared between cancelling an order and transferring a booking to delivery. The limit resets Monday in the restaurant timezone.',
+        ];
         return [
             'code' => 'cancel_attempts_exhausted',
-            'message' => 'Bạn đã hết lượt hủy đơn trong tuần này (tối đa ' . self::WEEKLY_ATTEMPTS
-                . ' lượt/tuần, tính chung cho cả đặt bàn và đặt ship). Lượt hủy sẽ được làm mới vào thứ Hai tuần sau.',
+            'message' => 'Bạn đã hết lượt hủy/chuyển đổi đơn trong tuần lịch này (tối đa ' . self::WEEKLY_ATTEMPTS
+                . ' lượt/tuần, dùng chung cho hủy đơn và chuyển đặt bàn sang giao hàng). Lượt sẽ làm mới vào thứ Hai theo giờ nhà hàng.',
         ];
     }
 
-    public static function refundPendingError(): array
+    public static function refundPendingError(?string $language = 'vi'): array
     {
+        if ($language === 'en') return [
+            'code' => 'refund_pending',
+            'message' => 'A cancellation or transfer request is already pending. Please wait for the restaurant to review it.',
+        ];
         return [
             'code' => 'refund_pending',
-            'message' => 'Bạn đang có một yêu cầu hoàn tiền chưa hoàn tất. Vui lòng hoàn tất hoặc đợi tối đa 15 phút rồi thử lại.',
+            'message' => 'Bạn đang có yêu cầu hủy hoặc chuyển đơn chờ xử lý. Hãy đợi nhà hàng xem xét trước khi gửi yêu cầu khác.',
         ];
     }
 
@@ -182,15 +192,43 @@ class User extends Authenticatable
     public function cancelBlockedReason(string $orderId): ?array
     {
         if ((int) $this->cancel_attempts_left <= 0) {
-            return self::cancelAttemptsExhaustedError();
+            return self::cancelAttemptsExhaustedError($this->preferred_language);
         }
 
-        $reserved = $this->hasOtherPendingRefund($orderId) ? 1 : 0;
-        if ((int) $this->cancel_attempts_left - $reserved <= 0) {
-            return self::refundPendingError();
+        if ((int) $this->cancel_attempts_left - $this->reservedCancelAttempts($orderId) <= 0) {
+            return self::refundPendingError($this->preferred_language);
         }
 
         return null;
+    }
+
+    /** Number of in-flight or accepted customer actions reserving this week's shared quota. */
+    public function reservedCancelAttempts(?string $exceptOrderId = null): int
+    {
+        $refundOrders = \App\Models\RefundRequest::where('user_id', $this->getKey())
+            ->where('customer_cancelled', true)->whereIn('status', ['pending', 'processing'])
+            ->when($exceptOrderId, fn ($query) => $query->where('order_id', '<>', $exceptOrderId))
+            ->pluck('order_id');
+        $reservedOrders = $refundOrders->unique()->values();
+        $transferOrders = \App\Models\BookingDeliveryTransfer::whereHas('order', fn ($query) => $query->where('user_id', $this->getKey()))
+            ->whereIn('status', ['awaiting_dispatch', 'accepted'])
+            ->when($exceptOrderId, fn ($query) => $query->where('order_id', '<>', $exceptOrderId))
+            ->pluck('order_id');
+        $reservedOrders = $reservedOrders->merge($transferOrders)->unique()->values();
+        if ($this->refund_pending_order_id
+            && $this->refund_pending_order_id !== $exceptOrderId
+            && $this->refund_pending_until?->isFuture()
+            && !$reservedOrders->contains($this->refund_pending_order_id)) {
+            $reservedOrders->push($this->refund_pending_order_id);
+        }
+
+        return $reservedOrders->unique()->count();
+    }
+
+    /** Effective shared cancellation/transfer quota after reserving in-flight actions. */
+    public function availableCancelAttempts(): int
+    {
+        return max(0, (int) $this->cancel_attempts_left - $this->reservedCancelAttempts());
     }
 
     /**
@@ -210,7 +248,7 @@ class User extends Authenticatable
 
             // Mỗi khách chỉ có 1 link hoàn tiền "đang chờ" tại một thời điểm (tạo lại cho chính đơn đó thì được).
             if ($locked->hasOtherPendingRefund($orderId)) {
-                return self::refundPendingError();
+                return self::refundPendingError($locked->preferred_language);
             }
 
             $locked->refund_pending_order_id = $orderId;
@@ -241,12 +279,23 @@ class User extends Authenticatable
         $this->refresh();
     }
 
+    /** Consume one shared weekly cancellation/transfer slot after a completed cancellation flow. */
+    public function consumeCancelAttempt(): void
+    {
+        $this->cancel_attempts_left = max(0, (int) $this->cancel_attempts_left - 1);
+        $this->save();
+    }
+
     // ============================================
     // GIỚI HẠN CHỈNH SỬA ĐƠN THEO TUẦN
     // ============================================
 
-    public static function modifyAttemptsExhaustedError(): array
+    public static function modifyAttemptsExhaustedError(?string $language = 'vi'): array
     {
+        if ($language === 'en') return [
+            'code' => 'modify_attempts_exhausted',
+            'message' => 'You have used this calendar week’s limit of ' . self::WEEKLY_ATTEMPTS . ' order edits. The limit resets Monday in the restaurant timezone.',
+        ];
         return [
             'code' => 'modify_attempts_exhausted',
             'message' => 'Bạn đã hết lượt chỉnh sửa đơn trong tuần này (tối đa ' . self::WEEKLY_ATTEMPTS
@@ -254,8 +303,12 @@ class User extends Authenticatable
         ];
     }
 
-    public static function modifyBlockedByRefundError(): array
+    public static function modifyBlockedByRefundError(?string $language = 'vi'): array
     {
+        if ($language === 'en') return [
+            'code' => 'modify_blocked_refund_pending',
+            'message' => 'This order has a refund request in progress and cannot be edited yet.',
+        ];
         return [
             'code' => 'modify_blocked_refund_pending',
             'message' => 'Đơn hàng này đang có yêu cầu hoàn tiền chưa hoàn tất nên không thể chỉnh sửa. Vui lòng hoàn tất hoặc đợi tối đa 15 phút rồi thử lại.',
@@ -277,11 +330,11 @@ class User extends Authenticatable
     public function modifyBlockedReason(string $orderId): ?array
     {
         if ((int) $this->modify_attempts_left <= 0) {
-            return self::modifyAttemptsExhaustedError();
+            return self::modifyAttemptsExhaustedError($this->preferred_language);
         }
 
         if ($this->hasPendingRefundFor($orderId)) {
-            return self::modifyBlockedByRefundError();
+            return self::modifyBlockedByRefundError($this->preferred_language);
         }
 
         return null;
@@ -292,43 +345,6 @@ class User extends Authenticatable
     {
         $this->modify_attempts_left = max(0, (int) $this->modify_attempts_left - 1);
         $this->save();
-    }
-
-    /**
-     * Cộng điểm và cập nhật hạng
-     */
-    public function incrementPoints(int $amount): void
-    {
-        $this->increment('points', $amount);
-        $this->updateMembership();
-    }
-
-    /**
-     * Cập nhật bậc thành viên dựa trên điểm hiện tại
-     */
-    public function updateMembership(): void
-    {
-        if ($this->role === 'admin' || $this->membership === 'administrator') {
-            return;
-        }
-
-        $points = $this->points;
-        $newMembership = 'bronze';
-
-        if ($points >= 10000) {
-            $newMembership = 'diamond';
-        } elseif ($points >= 6000) {
-            $newMembership = 'platinum';
-        } elseif ($points >= 3000) {
-            $newMembership = 'gold';
-        } elseif ($points >= 1000) {
-            $newMembership = 'silver';
-        }
-
-        if ($this->membership !== $newMembership) {
-            $this->membership = $newMembership;
-            $this->save();
-        }
     }
 
     /**

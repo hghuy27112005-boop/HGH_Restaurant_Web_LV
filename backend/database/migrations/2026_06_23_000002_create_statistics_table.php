@@ -9,9 +9,7 @@ return new class extends Migration
     /**
      * Run the migrations.
      *
-     * Bảng statistics: 1 dòng / user, tổng hợp số đơn, tổng tiền, tổng điểm.
-     * Được cập nhật SAU Points (theo đúng thứ tự bạn muốn) để đảm bảo
-     * thống kê chỉ tăng khi điểm thưởng đã ghi nhận thành công.
+     * Bảng statistics: 1 dòng / user, tổng hợp số đơn và tổng tiền.
      */
     public function up(): void
     {
@@ -22,7 +20,6 @@ return new class extends Migration
             $table->unsignedInteger('booking_orders')->default(0);
             $table->unsignedInteger('delivery_orders')->default(0);
             $table->decimal('total_spent', 14, 2)->default(0);
-            $table->unsignedInteger('total_points')->default(0);
             $table->timestamp('updated_at')->useCurrent()->useCurrentOnUpdate();
         });
     }

@@ -1,4 +1,31 @@
+import { seatingVi } from './seating.js';
+import { restaurantVi } from './restaurant.js';
 const vi = {
+    seating: seatingVi,
+    restaurant: restaurantVi,
+    refunds: {
+        title: 'Yêu cầu hoàn tiền', help: 'Theo dõi tiến trình hoàn khoản thanh toán VNPay và xác nhận khi bạn đã nhận được tiền.',
+        refresh: 'Tải lại', loading: 'Đang tải…', empty: 'Bạn chưa có yêu cầu hoàn tiền.', loadFailed: 'Không tải được yêu cầu hoàn tiền.',
+        confirmFailed: 'Không thể xác nhận đã nhận hoàn tiền.', confirmReceived: 'Tôi đã nhận hoàn tiền', order: 'Đơn hàng',
+        status: 'Trạng thái', requestedAt: 'Gửi yêu cầu lúc', refundedAt: 'Nhà hàng ghi nhận hoàn lúc', reason: 'Lý do / ghi chú yêu cầu',
+        requestReason: 'Lý do', cancelQuotaNote: 'Còn {{count}} lượt hủy trong tuần. Yêu cầu hợp lệ dùng một lượt khi được chấp nhận.',
+        bankAccountNumber: 'Số tài khoản nhận hoàn', bankName: 'Ngân hàng', accountHolderName: 'Tên chủ tài khoản',
+        processingAt: 'Bắt đầu xử lý lúc', receivedAt: 'Khách xác nhận nhận lúc', actor: 'Mã nhân viên', referenceOptional: 'Mã tham chiếu nếu có',
+        customer: 'Khách hàng', originalProviderReference: 'Mã thanh toán VNPay gốc',
+        originalTxnRef: 'Mã tham chiếu giao dịch VNPay gốc', originalTransactionNo: 'Mã giao dịch VNPay gốc',
+        dashboardTitle: 'Đối soát thanh toán và hoàn VNPay', grossVnpay: 'Tổng tiền đã thu qua VNPay', vnpayRefunds: 'Hoàn VNPay đã ghi nhận', netRevenue: 'Doanh thu thuần đơn hàng',
+        sendToVnpay: 'Gửi yêu cầu hoàn qua VNPay', retryVnpay: 'Thử lại với VNPay',
+        adminTitle: 'Yêu cầu hoàn tiền', adminHelp: 'Đối chiếu kết quả VNPay trước khi ghi nhận hoàn tiền.',
+        adminLoadFailed: 'Không tải được hàng đợi hoàn tiền.', adminUpdated: 'Đã cập nhật yêu cầu hoàn tiền.', adminActionFailed: 'Không thể cập nhật yêu cầu hoàn tiền.',
+        startProcessing: 'Mở VNPay để hoàn tiền', confirmRefunded: 'Hoàn tiền', markFailed: 'Ghi nhận thất bại', retry: 'Thử xử lý lại', failureReason: 'Lý do xử lý thất bại',
+        statuses: { pending: 'Đã gửi yêu cầu', processing: 'Đang chờ hoàn tiền', refunded: 'Đã ghi nhận hoàn tiền · chờ bạn xác nhận', refund_received: 'Đã xác nhận nhận hoàn tiền', failed: 'Chưa xử lý được · đang chờ nhà hàng xử lý lại' },
+    },
+    bookingTransfer: { queueTitle: 'Yêu cầu chuyển đơn', queueLoadFailed: 'Không tải được yêu cầu chuyển đơn.', queueActionFailed: 'Không thể chấp nhận yêu cầu chuyển đơn.', queueEmpty: 'Không có yêu cầu chuyển đơn đang chờ.', accept: 'Chấp nhận chuyển đơn' },
+    dashboardMetrics: {
+        ytdRevenue: 'Doanh thu từ đầu năm', ytdCompletedOrders: 'Đơn đã thanh toán và hoàn tất từ đầu năm',
+        ytdBookingRevenue: 'Doanh thu đặt bàn từ đầu năm', ytdDeliveryRevenue: 'Doanh thu đặt ship từ đầu năm',
+        completedOrders: 'Đơn đã thanh toán và hoàn tất', completedBookings: 'Đặt bàn đã hoàn tất', completedDeliveries: 'Đơn ship đã hoàn tất',
+    },
     common: {
         close: 'Đóng',
         closeMenu: 'Đóng menu',
@@ -11,6 +38,8 @@ const vi = {
         home: 'Trang chủ',
         dateLabel: 'Ngày:',
         menu: 'Thực đơn',
+        updates: 'Cập nhật thông tin',
+        courierDeliveries: 'Đơn giao của shipper',
         cart: 'Giỏ hàng',
         login: 'Đăng nhập/Đăng ký',
         loginShort: 'Đăng nhập',
@@ -20,6 +49,18 @@ const vi = {
         admin: 'Quản trị viên',
         user: 'Người dùng',
         guest: 'Khách',
+    },
+    customerUpdates: {
+        title: 'Cập nhật thông tin', emptyTables: 'Bàn trống', discountSchedule: 'Lịch sự kiện giảm giá',
+        tableIntro: 'Chọn ngày và khoảng giờ để xem bàn đang khả dụng theo sơ đồ tầng và khu vực.',
+        date: 'Ngày', startTime: 'Giờ bắt đầu', endTime: 'Giờ kết thúc', check: 'Kiểm tra',
+        availabilityNote: 'Trạng thái chỉ phản ánh lịch đặt tại thời điểm kiểm tra. Bàn trống chưa được giữ chỗ; hệ thống sẽ kiểm tra lại khi bạn đặt bàn.',
+        available: 'Còn trống', occupied: 'Đã có lịch đặt', checking: 'Đang kiểm tra bàn…', notChecked: 'Chưa kiểm tra cho thời gian này', notCheckedShort: 'Chưa kiểm tra', guestCount: '{{count}} người',
+        availabilityError: 'Không thể kiểm tra bàn trống. Vui lòng thử lại.', tableTimeInvalid: 'Giờ kết thúc phải sau giờ bắt đầu.', dateInPast: 'Không thể xem lịch bàn trong quá khứ.',
+        noTables: 'Hiện chưa có bàn nào được công khai trên sơ đồ.', floorFilter: 'Hiển thị tầng', allFloors: 'Tất cả tầng', floor: 'Tầng {{floor}}', groundFloor: 'trệt', zone: 'Khu {{zone}}',
+        eventMonth: 'Sự kiện trong {{month}}', statusFilter: 'Lọc sự kiện theo trạng thái', all: 'Tất cả', discount: 'Giảm giá',
+        noEvents: 'Không có sự kiện phù hợp trong tháng này.', loading: 'Đang tải thông tin…', loadError: 'Không thể tải thông tin. Vui lòng tải lại trang.',
+        status: { ongoing: 'Đang diễn ra', upcoming: 'Sắp diễn ra', ended: 'Đã kết thúc' },
     },
     avatarReview: {
         checking: 'Đang kiểm duyệt hình ảnh…',
@@ -32,7 +73,6 @@ const vi = {
         orderPhoneRequired: "Vui lòng nhập số điện thoại để thực hiện đơn hàng.",
         orderPhoneCheckFailed: "Chưa thể kiểm tra số điện thoại. Vui lòng thử lại.",
         retryPhoneCheck: "Thử lại",
-        generatedQuantitiesReadOnly: "Định lượng theo từng mức giá chỉ đọc để tránh sửa tay kết quả đã duyệt. Hãy chỉnh giới hạn cho phép và xác nhận lại nguyên liệu để sinh định lượng mới.",
         pricingPercentages: "Nhập lợi nhuận gộp từ 5% đến 20% và thuế từ 0% đến 10%.",
         ingredientMinimum: "Đơn giá, bước tăng, định lượng tối đa và lượng dùng mỗi suất phải từ 1 trở lên.",
         emailDomain: "Email phải có dạng @gmail.com hoặc @student.ctu.edu.vn.",
@@ -49,6 +89,7 @@ const vi = {
     },
     apiErrors: {
         serverError: 'Đã xảy ra lỗi. Vui lòng thử lại.',
+        networkError: 'Không thể kết nối đến máy chủ. Vui lòng thử lại.',
         bookingConflictCheckFailed: 'Không thể kiểm tra tình trạng bàn. Vui lòng thử lại.',
         tableAvailabilityCheckFailed: 'Không thể tải danh sách bàn trống. Vui lòng thử lại.',
         bookingRequestFailed: 'Không thể xử lý yêu cầu đặt bàn. Vui lòng thử lại.',
@@ -79,8 +120,11 @@ const vi = {
         deliveryPreparing: 'Đơn giao hàng đang chuẩn bị',
         accountLocked: 'Tài khoản bị khóa',
         accountUnlocked: 'Tài khoản được mở khóa',
+        deliveryReceiptOtp: 'Mã xác nhận nhận hàng',
+        refundUpdate: 'Cập nhật hoàn tiền VNPay',
         inApp: 'Trên website',
         email: 'Email',
+        requiredOn: 'Bắt buộc · Đang bật',
         loading: 'Đang tải cài đặt...',
         save: 'Lưu cài đặt',
         saving: 'Đang lưu...',
@@ -98,6 +142,9 @@ const vi = {
         loadError: 'Không thể tải thông báo.',
         markReadError: 'Không thể cập nhật trạng thái thông báo.',
         markAllReadError: 'Không thể đánh dấu đã đọc.',
+        preparationReminderTitle: 'Nhắc giờ chuẩn bị món',
+        preparationReminderEmpty: 'Chưa có nhắc nhở chuẩn bị món.',
+        loadMore: 'Xem thêm',
     },
     menuRecommend: {
         optionLabel: "🎯 Đề xuất theo tên món",
@@ -119,6 +166,7 @@ const vi = {
         errorGeneric: "Không thể tải gợi ý món ăn. Vui lòng thử lại.",
         orderDelivery: "Đặt Ship",
         orderBooking: "Đặt Bàn",
+        outOfStock: "Hết hàng",
     },
     chatbot: {
         visualUploading: "Đang kiểm duyệt hình ảnh…",
@@ -149,21 +197,19 @@ const vi = {
         script: {
             stepLabel: 'Bước {{n}}: {{text}}',
             stepOpenMenu: "Mở Thực đơn. Bạn có thể dùng ô tìm kiếm hoặc Bộ lọc để tìm món nhanh hơn.",
-            stepOpenDish: "Tìm món bạn muốn sửa rồi bấm Xem chi tiết món.",
-            stepAddBooking: "Chọn món, bấm Đặt Bàn, chọn khẩu phần và công thức nếu có, chỉnh số lượng rồi bấm Thêm vào giỏ.",
-            stepAddDelivery: "Chọn món, bấm Đặt Ship, chọn khẩu phần và công thức nếu có, chỉnh số lượng rồi bấm Thêm vào giỏ.",
+            stepAddBooking: "Chọn món, bấm Đặt Bàn, chọn khẩu phần, chỉnh số lượng rồi bấm Thêm vào giỏ.",
+            stepAddDelivery: "Chọn món, bấm Đặt Ship, chọn khẩu phần, chỉnh số lượng rồi bấm Thêm vào giỏ.",
             stepOpenBooking: "Mở Giỏ hàng rồi chọn Đặt bàn.",
             stepOpenDelivery: "Mở Giỏ hàng rồi chọn Đặt ship.",
-            stepPickTableTypes: "Chọn số lượng bàn rồi chọn số bàn theo từng loại.",
-            afterOpenDish: 'Khi mở được Chi tiết món, báo tui để tui hướng dẫn bạn chỉnh công thức.',
+            stepPickTableTypes: "Ở Chọn chỗ ngồi, bấm Chọn bàn để mở bảng; nhập số khách rồi chọn Hỗ trợ chọn bàn hoặc Tự chọn trên sơ đồ.",
             afterAddBooking: 'Khi thêm món xong, báo tui để tui hướng dẫn tiếp ở Giỏ hàng, tab Đặt bàn.',
             afterAddDelivery: 'Khi thêm món xong, báo tui để tui hướng dẫn tiếp ở Giỏ hàng, tab Đặt ship.',
             afterPayment: 'Khi về trang Kết quả thanh toán, báo tui để tui chỉ bạn xem và lưu hóa đơn.',
             stepEditQty: 'Chỉnh sửa số lượng của mỗi món nếu cần',
             stepPickDateTime: "Chọn ngày, giờ đến và giờ về rồi bấm tiếp tục.",
-            stepPickTables: 'Chọn (các) bàn bạn muốn đặt',
+            stepPickTables: 'Chọn phương án hoặc chọn bàn trên sơ đồ, rồi bấm Xác nhận lựa chọn ở chân bảng để lưu và đóng.',
             stepConfirmBooking: 'Kiểm tra thông tin ở bước Xác nhận & Thanh toán rồi bấm Xác nhận đặt bàn và thanh toán ngay.',
-            stepPay: "Chọn VNPay hoặc điểm rồi xác nhận. Lúc thanh toán bằng VNPay, bạn sẽ được chuyển sang trang VNPay nên tui không tư vấn được ở đó.",
+            stepPay: "Chọn VNPay rồi xác nhận. Lúc thanh toán, bạn sẽ được chuyển sang trang VNPay nên tui không tư vấn được ở đó.",
             stepAddress: 'Nhập Địa chỉ giao hàng và chờ hiện phí giao. Nếu nhận tại nơi đang đứng, bạn có thể dùng Tự động lấy vị trí hiện tại.',
             stepPickDeliveryTime: 'Muốn hẹn giờ nhận, bật Thời điểm giao hàng mong muốn rồi điền giờ và phút. Kiểm tra cả ngày và giờ giao dự kiến trước khi tiếp tục.',
             stepConfirmDelivery: 'Bấm Xác nhận thông tin đặt hàng. Kiểm tra phần tóm tắt, bấm Tiếp tục đặt hàng rồi xác nhận trong hộp Xác nhận đặt hàng.',
@@ -193,12 +239,10 @@ const vi = {
         },
         options: {
             orderFood: 'Đặt món',
-            modifyDish: 'Sửa đổi món ăn',
             viewHistory: 'Xem lịch sử giao dịch',
             cancelOrder: 'Hủy đơn hàng',
             viewProfile: 'Xem, sửa thông tin cá nhân',
             logout: 'Đăng xuất',
-            gotoMenuTry: 'Đi tới thực đơn để thử',
             backToRoot: 'Quay lại menu chính',
             orderBooking: 'Đặt bàn tại quán',
             orderDelivery: 'Đặt ship đồ ăn',
@@ -212,6 +256,9 @@ const vi = {
         },
     },
     adminDish: {
+        recipeNotPublished: 'Chưa có công thức đã duyệt và công bố', recipeMissingPublishHelp: 'Món cũ này chưa có phiên bản công thức được duyệt và công bố nên đang bị chặn khỏi menu khách và thanh toán. Mở chỉnh sửa, hoàn thiện công thức rồi lưu nháp và duyệt để bán lại.',
+        statusTotal: 'Tổng số món', statusAvailable: 'Đã công bố, đủ tồn', statusUnpublished: 'Chưa công bố', statusHidden: 'Đã ẩn thủ công', statusOutOfStock: 'Đã công bố, thiếu tồn', statusFilterAll: 'Tất cả trạng thái', statusFilterBestseller: 'Món bán chạy',
+        saveDraft: 'Lưu bản nháp', publishDraft: 'Duyệt và bật bán', draftSaved: 'Đã lưu bản nháp công thức.', draftNeedsDishAndIngredients: 'Nhập tên món và chọn nguyên liệu trước khi lưu nháp.', publishDraftBlocked: 'Chưa thể duyệt: hãy kiểm tra nguyên liệu, định lượng và tồn kho.', publishedRecipeDraftOnly: 'Hãy ẩn món trước khi chỉnh sửa. Lưu xong món vẫn ở trạng thái ẩn; dùng thao tác Hiện hoặc Duyệt và bật bán riêng để bán lại.',
         addIngredient: "Thêm nguyên liệu",
         removeIngredient: "Xóa dòng nguyên liệu {{count}}",
         emptyIngredient: "Vui lòng nhập tên cho tất cả các dòng nguyên liệu.",
@@ -231,7 +278,12 @@ const vi = {
         quantityRangeHelp: "Nhập tối thiểu bằng tối đa nếu dùng cùng một lượng cho cả ba cỡ món. Khoảng khác nhau cần đủ ít nhất một bước tăng.",
         stockSettingsLocked: 'Nhóm, đơn vị, đơn giá và bước tăng lấy từ kho.',
         stockAmountPerServing: 'Lượng dùng mỗi suất',
-        noVariableIngredientsNote: "Món này chưa có nguyên liệu biến đổi; cả ba mức giá sẽ dùng cùng định lượng. Chọn “Thành phần chính khác” nếu muốn thay đổi một nguyên liệu khác theo giá.",
+        ingredientApprovalRequired: 'Hãy duyệt nguyên liệu trong Kho và xác nhận đơn vị chuẩn (g/ml) trước khi dùng trong công thức.',
+        confirmServingQuantities: "Lượng Gemini gợi ý chỉ là bản nháp; nhân viên cần rà soát và xác nhận lượng g/ml cho từng cỡ khẩu phần. Giá không được dùng để tính lượng.",
+        rawInputBasis: "Định lượng theo khối lượng đầu vào.",
+        edibleWeightBasis: "Định lượng theo phần ăn được (tỷ lệ thu hồi {{yield}}%).",
+        preparationBasisPending: "Chờ xác nhận cơ sở cân.",
+        costRecordedFromInventory: "Giá vốn được ghi riêng từ các lần nhập kho; giá không quyết định định lượng công thức.",
         quantitySettingsIncomplete: "Kiểm tra đơn giá, bước tăng và khoảng tối thiểu/tối đa của từng nguyên liệu biến đổi; khoảng cần đủ ít nhất một bước tăng.",
         completeFieldsBeforeSave: "Vui lòng điền đủ thông tin món, nguyên liệu, khoảng định lượng và công thức trước khi lưu.",
         aiUnavailable: "Gemini đang bận hoặc phản hồi quá chậm. Vui lòng thử lại; bạn vẫn có thể nhập và chỉnh nguyên liệu thủ công.",
@@ -311,6 +363,10 @@ const vi = {
         loadError: 'Lỗi tải kho hàng: {{details}}',
         historyError: 'Lỗi tải lịch sử nguyên liệu: {{details}}',
     },
+    adminStockPermissions: {
+        view: 'Kho: xem tồn và sổ giao dịch', approve: 'Kho: duyệt nguyên liệu', receive: 'Kho: nhập kho', issue: 'Kho: xuất kho', count: 'Kho: kiểm kê và sửa giao dịch',
+        button: 'Quyền kho', title: 'Phân quyền kho', save: 'Lưu quyền', saved: 'Đã cập nhật quyền kho.', failed: 'Không thể cập nhật quyền kho.',
+    },
     booking: {
         tableCountMismatch: 'Vui lòng chọn đúng {{required}} bàn. Bạn đang chọn {{selected}} bàn.',
         tableCountMissing: 'Vui lòng chọn đủ {{required}} bàn.',
@@ -323,15 +379,22 @@ const vi = {
         tableTypeLarge: 'lớn',
     },
     orders: {
+        transferScheduleLocked: 'Lịch chuyển từ đặt bàn (được giữ nguyên)',
+        confirmCooking: 'Bếp xác nhận nấu', transferSubmitted: 'Đã gửi yêu cầu chuyển đơn tới nhà hàng.',
+        orderLabel: 'Đơn hàng', order: 'Đơn hàng', markReady: 'Món ăn đã chuẩn bị xong', cancel: 'Hủy đơn', cancelBooking: 'Hủy đơn đặt bàn', submitCancel: 'Gửi yêu cầu hủy', refundState: 'Tình trạng hoàn tiền', refundAmount: 'Số tiền hoàn', estimatedDeliveryStart: 'Bắt đầu giao dự kiến', estimatedDeliveryArrival: 'Thời gian đến dự kiến', unscheduledEstimateNotice: 'Đơn không hẹn giờ sẽ hiện mốc dự kiến khi bếp bắt đầu nấu.', confirmDeliveryReceived: 'Đã nhận được hàng', deliveryReceived: 'Bạn đã xác nhận nhận được hàng.', deliveryReceiptFailed: 'Không thể xác nhận đã nhận hàng. Vui lòng thử lại.', actualCookingStarted: 'Bếp bắt đầu nấu lúc', courierDeliveries: 'Đơn giao của shipper', courierEmpty: 'Chưa có đơn nào được phân công cho bạn.', courierLoadFailed: 'Không tải được các đơn được phân công.', courierArrival: 'Tôi đã đến địa chỉ khách', courierArrived: 'Đã ghi nhận bạn tới nơi. Hãy hỏi khách mã nhận hàng.', receiptCode: 'Nhập mã 6 số khách cung cấp', verifyReceipt: 'Xác minh mã', receiptVerified: 'Mã đúng. Khách có thể xác nhận đã nhận hàng.', receiptIncorrect: 'Mã sai hoặc đã hết hạn. Đơn vẫn đang chờ xác nhận nhận hàng.', receiptLocked: 'Mã xác minh bị khóa. Hãy nhờ điều phối kiểm tra.', receiptResult: 'Kết quả xác minh mã', dispatchArrived: 'Shipper đã tới nơi', dispatchSendCode: 'Xác nhận đã tới và gửi mã nhận hàng', resendReceiptCode: 'Gửi mã nhận hàng mới', edit: 'Chỉnh đơn', transfer: 'Chuyển đơn', transferAddress: 'Địa chỉ giao hàng', transferReason: 'Lý do chuyển đơn', submitTransfer: 'Gửi yêu cầu', transferFailed: 'Không gửi được yêu cầu chuyển đơn.', arrived: 'Khách đã đến', arrivalReported: 'Đã báo nhà hàng rằng bạn đã đến.', wantsToLeave: 'Khách muốn về', presenceFailed: 'Không thể gửi cập nhật trạng thái khách.', useCurrentLocation: 'Tự động lấy vị trí hiện tại', locationLoading: 'Đang lấy vị trí…', locationUnsupported: 'Trình duyệt không hỗ trợ định vị.', locationFailed: 'Không thể lấy địa chỉ từ vị trí hiện tại.', locationResolved: 'Đã lấy địa chỉ từ vị trí hiện tại.',
         total: 'Tổng cộng:',
         exportingPdf: 'Đang xuất PDF...',
-        pointsLoadError: 'Không thể lấy thông tin điểm: {{details}}',
         noOrdersWithStatus: 'Chưa có đơn với trạng thái "{{status}}"',
         modifyBookingSuccess_other: 'Chỉnh sửa đơn đặt bàn thành công. Bạn còn {{remaining}} lượt chỉnh sửa trong tuần này.',
         modifyBookingSuccess_one: 'Chỉnh sửa đơn đặt bàn thành công. Bạn còn {{remaining}} lượt chỉnh sửa trong tuần này.',
         modifyDeliverySuccess_other: 'Chỉnh sửa đơn giao hàng thành công. Bạn còn {{remaining}} lượt chỉnh sửa trong tuần này.',
         modifyDeliverySuccess_one: 'Chỉnh sửa đơn giao hàng thành công. Bạn còn {{remaining}} lượt chỉnh sửa trong tuần này.',
+        status: {
+            delivery: { waiting_payment: 'Chờ thanh toán', awaiting_review: 'Chờ duyệt đơn', scheduled: 'Đã nhận đơn', preparing: 'Đang chuẩn bị', ready_for_pickup: 'Món đã chuẩn bị xong', shipping: 'Đang giao hàng', awaiting_receipt_otp: 'Chờ xác minh OTP nhận hàng', awaiting_customer: 'Chờ khách xác nhận đã nhận hàng', delivery_exception: 'Cần xác minh giao hàng', completed: 'Đã hoàn thành', failed: 'Giao thất bại', cancelled: 'Đã hủy' },
+            booking: { waiting_info: 'Chờ bổ sung thông tin', waiting_confirmation: 'Chờ xác nhận', waiting_payment: 'Chờ thanh toán', awaiting_review: 'Chờ duyệt đơn', confirmed: 'Đã nhận đơn', scheduled: 'Đã lên lịch', preparing: 'Đang chuẩn bị', preorder_ready: 'Món đã chuẩn bị xong', guest_arrived: 'Khách đã đến dự', served: 'Khách đang ăn', guest_left: 'Đã hoàn thành', no_show: 'Khách bỏ đơn', compensated: 'Đã bồi thường', transfer_requested: 'Đang chờ chuyển đơn', completed: 'Đã hoàn thành', rejected: 'Đã từ chối / chờ hoàn tiền', cancelled: 'Đã hủy, đang chờ hoàn tiền', converted_to_delivery: 'Đã được chuyển đơn' },
+        },
     },
+    bookingTransfer: { queueTitle: 'Yêu cầu chuyển đơn', queueLoadFailed: 'Không tải được yêu cầu chuyển đơn.', queueActionFailed: 'Không thể chấp nhận yêu cầu chuyển đơn.', queueEmpty: 'Không có yêu cầu chuyển đơn đang chờ.', accept: 'Chấp nhận chuyển đơn', awaiting_dispatch: 'Chờ điều phối xác nhận', accepted: 'Đã chấp nhận', rejected: 'Đã từ chối', expired: 'Hết hạn', cancelled: 'Đã hủy' },
     auth: {
         accountLocked: 'Tài khoản của bạn đã bị khóa. Lý do: vi phạm chính sách nội quy Nhà hàng.',
         accountLockedUntil: 'Tài khoản của bạn đã bị khóa đến {{until}}. Lý do: vi phạm chính sách nội quy Nhà hàng.',
@@ -341,26 +404,8 @@ const vi = {
         sortDescending: 'Sắp xếp {{label}} theo thứ tự giảm dần',
         sortAscending: 'Sắp xếp {{label}} theo thứ tự tăng dần',
     },
-    recipeEditing: {
-        notification: "Thông báo",
-        saveDuplicate: "Công thức “{{recipe}}” đã có trong danh sách của bạn.\nKhông thể lưu trùng lặp công thức.",
-
-        optionsUnavailable: "Chưa thể tải các nguyên liệu phù hợp để thay thế. Vui lòng thử lại.",
-        addOns: "Nguyên liệu bổ sung",
-        previewUnavailable: "Chưa thể tạo hướng dẫn nấu cho món này lúc này. Vui lòng thử lại sau.",
-        deleteRecipe: "Xóa công thức",
-        deleteConfirm: "Xóa công thức “{{recipe}}” khỏi danh sách của bạn?",
-        deleteFailed: "Không thể xóa công thức. Vui lòng thử lại.",
-
-        "backToOriginal": "Quay lại",
-        "ruleHint": "Nguyên liệu tối thiểu được giữ lại hoặc thay bằng lựa chọn phù hợp với món. Danh sách tự cập nhật theo nguyên liệu đang chọn; nhấn Quay lại để phục hồi nguyên liệu gốc."
-},
     pricing: {
-        noSurcharge: 'Không phụ thu',
-        surcharge: 'Phụ thu {{amount}} cho nguyên liệu thêm',
         selectedPortion: 'Khẩu phần: {{portion}}',
-        priceUnavailable: 'Công thức này hiện không thể áp dụng mức giá. Vui lòng chọn công thức khác.',
-        selectedPrice: 'Giá phần đã chọn: {{amount}}',
         portionSizes: 'Chọn khẩu phần',
         addToCart: 'Thêm vào giỏ hàng',
         portionLow: 'Ít',
@@ -380,14 +425,17 @@ const vi = {
         quantity: 'Số lượng món đã vượt giới hạn. Vui lòng giảm số lượng.',
     },
     dishCommunity: {
-        duplicateRecipe: "Công thức “{{recipe}}” đã được chia sẻ bởi {{author}}.\nKhông thể chia sẻ trùng lặp công thức.",
         "choose": "Chọn món để đánh giá",
         "prompt": "Vui lòng chọn món ăn để đánh giá",
+        "eatenThisMonth": "Đã ăn trong tháng này · có thể đánh giá",
+        "notEatenThisMonth": "Chưa ăn trong tháng này · chưa thể đánh giá",
+        "notEligible": "Chưa đủ điều kiện đánh giá",
+        "reviewedThisMonth": "Đã đánh giá tháng này · có thể cập nhật",
+        "noEatenThisMonth": "Tháng này bạn chưa có món nào từ đơn đã hoàn tất.",
+        "allDishesEaten": "Bạn đã ăn tất cả món đang bán trong tháng này.",
+        "menuEatenFilter": "Chỉ xem món đã ăn trong tháng này",
         "reviews": "Đánh giá từ khách hàng",
-        "recipes": "Công thức thay thế",
-        "share": "Chia sẻ công thức",
         "noReviews": "Chưa có đánh giá cho món này.",
-        "noRecipes": "Chưa có công thức được chia sẻ.",
         "search": "Tìm kiếm theo tên món",
         "type": "Loại món",
         "allTypes": "Tất cả loại món",
@@ -405,85 +453,71 @@ const vi = {
         "loading": "Đang tải...",
         "error": "Không thể tải hoặc lưu dữ liệu. Vui lòng thử lại.",
         "none": "Không có",
-        "selectRecipe": "Chọn công thức đã lưu",
-        "shareHint": "Chia sẻ công thức bạn đã tạo từ trang chỉnh sửa món để mọi người cùng sử dụng.",
-        "createRecipe": "Tạo / chỉnh sửa công thức món ăn",
-        "author": "Người chia sẻ",
-        "restaurantAuthor": "Quản trị viên",
-        "removed": "Nguyên liệu bỏ đi",
-        "replaced": "Nguyên liệu thay thế",
-        "added": "Nguyên liệu thêm vào",
-        "ingredients": "Nguyên liệu của công thức mới",
-        "instructions": "Công thức mới",
-        "likes": "lượt thích",
-        "comments": "bình luận",
-        "useRecipe": "Lưu để sử dụng",
-        "recipeSaved": "Đã lưu công thức vào danh sách của bạn.",
-        "recipeShared": "Công thức của bạn đã được chia sẻ thành công.",
-        "writeComment": "Viết bình luận",
-        "sendComment": "Gửi bình luận"
-        ,"voteTitle": "Bầu chọn thêm món"
-        ,"voteTickets": "Thẻ vote hiện có"
-        ,"receiveTicket": "Nhận lượt vote hàng ngày"
-        ,"claimToday": "Đã nhận lượt vote hôm nay"
-        ,"phoneRequired": "Hãy thêm số điện thoại vào thông tin cá nhân để tham gia bầu chọn. Mỗi số chỉ dùng được cho một tài khoản bình chọn trong tháng."
-        ,"proposeDish": "Đề xuất món mới"
-        ,"proposalName": "Tên món"
-        ,"proposer": "Khách hàng đề xuất"
-        ,"proposalNameEn": "Tên món (tiếng Anh)"
-        ,"proposalImage": "Đường dẫn hình ảnh"
-        ,"proposalIngredients": "Nguyên liệu (phân cách bằng dấu phẩy)"
-        ,"proposalIngredientsEn": "Nguyên liệu (tiếng Anh)"
-        ,"proposalRecipe": "Công thức chế biến"
-        ,"proposalRecipeEn": "Công thức chế biến (tiếng Anh)"
-        ,"aiIngredientsOnly": "AI chỉ hỗ trợ nhận diện nguyên liệu và tạo công thức; nội dung đề xuất chưa được dịch."
-        ,"submitProposal": "Đề xuất món"
-        ,"editComplete": "Chỉnh sửa và hoàn thiện món"
-        ,"confirmReject": "Từ chối món khách hàng đề xuất này?"
-        ,"submittedInEnglish": "Khách đề xuất bằng tiếng Anh; nội dung chưa được dịch."
-        ,"submittedInVietnamese": "Khách đề xuất bằng tiếng Việt; nội dung chưa được dịch."
-        ,"sendProposal": "Gửi đề xuất"
-        ,"vote": "Bình chọn"
-        ,"votes": "phiếu"
-        ,"closesAt": "Kết thúc lúc"
-        ,"noProposals": "Chưa có món được đề xuất trong tháng này."
-        ,"proposalValidationUnavailable": "Hiện chưa thể kiểm tra tên và ảnh món. Vui lòng thử lại sau ít phút."
-        ,"proposalImageMismatch": "Ảnh chưa phù hợp với tên món. Vui lòng chọn ảnh rõ và đúng món đã nhập."
-        ,"proposalLimit": "Mỗi người được đề xuất một món mỗi tháng."
-        ,"proposalSent": "Đã gửi món đề xuất."
-          ,"proposePrompt": "Chia sẻ ý tưởng món mới với nhà hàng"
-          ,"proposalUsed": "Đã đề xuất tháng này"
-          ,"proposalSuccess": "Món ăn đã được thêm vào bầu chọn đề xuất"
-          ,"duplicateSold": "Không thể đề xuất trùng với món đã bán"
-          ,"duplicateProposed": "Không thể đề xuất trùng với món đã được đề xuất"
-          ,"processing": "Đang xử lý..."
-          ,"viewDetails": "Xem chi tiết"
-          ,"close": "Đóng"
-          ,"votePhoneHint": "Phiếu có thể tích lũy đến ngày cuối tháng. Mỗi phiếu được lưu riêng theo người và ngày."
-          ,"voteHours": "Chỉ bình chọn được từ 07:00 đến trước 22:00 mỗi ngày."
-          ,"voteHoursClosed": "Đã hết giờ bình chọn hôm nay. Bạn có thể bình chọn từ 07:00 đến trước 22:00."
-          ,"phoneAlreadyUsed": "Số điện thoại này đã được dùng để vote bởi tài khoản khác trong tháng."
-          ,"phoneLocked": "Bạn đã vote bằng số điện thoại khác trong tháng này; không thể đổi số để vote tiếp."
-          ,"voteClosed": "Đợt vote tháng này đã kết thúc"
-          ,"voteForDish": "Bình chọn món ăn"
-          ,"voteQuantity": "Số phiếu muốn bình chọn"
-          ,"back": "Quay lại"
-          ,"decreaseVote": "Giảm số phiếu"
-          ,"increaseVote": "Tăng số phiếu"
-          ,"winnerTie": "Tháng này có nhiều món đồng hạng nhất nên không có món được chọn."
-          ,"winnerNoVotes": "Tháng này không có món trúng giải vì không có phiếu bình chọn."
-          ,"ballotNotClosed": "Chỉ có thể chốt bình chọn sau 22:00 ngày cuối tháng của đợt bình chọn."
-          ,"receiveWinner": "Nhận món giải nhất"
-          ,"winnerReceived": "Đã nhận món trúng giải. Mở mục Món ăn được khách hàng đề xuất để hoàn thiện món."
-          ,"addToMenu": "Thêm món"
-          ,"addingToMenu": "Đang thêm món…"
-          ,"addedToMenu": "Thêm món thành công."
-          ,"winnerUnavailable": "Chưa có món thắng duy nhất để nhận."
-        ,"adminSuggestions": "Món ăn được khách hàng đề xuất"
-        ,"approve": "Duyệt và thêm vào menu"
-        ,"reject": "Từ chối"
-        ,"menuPrice": "Giá bán"
-        ,"menuType": "Loại món"
+        "notification": "Thông báo",
+        "ingredients": "Nguyên liệu",
+        "instructions": "Cách chế biến",
+        "voteTitle": "Bầu chọn thêm món",
+        "voteTickets": "Thẻ vote hiện có",
+        "receiveTicket": "Nhận lượt vote hàng ngày",
+        "claimToday": "Đã nhận lượt vote hôm nay",
+        "phoneRequired": "Hãy thêm số điện thoại vào thông tin cá nhân để tham gia bầu chọn. Mỗi số chỉ dùng được cho một tài khoản bình chọn trong tháng.",
+        "proposeDish": "Đề xuất món mới",
+        "proposalName": "Tên món",
+        "proposer": "Khách hàng đề xuất",
+        "proposalNameEn": "Tên món (tiếng Anh)",
+        "proposalImage": "Đường dẫn hình ảnh",
+        "proposalIngredients": "Nguyên liệu (phân cách bằng dấu phẩy)",
+        "proposalIngredientsEn": "Nguyên liệu (tiếng Anh)",
+        "proposalRecipe": "Công thức chế biến",
+        "proposalRecipeEn": "Công thức chế biến (tiếng Anh)",
+        "aiIngredientsOnly": "AI chỉ hỗ trợ nhận diện nguyên liệu và tạo công thức; nội dung đề xuất chưa được dịch.",
+        "submitProposal": "Đề xuất món",
+        "editComplete": "Chỉnh sửa và hoàn thiện món",
+        "confirmReject": "Từ chối món khách hàng đề xuất này?",
+        "submittedInEnglish": "Khách đề xuất bằng tiếng Anh; nội dung chưa được dịch.",
+        "submittedInVietnamese": "Khách đề xuất bằng tiếng Việt; nội dung chưa được dịch.",
+        "sendProposal": "Gửi đề xuất",
+        "vote": "Bình chọn",
+        "votes": "phiếu",
+        "closesAt": "Kết thúc lúc",
+        "noProposals": "Chưa có món được đề xuất trong tháng này.",
+        "proposalValidationUnavailable": "Hiện chưa thể kiểm tra tên và ảnh món. Vui lòng thử lại sau ít phút.",
+        "proposalImageMismatch": "Ảnh chưa phù hợp với tên món. Vui lòng chọn ảnh rõ và đúng món đã nhập.",
+        "proposalLimit": "Mỗi người được đề xuất một món mỗi tháng.",
+        "proposalSent": "Đã gửi món đề xuất.",
+          "proposePrompt": "Chia sẻ ý tưởng món mới với nhà hàng",
+          "proposalUsed": "Đã đề xuất tháng này",
+          "proposalSuccess": "Món ăn đã được thêm vào bầu chọn đề xuất",
+          "duplicateSold": "Không thể đề xuất trùng với món đã bán",
+          "duplicateProposed": "Không thể đề xuất trùng với món đã được đề xuất",
+          "processing": "Đang xử lý...",
+          "viewDetails": "Xem chi tiết",
+          "close": "Đóng",
+          "votePhoneHint": "Phiếu có thể tích lũy đến ngày cuối tháng. Mỗi phiếu được lưu riêng theo người và ngày.",
+          "voteHours": "Chỉ bình chọn được từ 07:00 đến trước 22:00 mỗi ngày.",
+          "voteHoursClosed": "Đã hết giờ bình chọn hôm nay. Bạn có thể bình chọn từ 07:00 đến trước 22:00.",
+          "phoneAlreadyUsed": "Số điện thoại này đã được dùng để vote bởi tài khoản khác trong tháng.",
+          "phoneLocked": "Bạn đã vote bằng số điện thoại khác trong tháng này; không thể đổi số để vote tiếp.",
+          "voteClosed": "Đợt vote tháng này đã kết thúc",
+          "voteForDish": "Bình chọn món ăn",
+          "voteQuantity": "Số phiếu muốn bình chọn",
+          "back": "Quay lại",
+          "decreaseVote": "Giảm số phiếu",
+          "increaseVote": "Tăng số phiếu",
+          "winnerTie": "Tháng này có nhiều món đồng hạng nhất nên không có món được chọn.",
+          "winnerNoVotes": "Tháng này không có món trúng giải vì không có phiếu bình chọn.",
+          "ballotNotClosed": "Chỉ có thể chốt bình chọn sau 22:00 ngày cuối tháng của đợt bình chọn.",
+          "receiveWinner": "Nhận món giải nhất",
+          "winnerReceived": "Đã nhận món trúng giải. Mở mục Món ăn được khách hàng đề xuất để hoàn thiện món.",
+          "addToMenu": "Thêm món",
+          "addingToMenu": "Đang thêm món…",
+          "addedToMenu": "Thêm món thành công.",
+          "winnerUnavailable": "Chưa có món thắng duy nhất để nhận.",
+        "adminSuggestions": "Món ăn được khách hàng đề xuất",
+        "approve": "Duyệt và thêm vào menu",
+        "reject": "Từ chối",
+        "menuPrice": "Giá bán",
+        "menuType": "Loại món",
 },
     rating: {
         starAria: '{{count}} sao',

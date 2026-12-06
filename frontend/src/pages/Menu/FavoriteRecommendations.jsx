@@ -70,9 +70,10 @@ export default function FavoriteRecommendations({ onAddToCart }) {
             </button>
             <div className="flex flex-1 flex-col p-4 pt-1">
                 <p className="mb-3 text-xl font-bold text-red-600">{formatCurrency(dish.price)}</p>
+                {dish.can_order === false && <p role="status" className="mb-3 inline-flex w-fit rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">{t('menuRecommend.outOfStock')}</p>}
                 {ordering && <div className="mt-auto flex gap-2">
-                    <button type="button" onClick={() => onAddToCart(dish, 'mang-ve')} className="flex-1 rounded border border-red-600 px-2 py-2 text-sm font-semibold text-red-600 hover:bg-red-600 hover:text-white">{t('menuRecommend.orderDelivery')}</button>
-                    <button type="button" onClick={() => onAddToCart(dish, 'dat-ban')} className="flex-1 rounded border border-red-600 px-2 py-2 text-sm font-semibold text-red-600 hover:bg-red-600 hover:text-white">{t('menuRecommend.orderBooking')}</button>
+                    <button type="button" disabled={dish.can_order === false} onClick={() => onAddToCart(dish, 'mang-ve')} className="flex-1 rounded border border-red-600 px-2 py-2 text-sm font-semibold text-red-600 hover:bg-red-600 hover:text-white disabled:cursor-not-allowed disabled:border-gray-300 disabled:bg-gray-100 disabled:text-gray-500 disabled:hover:bg-gray-100 dark:disabled:border-gray-700 dark:disabled:bg-gray-800 dark:disabled:text-gray-400">{t('menuRecommend.orderDelivery')}</button>
+                    <button type="button" disabled={dish.can_order === false} onClick={() => onAddToCart(dish, 'dat-ban')} className="flex-1 rounded border border-red-600 px-2 py-2 text-sm font-semibold text-red-600 hover:bg-red-600 hover:text-white disabled:cursor-not-allowed disabled:border-gray-300 disabled:bg-gray-100 disabled:text-gray-500 disabled:hover:bg-gray-100 dark:disabled:border-gray-700 dark:disabled:bg-gray-800 dark:disabled:text-gray-400">{t('menuRecommend.orderBooking')}</button>
                 </div>}
             </div>
         </article>

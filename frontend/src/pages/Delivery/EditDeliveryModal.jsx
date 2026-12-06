@@ -37,7 +37,7 @@ const getOriginal = (bill) => {
         deliveryId: d?.delivery_id,
         address: (d?.address || '').trim(),
         pref: toHHMM(d?.preferred_delivery_time),
-        cookingAt: d?.cooking_at,
+        cookingAt: d?.preparation_estimated_at || d?.preparation_started_at || d?.cooking_at,
         shipAt: d?.ship_at,
         arrivalAt: d?.estimated_completion_at,
     };
@@ -52,6 +52,7 @@ const getOriginal = (bill) => {
 export default function EditDeliveryModal({ isOpen, bill, attemptsLeft, onClose, onSaved }) {
     const original = useMemo(() => getOriginal(bill), [bill]);
     const deliveryId = original.deliveryId;
+    const bookingTransfer = Boolean(bill?.booking_delivery_transfer);
 
     const [address, setAddress] = useState('');
     const [gpsCoords, setGpsCoords] = useState(null);
@@ -107,7 +108,7 @@ export default function EditDeliveryModal({ isOpen, bill, attemptsLeft, onClose,
     // Lỗi do đơn không còn sửa được (hết hạn, đang chuẩn bị...) hiện ở đầu form, còn lỗi địa chỉ hiện ở cụm địa chỉ
     const handleRequestError = (err, fallback, isPreview) => {
         const status = err.response?.status;
-        const message = err.response?.data?.message || err.message || fallback;
+        const message = err.response?.data?.message || fallback || i18n.t('apiErrors.networkError');
         if (status === 400 || status === 403 || status === 404) {
             setSaveError(message);
         } else if (isPreview) {
@@ -149,7 +150,7 @@ export default function EditDeliveryModal({ isOpen, bill, attemptsLeft, onClose,
                 const res = await deliveryService.previewModify(deliveryId, {
                     address: addrTrim,
                     ...(gpsCoords ? { lat: gpsCoords.lat, lng: gpsCoords.lng } : {}),
-                    preferred_delivery_time: prefStr,
+                    ...(!bookingTransfer ? { preferred_delivery_time: prefStr } : {}),
                 });
                 if (cancelled) return;
                 setPreview(res.data.data);
@@ -190,7 +191,7 @@ export default function EditDeliveryModal({ isOpen, bill, attemptsLeft, onClose,
                     const res = await deliveryService.previewModify(deliveryId, {
                         lat: latitude,
                         lng: longitude,
-                        preferred_delivery_time: prefStr,
+                        ...(!bookingTransfer ? { preferred_delivery_time: prefStr } : {}),
                     });
                     const data = res.data.data;
                     const newAddress = (data.address || '').trim();
@@ -215,7 +216,7 @@ export default function EditDeliveryModal({ isOpen, bill, attemptsLeft, onClose,
     const previewReady = Boolean(preview) && previewedSig === sig && !previewLoading;
     const schedule = previewReady ? preview.schedule : null;
 
-    const changed = addrTrim !== original.address || prefStr !== original.pref;
+    const changed = addrTrim !== original.address || (!bookingTransfer && prefStr !== original.pref);
 
     // Lỗi theo từng cụm (hiện ngay tại cụm có lỗi)
     const addressError = !addrTrim ? 'Vui lòng nhập địa chỉ giao hàng.' : previewError;
@@ -249,7 +250,7 @@ export default function EditDeliveryModal({ isOpen, bill, attemptsLeft, onClose,
             const res = await deliveryService.modifyDelivery(deliveryId, {
                 address: addrTrim,
                 ...(gpsCoords ? { lat: gpsCoords.lat, lng: gpsCoords.lng } : {}),
-                preferred_delivery_time: prefStr,
+                ...(!bookingTransfer ? { preferred_delivery_time: prefStr } : {}),
             });
             setConfirmOpen(false);
             onSaved?.({ attemptsLeft: res.data?.modify_attempts_left });
@@ -259,7 +260,7 @@ export default function EditDeliveryModal({ isOpen, bill, attemptsLeft, onClose,
             if (data?.stock_status) {
                 setStockError(data);
             } else {
-                setSaveError(data?.message || err.message || 'Không thể chỉnh sửa đơn. Vui lòng thử lại.');
+                setSaveError(data?.message || i18n.t('apiErrors.networkError'));
             }
         } finally {
             setSaving(false);
@@ -283,7 +284,7 @@ export default function EditDeliveryModal({ isOpen, bill, attemptsLeft, onClose,
                         <div className="font-bold text-gray-800">{i18n.t("Đơn hàng", { ns: 'legacy', keySeparator: false }) + " "}{bill?.order_stt || bill?.order_id}{i18n.t(": thông tin hiện tại", { ns: 'legacy', keySeparator: false }) + " "}</div>
                         <div className="text-gray-600">{i18n.t("Địa chỉ:", { ns: 'legacy', keySeparator: false }) + " "}<strong>{original.address || '—'}</strong>
                         </div>
-                        <div className="text-gray-600">{i18n.t("Giờ muốn nhận hàng:", { ns: 'legacy', keySeparator: false }) + " "}<strong>{original.pref || i18n.t("Không hẹn giờ", { ns: 'legacy', keySeparator: false })}</strong>
+                        <div className="text-gray-600">{bookingTransfer ? i18n.t('orders.transferScheduleLocked') : i18n.t("Giờ muốn nhận hàng:", { ns: 'legacy', keySeparator: false })}{!bookingTransfer && <> {" "}<strong>{original.pref || i18n.t("Không hẹn giờ", { ns: 'legacy', keySeparator: false })}</strong></>}
                             {' · '}{i18n.t("Bắt đầu nấu:", { ns: 'legacy', keySeparator: false }) + " "}{formatDateTime(original.cookingAt)}
                             {' · '}{i18n.t("Hàng tới:", { ns: 'legacy', keySeparator: false }) + " "}{formatDateTime(original.arrivalAt)}
                         </div>
@@ -342,8 +343,8 @@ export default function EditDeliveryModal({ isOpen, bill, attemptsLeft, onClose,
                         )}
                     </div>
 
-                    {/* Cụm 2: thời điểm muốn nhận hàng */}
-                    <div>
+                    {/* Transferred bookings retain their original kitchen and delivery windows. */}
+                    {!bookingTransfer && <div>
                         <h3 className="font-bold text-base text-red-600 mb-2">{i18n.t("2. Thời điểm muốn nhận hàng", { ns: 'legacy', keySeparator: false })}</h3>
                         <div className="flex flex-wrap items-start justify-between gap-4">
                             <div>
@@ -381,9 +382,9 @@ export default function EditDeliveryModal({ isOpen, bill, attemptsLeft, onClose,
                         )}
 
                         {afterClosing && (
-                            <p className="mt-2 text-sm bg-yellow-50 border border-yellow-200 text-yellow-800 rounded p-3">{i18n.t("Nhà hàng đóng cửa lúc 22h và không giao hàng sau giờ đóng cửa. Nhà hàng sẽ bắt đầu chuẩn bị đơn vào 7h30 sáng hôm sau.", { ns: 'legacy', keySeparator: false }) + " "}</p>
+                            <p className="mt-2 text-sm bg-yellow-50 border border-yellow-200 text-yellow-800 rounded p-3">{i18n.t("Nhà hàng đóng cửa lúc 22h và không giao hàng sau giờ đóng cửa. Giờ chuẩn bị dự kiến chuyển sang ngày hoạt động tiếp theo từ 7h sáng.", { ns: 'legacy', keySeparator: false }) + " "}</p>
                         )}
-                    </div>
+                    </div>}
 
                     {/* Cụm 3: lịch dự kiến sau khi sửa */}
                     <div>

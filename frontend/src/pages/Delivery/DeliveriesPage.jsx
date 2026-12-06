@@ -1,6 +1,6 @@
 import { formatCurrency } from '../../utils/formatCurrency.js';
 import React, { useState, useEffect, useRef } from 'react';
-import { deliveryService, billService, vnpayService, extractListData, userAPI, orderService, promotionAPI, shippingAPI } from '../../services/api';
+import { deliveryService, deliveryAPI, billService, vnpayService, extractListData, userAPI, orderService, promotionAPI, shippingAPI, refundAPI } from '../../services/api';
 import { Loading, ErrorMessage, Card, Badge, EmptyState, Modal, ShippingProgressBar, CountdownTimer } from '../../components/Shared';
 import { useAuthContext } from '../../context/AuthContext';
 import IngredientLimitModal from '../../components/IngredientLimitModal';
@@ -13,23 +13,35 @@ import i18n from '../../i18n';
 
 const MAX_ITEM_QUANTITY = 50; // giới hạn số lượng mỗi dòng trong giỏ
 
-// 6 trạng thái của đơn ship (khớp enum delivery_status ở backend)
+// Trạng thái đơn ship (khớp workflow delivery_status ở backend)
 const DELIVERY_STATUS_INFO = {
     waiting_payment: { get label() { return i18n.t("⏳ Chờ thanh toán", { ns: 'legacy', keySeparator: false }); }, variant: 'warning' },
+    awaiting_review: { get label() { return i18n.t("Chờ nhà hàng xác nhận", { ns: 'legacy', keySeparator: false }); }, variant: 'warning' },
     scheduled: { get label() { return i18n.t("📅 Đã lên lịch", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
     preparing: { get label() { return i18n.t("🍳 Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
+    ready_for_pickup: { get label() { return i18n.t("Món sẵn sàng chờ giao", { ns: 'legacy', keySeparator: false }); }, variant: 'warning' },
     shipping: { get label() { return i18n.t("🚗 Đang giao hàng", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
+    awaiting_receipt_otp: { get label() { return i18n.t('orders.status.delivery.awaiting_receipt_otp'); }, variant: 'warning' },
+    awaiting_customer: { get label() { return i18n.t('orders.status.delivery.awaiting_customer'); }, variant: 'warning' },
+    delivery_exception: { get label() { return i18n.t("Cần xác minh giao hàng", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
     completed: { get label() { return i18n.t("✓ Đã giao hàng", { ns: 'legacy', keySeparator: false }); }, variant: 'success' },
+    failed: { get label() { return i18n.t("Giao thất bại", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
     cancelled: { get label() { return i18n.t("✕ Đã hủy", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
 };
 
 const DELIVERY_STATUS_FILTERS = [
     { id: 'all', get label() { return i18n.t("Tất cả", { ns: 'legacy', keySeparator: false }); } },
+    { id: 'awaiting_review', get label() { return i18n.t("Chờ nhà hàng xác nhận", { ns: 'legacy', keySeparator: false }); } },
     // Không có nút "Chờ thanh toán": đơn chưa thanh toán chưa có Bill nên không hiện ở danh sách của khách.
-    { id: 'scheduled', get label() { return i18n.t("Đã lên lịch", { ns: 'legacy', keySeparator: false }); } },
+    { id: 'scheduled', get label() { return i18n.t("Nhà hàng đã nhận đơn", { ns: 'legacy', keySeparator: false }); } },
     { id: 'preparing', get label() { return i18n.t("Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); } },
+    { id: 'ready_for_pickup', get label() { return i18n.t("Món sẵn sàng chờ giao", { ns: 'legacy', keySeparator: false }); } },
     { id: 'shipping', get label() { return i18n.t("Đang giao hàng", { ns: 'legacy', keySeparator: false }); } },
+    { id: 'awaiting_receipt_otp', get label() { return i18n.t('orders.status.delivery.awaiting_receipt_otp'); } },
+    { id: 'awaiting_customer', get label() { return i18n.t('orders.status.delivery.awaiting_customer'); } },
+    { id: 'delivery_exception', get label() { return i18n.t("Cần xác minh giao hàng", { ns: 'legacy', keySeparator: false }); } },
     { id: 'completed', get label() { return i18n.t("Đã giao hàng", { ns: 'legacy', keySeparator: false }); } },
+    { id: 'failed', get label() { return i18n.t("Giao thất bại", { ns: 'legacy', keySeparator: false }); } },
     { id: 'cancelled', get label() { return i18n.t("Đã hủy", { ns: 'legacy', keySeparator: false }); } },
 ];
 
@@ -49,6 +61,7 @@ const DeliveriesPage = () => {
         setTimeout(() => setError(null), 5000);
     };
     const [filter, setFilter] = useState('all');
+    const [confirmingDeliveryId, setConfirmingDeliveryId] = useState(null);
 
     // Cart states
     const [deliveryCart, setDeliveryCart] = useState([]);
@@ -81,20 +94,17 @@ const DeliveriesPage = () => {
     // Giờ hẹn đã dùng ở lần preview gần nhất (null = không hẹn giờ), để biết khi nào cần tính lại lịch.
     const scheduleTimeRef = React.useRef(null);
 
-    // Payment locking: null | 'vnpay' | 'points'
+    // Checkout uses VNPay only.
     const [payingWith, setPayingWith] = useState(null);
     const [createdOrderId, setCreatedOrderId] = useState(null);
     // Bản chụp thông tin tóm tắt tại lúc đặt hàng (dùng cho khối tóm tắt ở bước thanh toán).
     const [orderSummary, setOrderSummary] = useState(null);
 
-    // Points Payment states
     const { user, fetchUser } = useAuthContext();
-    const [pointsModalType, setPointsModalType] = useState(null); // 'insufficient' | 'confirm' | null
-    const [pointsNeeded, setPointsNeeded] = useState(0);
-    const [currentPoints, setCurrentPoints] = useState(0);
     const [cancelModalOpen, setCancelModalOpen] = useState(false);
     const [cancelingBill, setCancelingBill] = useState(null);
     const [cancelErrorMessage, setCancelErrorMessage] = useState(null);
+    const [refundRequestReason, setRefundRequestReason] = useState('');
     const [cancelAttemptsLeft, setCancelAttemptsLeft] = useState(0); // số lượt hủy còn lại lúc mở modal xác nhận
     const [checkingCancel, setCheckingCancel] = useState(false); // đang hỏi server số lượt, khóa nút tránh bấm đúp
 
@@ -108,7 +118,6 @@ const DeliveriesPage = () => {
     const [deleteOrderModalOpen, setDeleteOrderModalOpen] = useState(false);
     const [paymentModalError, setPaymentModalError] = useState(null); // lỗi hiện trong modal thanh toán
     const [closingPayment, setClosingPayment] = useState(false); // đang xóa đơn khi đóng modal thanh toán
-    const [pointsErrorMessage, setPointsErrorMessage] = useState(null); // lỗi thanh toán bằng điểm (hiện trong modal, không tự ẩn)
     const [ingredientError, setIngredientError] = useState(null);
     const [stockError, setStockError] = useState(null);
     const [searchBillId, setSearchBillId] = useState('');
@@ -181,21 +190,13 @@ const DeliveriesPage = () => {
     const cartTotal = deliveryCart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
 
     const renderCartItemName = (item) => {
-        const customizationName = item.customization_name;
-        const fullName = item.name || item.dish_name || 'N/A';
-        const suffix = customizationName ? ` (${customizationName})` : '';
-        const dishName = suffix && fullName.endsWith(suffix)
-            ? fullName.slice(0, -suffix.length)
-            : fullName;
+        const dishName = item.name || item.dish_name || 'N/A';
 
         return (
             <>
                 <div>{translateDishName(item.dish_name_en ? { dish_name: dishName, dish_name_en: item.dish_name_en } : dishName)}</div>
                 {item.has_price_options && item.price_tier && (
                     <div className="mt-1 text-xs text-gray-500 dark:text-gray-300">{i18n.t('pricing.selectedPortion', { portion: i18n.t(`pricing.portion${item.price_tier === 'low' ? 'Low' : item.price_tier === 'high' ? 'High' : 'Standard'}`) })}</div>
-                )}
-                {customizationName && (
-                    <div className="mt-1 text-xs text-gray-500 dark:text-gray-300">{i18n.t("Công thức thay thế:", { ns: 'legacy', keySeparator: false }) + " "}{customizationName}</div>
                 )}
             </>
         );
@@ -245,7 +246,8 @@ const DeliveriesPage = () => {
 
         shippingDebounceRef.current = setTimeout(async () => {
             try {
-                const res = await shippingAPI.preview(address.trim(), previewPreferredTime);
+                const portionCount = deliveryCart.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+                const res = await shippingAPI.preview(address.trim(), previewPreferredTime, portionCount);
                 scheduleTimeRef.current = previewPreferredTime;
                 setShippingPreview(res.data.data);
                 setPreviewedAddress(address.trim());
@@ -258,7 +260,7 @@ const DeliveriesPage = () => {
         }, 800);
 
         return () => clearTimeout(shippingDebounceRef.current);
-    }, [address, checkoutStage]);
+    }, [address, checkoutStage, deliveryCart]);
 
     // Khi khách đổi giờ hẹn mà địa chỉ giữ nguyên: chỉ hỏi backend tính lại lịch dự kiến
     // (không tính lại khoảng cách/phí ship vì chúng không phụ thuộc giờ hẹn).
@@ -270,7 +272,8 @@ const DeliveriesPage = () => {
         let cancelled = false;
         const timer = setTimeout(async () => {
             try {
-                const res = await shippingAPI.previewSchedule(shippingPreview.duration_minutes, previewPreferredTime);
+                const portionCount = deliveryCart.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+                const res = await shippingAPI.previewSchedule(shippingPreview.duration_minutes, previewPreferredTime, portionCount);
                 if (cancelled) return;
                 setShippingPreview(prev => (prev ? { ...prev, schedule: res.data.data } : prev));
                 scheduleTimeRef.current = previewPreferredTime;
@@ -286,7 +289,7 @@ const DeliveriesPage = () => {
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [previewPreferredTime, address, previewedAddress, checkoutStage]);
+    }, [previewPreferredTime, address, previewedAddress, checkoutStage, deliveryCart]);
 
     // Kiểm tra có sự kiện giảm giá nào đang diễn ra không — chỉ gọi khi vào tới
     // bước thanh toán (checkoutStage === 'payment'), không cần gọi sớm hơn.
@@ -326,7 +329,8 @@ const DeliveriesPage = () => {
             async (position) => {
                 const { latitude, longitude } = position.coords;
                 try {
-                    const res = await shippingAPI.previewByCoordinates(latitude, longitude, previewPreferredTime);
+                    const portionCount = deliveryCart.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+                    const res = await shippingAPI.previewByCoordinates(latitude, longitude, previewPreferredTime, portionCount);
                     scheduleTimeRef.current = previewPreferredTime;
                     const data = res.data.data;
 
@@ -462,12 +466,7 @@ const DeliveriesPage = () => {
                 items: deliveryCart.map(item => ({
                     dish_id: item.dish_id,
                     quantity: item.quantity,
-                    price_at_order: item.price,
                     price_tier: item.price_tier ?? 'standard',
-                    customization_id: item.customization_id ?? null,
-                    customization_name: item.customization_name ?? null,
-                    ingredients: item.ingredients ?? null,
-                    removed_ingredients: item.removed_ingredients ?? [],
                 })),
             };
             const orderRes = await orderService.storeOrder(orderData);
@@ -599,61 +598,14 @@ const DeliveriesPage = () => {
         }
     };
 
-    const handlePointsPaymentClick = async () => {
-        try {
-            // Lấy điểm mới nhất từ server thay vì cache ở AuthContext (localStorage)
-            const res = await userAPI.getProfile();
-            const freshPoints = res.data?.data?.points || 0;
-            setCurrentPoints(freshPoints);
-
-            const needed = Math.floor(getEffectiveTotal() / 100);
-            setPointsNeeded(needed);
-
-            if (freshPoints < needed) {
-                setPointsModalType('insufficient');
-            } else {
-                setPointsModalType('confirm');
-            }
-        } catch (err) {
-            setPointsErrorMessage(i18n.t('orders.pointsLoadError', {
-                details: err.response?.data?.message || err.message,
-            }));
-        }
-    };
-
-    const handleConfirmPointsPayment = async () => {
-        if (payingWith) return; // chặn double-click
-        setPayingWith('points');
-        try {
-            // 2. Thanh toán bằng điểm
-            const res = await orderService.payWithPoints(createdOrderId, {
-                use_sale_off: !!(saleOffEvent && useSaleOff),
-            });
-            const billId = res.data.data.bill_id;
-
-            // 3. Xóa cart, session và redirect
-            localStorage.removeItem(getCartKey('delivery'));
-            clearCheckoutSession();
-            setDeliveryCart([]);
-            setPointsModalType(null);
-            if (fetchUser) fetchUser(); // update user points
-            window.location.href = `/payment-result?status=success&code=00&order_type=delivery&bill_id=${billId}`;
-        } catch (err) {
-            const data = err.response?.data;
-            if (err.response?.status === 422 && data?.stock_status) {
-                setStockError(data);
-            } else {
-                setPointsErrorMessage(data?.message || err.message || 'Không thể thanh toán bằng điểm. Vui lòng thử lại.');
-            }
-            setPointsModalType(null);
-            setPayingWith(null);
-        }
-    };
-
     // Bấm "Hủy đơn hàng": lấy số lượt hủy mới nhất từ server (không dùng bản cache ở AuthContext vì có thể cũ / chưa reset tuần).
     // Hết lượt thì báo lỗi luôn, còn lượt thì mở modal xác nhận.
     const handleCancelClick = async (bill) => {
         if (checkingCancel) return;
+        if (bill.delivery?.D_payment_status === 'refund_pending') {
+            window.location.href = '/profile/refunds';
+            return;
+        }
         setCheckingCancel(true);
         try {
             const res = await userAPI.getProfile();
@@ -676,10 +628,18 @@ const DeliveriesPage = () => {
     // Đây chỉ để ẩn/hiện nút; backend mới là nơi kiểm tra chính thức.
     const canEditDelivery = (bill) => {
         const d = bill.delivery;
-        return d?.delivery_status === 'scheduled'
+        return ['scheduled','awaiting_review'].includes(d?.delivery_status)
             && d?.D_payment_status === 'paid'
             && Boolean(d?.cooking_at)
             && new Date(d.cooking_at).getTime() > Date.now();
+    };
+
+    const canCancelDelivery = (bill) => {
+        const d = bill.delivery;
+        if (d?.D_payment_status === 'refund_pending') return false;
+        if (!['scheduled', 'awaiting_review'].includes(d?.delivery_status) || d?.D_payment_status !== 'paid') return false;
+        const cutoff = d.preparation_estimated_at || d.cooking_at;
+        return Boolean(cutoff) && new Date(cutoff).getTime() > Date.now();
     };
 
     // Bấm "Chỉnh sửa thông tin": lấy số lượt sửa mới nhất từ server (không dùng bản cache ở AuthContext).
@@ -715,43 +675,20 @@ const DeliveriesPage = () => {
     const confirmCancelOrder = async () => {
         if (!cancelingBill) return;
         try {
-            if (cancelingBill.payment_method === 'Points') {
-                const res = await deliveryService.cancelDelivery(cancelingBill.delivery.delivery_id);
-                const refunded = res.data.points_refunded;
-                window.location.href = `/refund-result?method=Points&amount=${refunded}&order_id=${cancelingBill.order_id}&order_type=delivery`;
-            } else if (cancelingBill.payment_method === 'vnpay') {
-                const res = await vnpayService.createRefundUrl({ order_id: cancelingBill.order_id });
-                window.location.href = res.data.payment_url;
-            } else {
+            if (cancelingBill.payment_method !== 'vnpay') {
                 setCancelErrorMessage(i18n.t("Không thể hủy đơn hàng này do phương thức thanh toán không hợp lệ.", { ns: 'legacy', keySeparator: false }));
+                return;
             }
+            const response = await refundAPI.request(cancelingBill.order_id, { request_reason: refundRequestReason.trim() || null });
+            await fetchDeliveries();
+            setModifySuccessMessage(response.data?.message || i18n.t('refunds.statuses.pending'));
         } catch (err) {
-            setCancelErrorMessage(err.response?.data?.message || err.message);
+            setCancelErrorMessage(err.response?.data?.message || i18n.t('apiErrors.networkError'));
         } finally {
             setCancelModalOpen(false);
             setCancelingBill(null);
+            setRefundRequestReason('');
         }
-    };
-
-    const checkMembershipDowngrade = () => {
-        if (!currentPoints) return false;
-
-        // Bước 1: Tính bậc hiện tại từ số điểm đang có
-        let currentMembership = 'bronze';
-        if (currentPoints >= 10000) currentMembership = 'diamond';
-        else if (currentPoints >= 6000) currentMembership = 'platinum';
-        else if (currentPoints >= 3000) currentMembership = 'gold';
-        else if (currentPoints >= 1000) currentMembership = 'silver';
-
-        // Bước 2: Ngưỡng điểm tối thiểu để duy trì bậc đó
-        const threshold = { bronze: 0, silver: 1000, gold: 3000, platinum: 6000, diamond: 10000 };
-        const minRequired = threshold[currentMembership] ?? 0;
-
-        // Bước 3: Điểm còn lại sau khi thanh toán
-        const newPoints = currentPoints - pointsNeeded;
-
-        // Hạ bậc nếu điểm còn lại dưới ngưỡng tối thiểu
-        return newPoints < minRequired;
     };
 
     const fetchDeliveries = async () => {
@@ -769,9 +706,22 @@ const DeliveriesPage = () => {
         }
     };
 
+    const confirmReceivedDelivery = async (deliveryId) => {
+        if (confirmingDeliveryId !== null) return;
+        setConfirmingDeliveryId(deliveryId);
+        try {
+            await deliveryAPI.confirmReceived(deliveryId);
+            await fetchDeliveries();
+        } catch (err) {
+            showError(err.response?.data?.message || i18n.t('orders.deliveryReceiptFailed'));
+        } finally {
+            setConfirmingDeliveryId(null);
+        }
+    };
+
     const getFilteredDeliveries = () => {
         if (filter === 'all') return deliveries;
-        return deliveries.filter(d => d.delivery?.delivery_status === filter);
+        return deliveries.filter(d => (d.delivery?.delivery_status || (d.booking_table ? 'awaiting_review' : null)) === filter);
     };
 
     const getLocalDate = (value) => {
@@ -788,24 +738,24 @@ const DeliveriesPage = () => {
 
     const getStatusLabel = (bill) => {
         const status = bill.delivery?.delivery_status;
+        if (bill.delivery?.D_payment_status === 'refund_pending') return i18n.t('Đã hủy, đang chờ hoàn tiền', { ns: 'legacy', keySeparator: false });
         return DELIVERY_STATUS_INFO[status]?.label ?? status ?? '—';
     };
 
     const getExpectedDeliveryArrival = (delivery) => {
         if (delivery?.estimated_completion_at) return new Date(delivery.estimated_completion_at);
-        if (delivery?.automatic_arrival_at) return new Date(delivery.automatic_arrival_at);
         return null;
     };
 
     const formatExpectedDateTime = (value) => value
-        ? value.toLocaleString('vi-VN', {
+        ? value.toLocaleString(i18n.language === 'en' ? 'en-US' : 'vi-VN', {
             hour: '2-digit',
             minute: '2-digit',
             day: '2-digit',
             month: '2-digit',
             year: 'numeric',
         })
-        : 'Đang tính';
+        : '—';
 
     // Khối tóm tắt ở bước thanh toán (dữ liệu chụp lúc đặt hàng; lịch nấu/giao chỉ là DỰ KIẾN).
     const renderOrderSummary = () => {
@@ -816,12 +766,12 @@ const DeliveriesPage = () => {
         const shipAt = schedule?.ship_at ? new Date(schedule.ship_at) : null;
         const arrivalAt = schedule?.estimated_completion_at ? new Date(schedule.estimated_completion_at) : null;
         // Giờ nấu còn ở tương lai (đơn hẹn giờ, hoặc dời sang sáng hôm sau) thì mới có giờ cụ thể.
-        const hasFixedCooking = cookingAt && cookingAt.getTime() > Date.now() + 5 * 60000;
-        const totalMinutes = cookingAt && arrivalAt ? Math.round((arrivalAt - cookingAt) / 60000) : null;
+        const hasFixedCooking = Boolean(orderSummary.preferred_time);
 
         return (
             <div className="bg-white border border-gray-200 rounded p-4 text-sm space-y-2 text-left">
                 <h4 className="font-bold text-gray-800 border-b pb-2">{i18n.t("Tóm tắt đơn hàng", { ns: 'legacy', keySeparator: false })}</h4>
+                <p className="text-xs text-amber-700">{i18n.t('Các mốc thời gian là ước tính, không phải cam kết.', { ns: 'legacy', keySeparator: false })}</p>
                 <div className="flex justify-between gap-4">
                     <span className="text-gray-600">{i18n.t("Địa chỉ giao hàng:", { ns: 'legacy', keySeparator: false })}</span>
                     <span className="font-semibold text-right">{orderSummary.address}</span>
@@ -862,20 +812,20 @@ const DeliveriesPage = () => {
                 ) : (
                     <>
                         <div className="flex justify-between gap-4">
-                            <span className="text-gray-600">{i18n.t("Bắt đầu nấu:", { ns: 'legacy', keySeparator: false })}</span>
-                            <span className="font-semibold">{i18n.t("Ngay sau khi thanh toán", { ns: 'legacy', keySeparator: false })}</span>
+                            <span className="text-gray-600">{i18n.t("Bắt đầu nấu (dự kiến):", { ns: 'legacy', keySeparator: false })}</span>
+                            <span className="font-semibold">—</span>
+                        </div>
+                        <div className="flex justify-between gap-4">
+                            <span className="text-gray-600">{i18n.t("Bắt đầu giao (dự kiến):", { ns: 'legacy', keySeparator: false })}</span>
+                            <span className="font-semibold">—</span>
                         </div>
                         <div className="flex justify-between gap-4">
                             <span className="text-gray-600">{i18n.t("Hàng tới (dự kiến):", { ns: 'legacy', keySeparator: false })}</span>
-                            <span className="font-semibold">
-                                {totalMinutes != null
-                                    ? `${i18n.t("Sau khoảng", { ns: 'legacy', keySeparator: false })} ${totalMinutes} ${i18n.t("phút kể từ lúc thanh toán", { ns: 'legacy', keySeparator: false })}`
-                                    : '—'}
-                            </span>
+                            <span className="font-semibold">—</span>
                         </div>
                     </>
                 )}
-                <p className="text-xs text-gray-500 pt-1">{i18n.t("Lịch trên là dự kiến, hệ thống tính lại chính xác vào lúc bạn thanh toán thành công.", { ns: 'legacy', keySeparator: false })}</p>
+                <p className="text-xs text-gray-500 pt-1">{i18n.t('orders.unscheduledEstimateNotice')}</p>
             </div>
         );
     };
@@ -1098,32 +1048,13 @@ const DeliveriesPage = () => {
                                             disabled={!!payingWith}
                                             className={`w-full font-bold py-3 rounded transition flex items-center justify-center gap-2 mb-3 ${payingWith === 'vnpay'
                                                 ? 'bg-blue-600 text-white cursor-not-allowed'
-                                                : payingWith === 'points'
-                                                    ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                                                    : 'bg-blue-600 text-white hover:bg-blue-700'
+                                                : 'bg-blue-600 text-white hover:bg-blue-700'
                                                 }`}
                                         >
                                             {payingWith === 'vnpay' ? (
                                                 <><i className="fas fa-spinner fa-spin"></i>{" " + i18n.t("Đang xử lý...", { ns: 'legacy', keySeparator: false })}</>
                                             ) : (
                                                 <><i className="fas fa-credit-card"></i>{" " + i18n.t("Thanh toán bằng VNPay", { ns: 'legacy', keySeparator: false })}</>
-                                            )}
-                                        </button>
-                                        {/* Nút Điểm */}
-                                        <button
-                                            onClick={handlePointsPaymentClick}
-                                            disabled={!!payingWith}
-                                            className={`w-full font-bold py-3 rounded transition flex items-center justify-center gap-2 ${payingWith === 'points'
-                                                ? 'bg-green-600 text-white cursor-not-allowed'
-                                                : payingWith === 'vnpay'
-                                                    ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                                                    : 'bg-green-600 text-white hover:bg-green-700'
-                                                }`}
-                                        >
-                                            {payingWith === 'points' ? (
-                                                <><i className="fas fa-spinner fa-spin"></i>{" " + i18n.t("Đang xử lý...", { ns: 'legacy', keySeparator: false })}</>
-                                            ) : (
-                                                <><i className="fas fa-coins"></i>{" " + i18n.t("Thanh toán bằng Điểm", { ns: 'legacy', keySeparator: false })}</>
                                             )}
                                         </button>
                                         {/* Nút quay lại - chỉ khi chưa bấm thanh toán */}
@@ -1184,7 +1115,7 @@ const DeliveriesPage = () => {
                         <div className="bg-white rounded-lg w-full max-w-md max-h-[90dvh] overflow-y-auto">
                             <div className="bg-red-600 text-white font-bold text-lg text-center py-3">{i18n.t("Thông báo", { ns: 'legacy', keySeparator: false }) + " "}</div>
                             <div className="p-6">
-                                <p className="text-gray-700 mb-6">{i18n.t("Đơn hàng này được dự kiến là không thể hoàn tất giao trước 10h tối.", { ns: 'legacy', keySeparator: false }) + " "}<br /><br />{i18n.t("Quý khách vui lòng đổi địa chỉ giao hàng hoặc đợi đến sáng", { ns: 'legacy', keySeparator: false }) + " "}<strong className="text-red-600">{getNextMorningLabel()}</strong>{" " + i18n.t("thì chúng tôi mới bắt đầu chuẩn bị đơn hàng cho quý khách.", { ns: 'legacy', keySeparator: false }) + " "}<br /><br />{i18n.t("Thời điểm bắt đầu chuẩn bị đơn giao hàng của mỗi ngày là từ 7h30 sáng.", { ns: 'legacy', keySeparator: false }) + " "}</p>
+                                <p className="text-gray-700 mb-6">{i18n.t("Đơn hàng này được dự kiến là không thể hoàn tất giao trước 10h tối.", { ns: 'legacy', keySeparator: false }) + " "}<br /><br />{i18n.t("Quý khách vui lòng đổi địa chỉ giao hàng hoặc đợi đến sáng", { ns: 'legacy', keySeparator: false }) + " "}<strong className="text-red-600">{getNextMorningLabel()}</strong>{" " + i18n.t("thì chúng tôi mới bắt đầu chuẩn bị đơn hàng cho quý khách.", { ns: 'legacy', keySeparator: false }) + " "}<br /><br />{i18n.t("Nhà hàng đóng cửa lúc 22h và không giao hàng sau giờ đóng cửa. Giờ chuẩn bị dự kiến chuyển sang ngày hoạt động tiếp theo từ 7h sáng.", { ns: 'legacy', keySeparator: false }) + " "}</p>
                                 <div className="flex gap-4">
                                     <button
                                         onClick={() => setShowTimeWarningModal(false)}
@@ -1216,7 +1147,7 @@ const DeliveriesPage = () => {
                             <div className="bg-red-600 text-white font-bold text-lg text-center py-3">{i18n.t("Thông báo", { ns: 'legacy', keySeparator: false }) + " "}</div>
                             <div className="p-6">
                                 {preferredTimeModalType === 'after-closing' ? (
-                                    <p className="text-gray-700">{i18n.t("Nhà hàng chúng tôi đóng cửa lúc 22h và không thực hiện giao hàng sau giờ đóng cửa. Quý khách vẫn có thể tiếp tục đặt hàng, nhà hàng sẽ bắt đầu chuẩn bị đơn hàng cho quý khách vào 7h30 sáng", { ns: 'legacy', keySeparator: false }) + " "}<strong className="text-red-600">{getNextMorningLabel()}</strong>.
+                                    <p className="text-gray-700">{i18n.t("Nhà hàng đóng cửa lúc 22h và không giao hàng sau giờ đóng cửa. Quý khách vẫn có thể đặt hàng; giờ chuẩn bị dự kiến chuyển sang ngày hoạt động tiếp theo từ 7h sáng.", { ns: 'legacy', keySeparator: false }) + " "}<strong className="text-red-600">{getNextMorningLabel()}</strong>.
                                     </p>
                                 ) : preferredTimeModalType === 'invalid' ? (
                                     <p className="text-gray-700">{i18n.t("Vui lòng nhập thời gian giao hàng hợp lệ trong khoảng từ 00:00 đến 23:59.", { ns: 'legacy', keySeparator: false }) + " "}</p>
@@ -1271,93 +1202,32 @@ const DeliveriesPage = () => {
                 >
                     <p className="text-gray-700">{i18n.t("Bạn có chắc muốn xóa đơn hàng? Hành động này sẽ xóa toàn bộ món và đơn hàng hiện tại.", { ns: 'legacy', keySeparator: false }) + " "}</p>
                 </Modal>
-
-                {/* Points Modal: Insufficient */}
-                {pointsModalType === 'insufficient' && (
-                    <div className="fixed inset-0 z-[9999] flex items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
-                        <div className="bg-white rounded-lg w-full max-w-md p-6 relative">
-                            <button
-                                onClick={() => setPointsModalType(null)}
-                                className="absolute top-4 right-4 text-gray-500 hover:text-gray-700"
-                            >
-                                <i className="fas fa-times text-xl"></i>
-                            </button>
-                            <h3 className="text-xl font-bold text-red-600 mb-4 text-center">{i18n.t("Không đủ điểm", { ns: 'legacy', keySeparator: false })}</h3>
-                            <p className="text-gray-700 text-center mb-6">{i18n.t("Bạn không có đủ điểm để thanh toán hóa đơn này.", { ns: 'legacy', keySeparator: false }) + " "}<br />{i18n.t("Hiện bạn đang có", { ns: 'legacy', keySeparator: false }) + " "}<strong className="text-red-600">{currentPoints}</strong>{" " + i18n.t("điểm.", { ns: 'legacy', keySeparator: false }) + " "}</p>
-                            <button
-                                onClick={() => setPointsModalType(null)}
-                                className="w-full bg-red-600 text-white font-bold py-2 rounded hover:bg-red-700"
-                            >
-                                Ok
-                            </button>
-                        </div>
-                    </div>
-                )}
-
-                {/* Points Modal: Confirm */}
-                {pointsModalType === 'confirm' && (
-                    <div className="fixed inset-0 z-[9998] flex items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
-                        <div className="bg-white rounded-lg w-full max-w-md p-6 relative">
-                            <button
-                                onClick={() => setPointsModalType(null)}
-                                className="absolute top-4 right-4 text-gray-500 hover:text-gray-700"
-                            >
-                                <i className="fas fa-times text-xl"></i>
-                            </button>
-                            <h3 className="text-xl font-bold text-gray-800 mb-4 text-center">{i18n.t("Xác nhận thanh toán", { ns: 'legacy', keySeparator: false })}</h3>
-                            <p className="text-gray-700 text-center mb-4">{i18n.t("Bạn có chắc muốn dùng điểm để thanh toán hóa đơn này?", { ns: 'legacy', keySeparator: false }) + " "}<br />{i18n.t("Hiện bạn đang có", { ns: 'legacy', keySeparator: false }) + " "}<strong className="text-red-600">{currentPoints}</strong>{" " + i18n.t("điểm.", { ns: 'legacy', keySeparator: false }) + " "}</p>
-                            {checkMembershipDowngrade() && (
-                                <p className="text-yellow-700 bg-yellow-50 border border-yellow-200 p-2 rounded text-sm text-center mb-4">{i18n.t("⚠️ Thanh toán hóa đơn này có thể khiến bạn bị hạ bậc thành viên.", { ns: 'legacy', keySeparator: false }) + " "}</p>
-                            )}
-                            <div className="flex gap-4">
-                                <button
-                                    onClick={() => setPointsModalType(null)}
-                                    className="flex-1 bg-gray-200 text-gray-800 border border-gray-400 font-bold py-2 rounded hover:bg-gray-300"
-                                >{i18n.t("Hủy", { ns: 'legacy', keySeparator: false }) + " "}</button>
-                                <button
-                                    onClick={handleConfirmPointsPayment}
-                                    className="flex-1 bg-red-600 text-white font-bold py-2 rounded hover:bg-red-700"
-                                >{i18n.t("Xác nhận", { ns: 'legacy', keySeparator: false }) + " "}</button>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {/* Cancel Order Modal */}
                 {cancelModalOpen && (
                     <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
                         <div className="bg-white rounded-lg w-full max-w-md max-h-[90dvh] overflow-y-auto">
-                            <div className="bg-red-600 text-white font-bold text-lg text-center py-3">{i18n.t("Hủy đơn hàng", { ns: 'legacy', keySeparator: false }) + " "}</div>
+                            <div className="bg-red-600 text-white font-bold text-lg text-center py-3">{i18n.t("Hủy đơn hàng", { ns: 'legacy', keySeparator: false })}</div>
                             <div className="p-6">
                                 <p className="text-gray-700 text-center mb-3">{i18n.t("Bạn có chắc muốn hủy đơn hàng", { ns: 'legacy', keySeparator: false }) + " "}{cancelingBill?.order_stt || cancelingBill?.order_id}{" " + i18n.t("không?", { ns: 'legacy', keySeparator: false }) + " "}</p>
-                                <p className="text-sm text-center mb-6 bg-yellow-50 border border-yellow-200 text-yellow-800 rounded p-3">{i18n.t("Việc hủy sẽ tiêu hao", { ns: 'legacy', keySeparator: false }) + " "}<strong>{i18n.t("1 lượt hủy đơn", { ns: 'legacy', keySeparator: false })}</strong>{" " + i18n.t("trong tuần (hiện còn", { ns: 'legacy', keySeparator: false }) + " "}<strong>{cancelAttemptsLeft}</strong>{" " + i18n.t("lượt). Lượt chỉ bị trừ khi đơn đã được hủy và hoàn tiền/điểm xong.", { ns: 'legacy', keySeparator: false }) + " "}</p>
+                                <p className="mb-4 rounded border border-amber-200 bg-amber-50 p-3 text-center text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">{i18n.t('refunds.cancelQuotaNote', { count: cancelAttemptsLeft })}</p>
+                                <label className="mb-5 block text-sm font-medium">{i18n.t('refunds.reason')}<textarea value={refundRequestReason} onChange={(event) => setRefundRequestReason(event.target.value)} maxLength={500} rows={3} className="mt-1 min-h-20 w-full rounded border border-gray-300 bg-white p-3 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" /></label>
                                 <div className="flex gap-4">
                                     <button
                                         onClick={() => {
                                             setCancelModalOpen(false);
                                             setCancelingBill(null);
+                                            setRefundRequestReason('');
                                         }}
                                         className="flex-1 bg-white border border-gray-300 text-gray-800 font-bold py-2 rounded hover:bg-gray-100"
                                     >{i18n.t("Đóng", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                     <button
                                         onClick={confirmCancelOrder}
-                                        className="flex-1 bg-red-600 text-white font-bold py-2 rounded hover:bg-red-700"
+                                        className="flex-1 bg-red-600 text-white font-bold py-2 rounded hover:bg-red-700 disabled:opacity-50"
                                     >{i18n.t("Xác nhận", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                 </div>
                             </div>
                         </div>
                     </div>
                 )}
-
-                {/* Lỗi thanh toán bằng điểm: modal có nút Đóng, không tự ẩn */}
-                <Modal
-                    isOpen={!!pointsErrorMessage}
-                    title={i18n.t("Lỗi thanh toán bằng điểm", { ns: 'legacy', keySeparator: false })}
-                    onClose={() => setPointsErrorMessage(null)}
-                    cancelText="Đóng"
-                >
-                    <p className="text-gray-700">{pointsErrorMessage}</p>
-                </Modal>
 
                 {/* Chỉnh sửa đơn ship đã thanh toán */}
                 <EditDeliveryModal
@@ -1443,7 +1313,7 @@ const DeliveriesPage = () => {
                                 <div className="grid md:grid-cols-3 gap-4 mb-4">
                                     <div>
                                         <p className="text-sm text-gray-600">{i18n.t("Địa chỉ", { ns: 'legacy', keySeparator: false })}</p>
-                                        <p className="font-semibold">{bill.delivery?.address || '—'}</p>
+                                        <p className="font-semibold">{bill.delivery?.address || bill.booking_delivery_transfer?.address || '—'}</p>
                                     </div>
                                     <div>
                                         <p className="text-sm text-gray-600">{i18n.t("Ngày đặt", { ns: 'legacy', keySeparator: false })}</p>
@@ -1452,15 +1322,15 @@ const DeliveriesPage = () => {
                                     <div>
                                         <p className="text-sm text-gray-600">{i18n.t("Phương thức thanh toán", { ns: 'legacy', keySeparator: false })}</p>
                                         <p className="font-bold text-red-600">
-                                            {bill.payment_method === 'Points' ? i18n.t("Điểm", { ns: 'legacy', keySeparator: false }) : bill.payment_method === 'vnpay' ? 'VNPay' : (bill.payment_method || '—')}
+                                            {bill.payment_method === 'vnpay' ? 'VNPay' : '—'}
                                         </p>
                                     </div>
                                     <div>
                                         <p className="text-sm text-gray-600">{i18n.t("Bắt đầu giao (dự kiến)", { ns: 'legacy', keySeparator: false })}</p>
                                         <p className="font-semibold">
                                             {formatExpectedDateTime(
-                                                bill.delivery?.delivery_started_at || bill.delivery?.automatic_start_at
-                                                    ? new Date(bill.delivery.delivery_started_at || bill.delivery.automatic_start_at)
+                                                bill.delivery?.delivery_started_at || bill.booking_delivery_transfer?.estimated_delivery_start_at || bill.delivery?.automatic_start_at
+                                                    ? new Date(bill.delivery?.delivery_started_at || bill.booking_delivery_transfer?.estimated_delivery_start_at || bill.delivery?.automatic_start_at)
                                                     : null
                                             )}
                                         </p>
@@ -1468,9 +1338,13 @@ const DeliveriesPage = () => {
                                     <div>
                                         <p className="text-sm text-gray-600">{i18n.t("Hàng tới (dự kiến)", { ns: 'legacy', keySeparator: false })}</p>
                                         <p className="font-semibold">
-                                            {formatExpectedDateTime(getExpectedDeliveryArrival(bill.delivery))}
+                                            {formatExpectedDateTime(getExpectedDeliveryArrival(bill.delivery) || bill.booking_delivery_transfer?.estimated_arrival_at)}
                                         </p>
                                     </div>
+                                    {bill.delivery?.preparation_started_at && <div>
+                                        <p className="text-sm text-gray-600">{i18n.t('orders.actualCookingStarted')}</p>
+                                        <p className="font-semibold">{formatExpectedDateTime(new Date(bill.delivery.preparation_started_at))}</p>
+                                    </div>}
                                 </div>
 
                                 {/* Chi tiết thanh toán */}
@@ -1486,19 +1360,7 @@ const DeliveriesPage = () => {
                                                 <span className="font-semibold">{Number(bill.sale_off_percentage)}%</span>
                                             </div>
                                         )}
-                                        {bill.payment_method === 'Points' ? (
-                                            <>
-                                                <div className="flex justify-between text-green-700">
-                                                    <span>{i18n.t("Đã thanh toán bằng điểm", { ns: 'legacy', keySeparator: false })}</span>
-                                                    <span className="font-semibold">
-                                                        -{Math.floor(Number(bill.sale_off_total_price ?? bill.subtotal_price) / 100).toLocaleString('vi-VN')}{" " + i18n.t("điểm", { ns: 'legacy', keySeparator: false }) + " "}</span>
-                                                </div>
-                                                <div className="flex justify-between font-bold text-gray-800">
-                                                    <span>{i18n.t("Số tiền cần trả:", { ns: 'legacy', keySeparator: false })}</span>
-                                                    <span className="text-red-600">{formatCurrency(Number(bill.total_price || 0))}</span>
-                                                </div>
-                                            </>
-                                        ) : bill.payment_method === 'vnpay' ? (
+                                        {bill.payment_method === 'vnpay' ? (
                                             <div className="flex justify-between font-bold text-gray-800">
                                                 <span>{i18n.t("Số tiền đã trả:", { ns: 'legacy', keySeparator: false })}</span>
                                                 <span className="text-red-600">{formatCurrency(Number(bill.sale_off_total_price ?? bill.total_price ?? 0))}</span>
@@ -1514,13 +1376,15 @@ const DeliveriesPage = () => {
 
                                 <div className="mt-4 flex flex-wrap justify-between items-center gap-4">
                                     <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
-                                        <Badge variant={getStatusColor(bill)}>
-                                            {getStatusLabel(bill)}
+                                        <Badge variant={bill.delivery ? getStatusColor(bill) : 'warning'}>
+                                            {bill.delivery ? getStatusLabel(bill) : i18n.t('orders.status.booking.awaiting_review')}
                                         </Badge>
                                         {bill.delivery?.delivery_status === 'shipping' && bill.delivery?.estimated_completion_at && (
                                             <CountdownTimer targetTime={bill.delivery.estimated_completion_at} />
                                         )}
                                     </div>
+
+                                    {bill.delivery?.delivery_status === 'awaiting_customer' && <button type="button" disabled={confirmingDeliveryId !== null} onClick={() => confirmReceivedDelivery(bill.delivery.delivery_id)} className="min-h-11 rounded bg-green-700 px-4 py-2 font-semibold text-white hover:bg-green-800 disabled:opacity-50">{i18n.t('orders.confirmDeliveryReceived')}</button>}
 
                                     {bill.delivery?.delivery_status === 'shipping' && bill.delivery?.delivery_started_at && bill.delivery?.estimated_completion_at && (
                                         <div className="flex-1 min-w-[12rem]">
@@ -1531,7 +1395,7 @@ const DeliveriesPage = () => {
                                         </div>
                                     )}
 
-                                    {(bill.delivery?.delivery_status === 'waiting_payment' || bill.delivery?.delivery_status === 'scheduled') && (
+                                    {(bill.delivery?.delivery_status === 'waiting_payment' || bill.delivery?.delivery_status === 'scheduled' || bill.delivery?.delivery_status === 'awaiting_review' || bill.delivery?.D_payment_status === 'refund_pending') && (
                                         <div className="flex gap-2 flex-shrink-0">
                                             {canEditDelivery(bill) && (
                                                 <button
@@ -1540,11 +1404,11 @@ const DeliveriesPage = () => {
                                                     className="px-4 py-2 bg-white border border-red-600 text-red-600 rounded font-bold text-sm hover:bg-red-600 hover:text-white transition disabled:opacity-50 disabled:cursor-not-allowed"
                                                 >{i18n.t("Chỉnh sửa thông tin", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                             )}
-                                            <button
+                                            {canCancelDelivery(bill) && <button
                                                 onClick={() => handleCancelClick(bill)}
                                                 disabled={checkingCancel || checkingModify}
                                                 className="px-4 py-2 bg-red-600 text-white rounded font-bold text-sm hover:bg-red-700 transition disabled:opacity-50 disabled:cursor-not-allowed"
-                                            >{i18n.t("Hủy đơn hàng", { ns: 'legacy', keySeparator: false }) + " "}</button>
+                                            >{i18n.t(bill.delivery?.D_payment_status === 'refund_pending' ? 'Yêu cầu hoàn tiền' : "Hủy đơn hàng", { ns: 'legacy', keySeparator: false }) + " "}</button>}
                                         </div>
                                     )}
                                 </div>

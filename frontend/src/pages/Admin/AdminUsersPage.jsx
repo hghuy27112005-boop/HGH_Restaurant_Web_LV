@@ -1,26 +1,11 @@
 import i18n from '../../i18n.js';
 import React, { useState, useEffect, useCallback } from 'react';
 import { adminAPI } from '../../services/api';
+import axiosInstance from '../../services/api';
 import { TableLoading, Button, Modal } from '../../components/Shared';
 import { AdminPageShell, StatGrid, StatCard } from '../../components/AdminUI';
 // Các hàm xuất Excel dùng chung, import từ orderTools (nằm trong thư mục Orders)
 import { EXPORT_LIMIT, fetchAllRows, downloadXlsx, Pagination } from './Orders/orderTools';
-
-const MEMBERSHIP_LABELS = {
-    bronze: 'Bronze',
-    silver: 'Silver',
-    gold: 'Gold',
-    platinum: 'Platinum',
-    diamond: 'Diamond',
-};
-
-const MEMBERSHIP_STYLE = {
-    bronze: { tone: 'orange', badge: 'bg-orange-100 text-orange-700' },
-    silver: { tone: 'gray', badge: 'bg-gray-200 text-gray-700' },
-    gold: { tone: 'yellow', badge: 'bg-yellow-100 text-yellow-700' },
-    platinum: { tone: 'blue', badge: 'bg-blue-100 text-blue-700' },
-    diamond: { tone: 'purple', badge: 'bg-purple-100 text-purple-700' },
-};
 
 const UNIT_OPTIONS = [
     { id: 'day', get label() { return i18n.t("Ngày", { ns: 'legacy', keySeparator: false }); } },
@@ -52,7 +37,6 @@ const AdminUsersPage = () => {
 
     const [searchInput, setSearchInput] = useState('');
     const [appliedSearch, setAppliedSearch] = useState('');
-    const [membership, setMembership] = useState('');
     const [status, setStatus] = useState('');
 
     // Khóa / mở khóa
@@ -64,6 +48,10 @@ const AdminUsersPage = () => {
     const [exporting, setExporting] = useState(false);
     const [total, setTotal] = useState(0); // tổng số người khớp bộ lọc, dùng kiểm tra giới hạn xuất
     const [mailState, setMailState] = useState(null); // { status: 'sending' | 'done' | 'error', message }
+    const [permissionTarget, setPermissionTarget] = useState(null);
+    const [permissionDraft, setPermissionDraft] = useState([]);
+    const [orderPermissionTarget, setOrderPermissionTarget] = useState(null);
+    const [orderPermissionDraft, setOrderPermissionDraft] = useState([]);
 
     const fetchStats = useCallback(async () => {
         try {
@@ -79,7 +67,6 @@ const AdminUsersPage = () => {
             setLoading(true);
             const params = { page };
             if (appliedSearch) params.search = appliedSearch;
-            if (membership) params.membership = membership;
             if (status) params.status = status;
 
             const response = await adminAPI.users.getAll(params);
@@ -95,7 +82,7 @@ const AdminUsersPage = () => {
         } finally {
             setLoading(false);
         }
-    }, [appliedSearch, membership, status]);
+    }, [appliedSearch, status]);
 
     // Đổi bất kỳ bộ lọc nào thì quay về trang 1
     useEffect(() => {
@@ -126,7 +113,6 @@ const AdminUsersPage = () => {
             const rows = await fetchAllRows((p, per) => {
                 const params = { page: p, per_page: per };
                 if (appliedSearch) params.search = appliedSearch;
-                if (membership) params.membership = membership;
                 if (status) params.status = status;
                 return adminAPI.users.getAll(params);
             });
@@ -134,19 +120,19 @@ const AdminUsersPage = () => {
                 document.documentElement.lang === 'en' ? 'user-list.xlsx' : 'danh-sach-nguoi-dung.xlsx',
                 i18n.t('Người dùng', { ns: 'legacy', keySeparator: false }),
                 [
-                    { header: 'STT', width: 8, type: 'number' },
-                    { header: i18n.t('Tên người dùng', { ns: 'legacy', keySeparator: false }), width: 22, type: 'text' },
-                    { header: i18n.t('SĐT', { ns: 'legacy', keySeparator: false }), width: 15, type: 'text' },
-                    { header: 'Gmail', width: 32, type: 'text' },
-                    { header: i18n.t('Bậc thành viên', { ns: 'legacy', keySeparator: false }), width: 16, type: 'text' },
+                    { header: 'STT', width: 7, type: 'number' },
+                    { header: i18n.t('ID người dùng', { ns: 'legacy', keySeparator: false }), width: 10, type: 'number' },
+                    { header: i18n.t('Tên người dùng', { ns: 'legacy', keySeparator: false }), width: 20, type: 'text' },
+                    { header: i18n.t('SĐT', { ns: 'legacy', keySeparator: false }), width: 13, type: 'text' },
+                    { header: 'Gmail', width: 29, type: 'text' },
                     { header: i18n.t('Trạng thái', { ns: 'legacy', keySeparator: false }), width: 32, type: 'text' },
                 ],
                 rows.map((u) => [
                     u.stt,
+                    u.user_id,
                     u.username,
                     u.tele_number,
                     u.email,
-                    MEMBERSHIP_LABELS[u.membership] || u.membership,
                     u.is_locked
                         ? `${i18n.t('Bị khóa đến', { ns: 'legacy', keySeparator: false })} ${formatDateTime(u.locked_until)}`
                         : i18n.t('Hoạt động', { ns: 'legacy', keySeparator: false }),
@@ -163,6 +149,43 @@ const AdminUsersPage = () => {
         setLockTarget(user);
         setLockAmount('');
         setLockUnit('day');
+    };
+
+    const stockPermissionOptions = [
+        ['view', i18n.t('adminStockPermissions.view')],
+        ['approve_ingredients', i18n.t('adminStockPermissions.approve')],
+        ['receive', i18n.t('adminStockPermissions.receive')],
+        ['issue', i18n.t('adminStockPermissions.issue')],
+        ['count', i18n.t('adminStockPermissions.count')],
+    ];
+    const saveStockPermissions = async () => {
+        if (!permissionTarget || busy) return;
+        try {
+            setBusy(true);
+            await axiosInstance.put(`/admin/stocks/staff/${permissionTarget.user_id}/permissions`, { permissions: permissionDraft });
+            setUsers(current => current.map(user => user.user_id === permissionTarget.user_id ? { ...user, stock_permissions: permissionDraft } : user));
+            setSuccess(i18n.t('adminStockPermissions.saved'));
+            setPermissionTarget(null);
+        } catch (error) {
+            setErrorMessage(error.response?.data?.message || i18n.t('adminStockPermissions.failed'));
+        } finally { setBusy(false); }
+    };
+    const orderTaskPermissionOptions = [
+        ['kitchen', i18n.t('Quyền bếp', { ns: 'legacy', keySeparator: false })],
+        ['dispatch', i18n.t('Điều phối đơn', { ns: 'legacy', keySeparator: false })],
+        ['courier', i18n.t('Người giao hàng', { ns: 'legacy', keySeparator: false })],
+    ];
+    const saveOrderTaskPermissions = async () => {
+        if (!orderPermissionTarget || busy) return;
+        try {
+            setBusy(true);
+            await adminAPI.users.updateOrderTaskPermissions(orderPermissionTarget.user_id, orderPermissionDraft);
+            setUsers(current => current.map(user => user.user_id === orderPermissionTarget.user_id ? { ...user, order_task_permissions: orderPermissionDraft } : user));
+            setSuccess(i18n.t('Đã lưu quyền tác vụ.', { ns: 'legacy', keySeparator: false }));
+            setOrderPermissionTarget(null);
+        } catch (error) {
+            setErrorMessage(error.response?.data?.message || i18n.t('Không lưu được quyền tác vụ.', { ns: 'legacy', keySeparator: false }));
+        } finally { setBusy(false); }
     };
 
     // Chạy sau khi khóa/mở khóa xong: hiện modal riêng "Đang gửi mail" rồi báo kết quả
@@ -241,15 +264,6 @@ const AdminUsersPage = () => {
             <StatGrid>
                 <StatCard label="Tổng người dùng" value={stats.total} icon="fa-users" tone="red" />
                 <StatCard label="Đang bị khóa" value={stats.locked} icon="fa-lock" tone="gray" />
-                {Object.entries(MEMBERSHIP_LABELS).map(([key, label]) => (
-                    <StatCard
-                        key={key}
-                        label={label}
-                        value={stats[key]}
-                        icon="fa-medal"
-                        tone={MEMBERSHIP_STYLE[key].tone}
-                    />
-                ))}
             </StatGrid>
 
             {/* Thanh công cụ */}
@@ -268,16 +282,6 @@ const AdminUsersPage = () => {
                     </div>
                     <button onClick={applySearch} className="px-4 py-2 rounded bg-red-600 text-white font-semibold hover:bg-red-700">{i18n.t("Tìm", { ns: 'legacy', keySeparator: false }) + " "}</button>
                 </div>
-                <select
-                    value={membership}
-                    onChange={(e) => setMembership(e.target.value)}
-                    className="border border-gray-300 rounded px-3 py-2 text-sm bg-white focus:outline-none focus:border-red-600"
-                >
-                    <option value="">{i18n.t("Tất cả bậc", { ns: 'legacy', keySeparator: false })}</option>
-                    {Object.entries(MEMBERSHIP_LABELS).map(([key, label]) => (
-                        <option key={key} value={key}>{label}</option>
-                    ))}
-                </select>
                 <select
                     value={status}
                     onChange={(e) => setStatus(e.target.value)}
@@ -299,16 +303,16 @@ const AdminUsersPage = () => {
             {/* Bảng + phân trang */}
             <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
                 <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
+                    <table className="w-full min-w-[800px] table-fixed text-sm">
                         <thead>
                             <tr className="bg-red-600 text-white">
-                                <th className="px-4 py-2.5 text-left w-16">STT</th>
-                                <th className="px-4 py-2.5 text-left">{i18n.t("Tên người dùng", { ns: 'legacy', keySeparator: false })}</th>
-                                <th className="px-4 py-2.5 text-left">{i18n.t("SĐT", { ns: 'legacy', keySeparator: false })}</th>
-                                <th className="px-4 py-2.5 text-left">Gmail</th>
-                                <th className="px-4 py-2.5 text-left">{i18n.t("Bậc thành viên", { ns: 'legacy', keySeparator: false })}</th>
-                                <th className="px-4 py-2.5 text-left">{i18n.t("Trạng thái", { ns: 'legacy', keySeparator: false })}</th>
-                                <th className="px-4 py-2.5 text-left">{i18n.t("Thao tác", { ns: 'legacy', keySeparator: false })}</th>
+                                <th className="w-[5%] px-3 py-2.5 text-left">STT</th>
+                                <th className="w-[8%] px-3 py-2.5 text-left">{i18n.t("ID người dùng", { ns: 'legacy', keySeparator: false })}</th>
+                                <th className="w-[15%] px-3 py-2.5 text-left">{i18n.t("Tên người dùng", { ns: 'legacy', keySeparator: false })}</th>
+                                <th className="w-[11%] px-3 py-2.5 text-left">{i18n.t("SĐT", { ns: 'legacy', keySeparator: false })}</th>
+                                <th className="w-[19%] px-3 py-2.5 text-left">Gmail</th>
+                                <th className="w-[19%] px-3 py-2.5 text-left">{i18n.t("Trạng thái", { ns: 'legacy', keySeparator: false })}</th>
+                                <th className="w-[10%] px-3 py-2.5 text-left">{i18n.t("Thao tác", { ns: 'legacy', keySeparator: false })}</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -323,16 +327,13 @@ const AdminUsersPage = () => {
                             ) : (
                                 users.map((user) => (
                                     <tr key={user.user_id} className="border-b last:border-b-0 hover:bg-gray-50">
-                                        <td className="px-4 py-1.5 text-gray-500">{user.stt}</td>
-                                        <td className="px-4 py-1.5 font-semibold">{user.username}</td>
-                                        <td className="px-4 py-1.5 text-gray-600">{user.tele_number || '—'}</td>
-                                        <td className="px-4 py-1.5 text-gray-600">{user.email}</td>
-                                        <td className="px-4 py-1.5">
-                                            <span className={`inline-block px-2 py-0.5 text-xs font-semibold rounded ${MEMBERSHIP_STYLE[user.membership]?.badge || 'bg-gray-100 text-gray-700'}`}>
-                                                {MEMBERSHIP_LABELS[user.membership] || user.membership}
-                                            </span>
-                                        </td>
-                                        <td className="px-4 py-1.5">
+                                        <td className="px-3 py-1.5 text-gray-500">{user.stt}</td>
+                                        <td className="px-3 py-1.5 font-mono text-xs tabular-nums">{user.user_id}</td>
+                                        <td className="break-words px-3 py-1.5 font-semibold">{user.username}</td>
+                                        <td className="break-words px-3 py-1.5 text-gray-600">{user.tele_number || '—'}</td>
+                                        <td className="break-all px-3 py-1.5 text-gray-600">{user.email}</td>
+                                        <td className="px-3 py-1.5">
+                                            {user.role === 'staff' && <><button onClick={() => { setPermissionTarget(user); setPermissionDraft(user.stock_permissions || []); }} className="mb-1 mr-1 min-h-9 rounded border border-blue-600 px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50">{i18n.t('adminStockPermissions.button')}</button><button onClick={() => { setOrderPermissionTarget(user); setOrderPermissionDraft(user.order_task_permissions || ['kitchen']); }} className="mb-1 mr-1 min-h-9 rounded border border-purple-600 px-2 py-1 text-xs font-semibold text-purple-700 hover:bg-purple-50">{i18n.t('Quyền tác vụ đơn', { ns: 'legacy', keySeparator: false })}</button></>}
                                             {user.is_locked ? (
                                                 <span className="inline-block px-2 py-0.5 text-xs font-semibold rounded bg-red-100 text-red-700">{i18n.t("Bị khóa đến", { ns: 'legacy', keySeparator: false }) + " "}{formatDateTime(user.locked_until)}
                                                 </span>
@@ -340,7 +341,7 @@ const AdminUsersPage = () => {
                                                 <span className="inline-block px-2 py-0.5 text-xs font-semibold rounded bg-green-100 text-green-700">{i18n.t("Hoạt động", { ns: 'legacy', keySeparator: false }) + " "}</span>
                                             )}
                                         </td>
-                                        <td className="px-4 py-1.5">
+                                        <td className="px-3 py-1.5">
                                             {user.is_locked ? (
                                                 <button
                                                     onClick={() => setUnlockTarget(user)}
@@ -396,6 +397,18 @@ const AdminUsersPage = () => {
                     </div>
                 </div>
                 <p className="mt-3 text-xs text-gray-500">{i18n.t("Tối đa 100 năm. Lý do hiển thị cho người dùng: vi phạm chính sách nội quy Nhà hàng.", { ns: 'legacy', keySeparator: false })}</p>
+            </Modal>
+
+            {/* Modal mở khóa */}
+            <Modal isOpen={!!permissionTarget} title={i18n.t('adminStockPermissions.title')} onClose={() => !busy && setPermissionTarget(null)} onConfirm={saveStockPermissions} confirmText={busy ? i18n.t('Đang xử lý...', { ns: 'legacy', keySeparator: false }) : i18n.t('adminStockPermissions.save')} cancelText={i18n.t('Hủy', { ns: 'legacy', keySeparator: false })}>
+                <p className="mb-3 text-sm text-gray-600">{permissionTarget?.username}</p>
+                <div className="space-y-2">{stockPermissionOptions.map(([permission, label]) => <label key={permission} className="flex min-h-11 items-center gap-3 rounded border border-gray-200 px-3 py-2 text-sm text-gray-800"><input type="checkbox" checked={permissionDraft.includes(permission)} onChange={event => setPermissionDraft(current => event.target.checked ? [...current, permission] : current.filter(item => item !== permission))} />{label}</label>)}</div>
+            </Modal>
+
+            <Modal isOpen={!!orderPermissionTarget} title={i18n.t('Quyền tác vụ đơn', { ns: 'legacy', keySeparator: false })} onClose={() => !busy && setOrderPermissionTarget(null)} onConfirm={saveOrderTaskPermissions} confirmText={busy ? i18n.t('Đang xử lý...', { ns: 'legacy', keySeparator: false }) : i18n.t('Lưu quyền', { ns: 'legacy', keySeparator: false })} cancelText={i18n.t('Hủy', { ns: 'legacy', keySeparator: false })}>
+                <p className="mb-3 text-sm text-gray-600">{orderPermissionTarget?.username}</p>
+                <div className="space-y-2">{orderTaskPermissionOptions.map(([permission, label]) => <label key={permission} className="flex min-h-11 items-center gap-3 rounded border border-gray-200 px-3 py-2 text-sm text-gray-800"><input type="checkbox" checked={orderPermissionDraft.includes(permission)} onChange={event => setOrderPermissionDraft(current => event.target.checked ? [...current, permission] : current.filter(item => item !== permission))} />{label}</label>)}</div>
+                <p className="mt-3 text-xs text-gray-500">{i18n.t('Admin luôn có đầy đủ quyền; staff cũ mặc định có quyền bếp cho đến khi admin lưu cấu hình riêng.', { ns: 'legacy', keySeparator: false })}</p>
             </Modal>
 
             {/* Modal mở khóa */}

@@ -103,17 +103,6 @@ class BilingualRecipeIngredientSeeder extends Seeder
         30 => ['hẹ', 'giá đỗ', 'hành phi', 'ngò rí'],
     ];
 
-    private const EXTRA_TOPPINGS = [
-        ['Trứng bắc thảo', 'Century egg'],
-        ['Óc heo', 'Pig brain'],
-        ['Chả cá', 'Fish cake'],
-        ['Thanh cua', 'Crab stick'],
-        ['Quẩy giòn', 'Crispy fried dough sticks'],
-        ['Bánh mì nướng bơ', 'Garlic butter bread'],
-        ['Phô mai lát', 'Cheese slices'],
-        ['Nấm kim chi', 'Enoki mushroom'],
-    ];
-
     public function run(): void
     {
         $dishRows = Dish::query()->orderBy('dish_id')->get();
@@ -150,6 +139,9 @@ class BilingualRecipeIngredientSeeder extends Seeder
                 if (!$ingredient->ingredient_name_vi) {
                     $ingredient->ingredient_name_vi = $nameVi;
                 }
+                if (!$ingredient->ingredient_name) {
+                    $ingredient->ingredient_name = $nameEn;
+                }
                 $ingredient->aliases = array_values(array_unique([
                     ...($ingredient->aliases ?? []),
                     $nameVi,
@@ -168,32 +160,6 @@ class BilingualRecipeIngredientSeeder extends Seeder
                     ]
                 );
             }
-        }
-
-        foreach (self::EXTRA_TOPPINGS as [$nameVi, $nameEn]) {
-            $key = IngredientStock::keyFor($nameEn);
-            $ingredient = $this->findCatalogIngredient($catalog, $nameVi, $nameEn);
-            if (!$ingredient) {
-                $ingredient = Ingredient::firstOrCreate(
-                    ['ingredient_key' => $key],
-                    [
-                        'ingredient_name' => $nameEn,
-                        'ingredient_name_vi' => $nameVi,
-                        'ingredient_group' => 'topping',
-                        'aliases' => [$nameVi, $nameEn],
-                        'is_add_on' => true,
-                        'is_active' => true,
-                    ]
-                );
-                $catalog->push($ingredient);
-            }
-            $ingredient->aliases = array_values(array_unique([
-                ...($ingredient->aliases ?? []),
-                $nameVi,
-                $nameEn,
-            ]));
-            $ingredient->is_add_on = true;
-            $ingredient->save();
         }
 
         Ingredient::query()

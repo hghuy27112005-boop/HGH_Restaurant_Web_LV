@@ -19,6 +19,12 @@ return new class extends Migration
             $table->boolean('is_active')->default(true)->index();
             $table->string('quantity_category', 24)->default('fixed')->index();
             $table->string('quantity_unit', 12)->nullable();
+            $table->string('stock_kind', 12)->nullable();
+            $table->string('approval_status', 16)->default('pending')->index();
+            $table->string('purchase_unit', 32)->nullable();
+            $table->decimal('purchase_to_stock_factor', 14, 4)->nullable();
+            $table->string('preparation_basis', 24)->nullable();
+            $table->decimal('yield_percent', 6, 3)->nullable();
             $table->decimal('cost_per_unit', 12, 4)->nullable();
             $table->decimal('quantity_step', 10, 2)->nullable();
             $table->timestamps();

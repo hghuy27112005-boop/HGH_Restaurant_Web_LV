@@ -13,7 +13,7 @@ return new class extends Migration
             $table->foreignId('user_id')->constrained('users', 'user_id')->cascadeOnDelete();
             $table->string('type', 64);
             $table->boolean('in_app_enabled')->default(true);
-            $table->boolean('email_enabled')->default(true);
+            $table->boolean('email_enabled')->default(false);
             $table->timestamps();
             $table->unique(['user_id', 'type']);
         });

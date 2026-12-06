@@ -21,6 +21,7 @@ class Order extends Model
         'order_stt',
         'user_id',
         'order_type',
+        'guest_count', 'seating_together',
         'subtotal_price',
         'pending_sale_off_percentage',
         'created_at',
@@ -28,6 +29,7 @@ class Order extends Model
     ];
 
     protected $casts = [
+        'guest_count' => 'integer', 'seating_together' => 'boolean',
         'subtotal_price' => 'decimal:2',
         'pending_sale_off_percentage' => 'decimal:2',
         'created_at' => 'datetime',
@@ -69,6 +71,11 @@ class Order extends Model
     public function delivery()
     {
         return $this->hasOne(Delivery::class, 'order_id', 'order_id');
+    }
+
+    public function bookingDeliveryTransfer()
+    {
+        return $this->hasOne(BookingDeliveryTransfer::class, 'order_id', 'order_id');
     }
 
     public function items()

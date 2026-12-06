@@ -8,7 +8,7 @@ use Illuminate\Http\Request;
 class SaleOffEventController extends Controller
 {
     /**
-     * Danh sách sale off events (public).
+     * Danh sách sự kiện dành cho khách đã đăng nhập.
      */
     public function index(Request $request)
     {
@@ -22,7 +22,7 @@ class SaleOffEventController extends Controller
 
         return response()->json([
             'data' => $query->orderByDesc('start_time')->get(),
-        ]);
+        ])->header('Cache-Control', 'private, no-store, max-age=0');
     }
 
     /**
@@ -32,7 +32,7 @@ class SaleOffEventController extends Controller
     {
         return response()->json([
             'data' => $saleOffEvent,
-        ]);
+        ])->header('Cache-Control', 'private, no-store, max-age=0');
     }
 
 }

@@ -14,6 +14,8 @@ return new class extends Migration
             $table->string('order_stt', 3)->nullable();
             $table->foreignId('user_id')->constrained('users', 'user_id')->onDelete('cascade');
             $table->enum('order_type', ['booking_table', 'delivery']);
+            $table->unsignedSmallInteger('guest_count')->nullable();
+            $table->boolean('seating_together')->default(false);
             $table->decimal('subtotal_price', 12, 2)->default(0);
             $table->decimal('pending_sale_off_percentage', 5, 2)->nullable();
             $table->timestamp('stock_deducted_at')->nullable();

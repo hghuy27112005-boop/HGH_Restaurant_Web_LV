@@ -4,7 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\Bill;
 use App\Models\Order;
-use App\Models\Points;
+use App\Models\RefundRequest;
+use App\Models\BookingTable;
+use App\Models\OrderWorkflowEvent;
+use App\Models\User;
+use App\Models\UserNotification;
 use App\Services\OrderCodeGenerator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -25,19 +29,46 @@ class VnpayController extends Controller
         $order = Order::with('user')->where('order_id', $orderId)->first();
 
         if (!$order) {
-            return response()->json(['message' => 'Order not found'], 404);
+            return response()->json(['message' => \App\Support\PreferredLanguage::fromRequest($request) === 'en' ? 'Order not found.' : 'Không tìm thấy đơn hàng.'], 404);
         }
 
         if ($order->user_id !== $request->user()->user_id) {
-            return response()->json(['message' => 'Unauthorized'], 403);
+            return response()->json(['message' => \App\Support\PreferredLanguage::fromRequest($request) === 'en' ? 'You are not authorized to access this order.' : 'Bạn không có quyền truy cập đơn hàng này.'], 403);
         }
 
-        // Đơn đặt bàn mà giờ đến đã cách hiện tại dưới 60 phút (khách để lâu mới thanh toán) thì chặn.
+        $existingBill = Bill::where('order_id', $orderId)->first();
+        if ($existingBill?->payment_confirmed_at) {
+            return response()->json([
+                'message' => \App\Support\PreferredLanguage::fromRequest($request) === 'en'
+                    ? 'This order has already been paid.'
+                    : 'Đơn hàng này đã được thanh toán.',
+                'code' => 'ORDER_ALREADY_PAID',
+            ], 409);
+        }
+        if ($existingBill && !in_array(strtolower((string) $existingBill->payment_method), ['', 'unpaid', 'vnpay'], true)) {
+            return response()->json([
+                'message' => \App\Support\PreferredLanguage::fromRequest($request) === 'en'
+                    ? 'This order uses an unsupported legacy payment method and cannot be charged again.'
+                    : 'Đơn hàng dùng phương thức thanh toán cũ không còn hỗ trợ và không thể thu tiền lần nữa.',
+                'code' => 'LEGACY_PAYMENT_METHOD',
+            ], 409);
+        }
+
+        app(\App\Services\SellableDishService::class)->assertOrderSellable(
+            $order, false, \App\Support\PreferredLanguage::fromRequest($request)
+        );
+
+        app(\App\Services\SeatingPlanner::class)->assertOrderSelection($order, \App\Support\PreferredLanguage::fromRequest($request));
+
+        // Recheck the estimate at checkout start in case the customer waited after creating the booking.
         if ($order->order_type === 'booking_table') {
             $bookingToPay = $order->booking;
-            if ($bookingToPay && $bookingToPay->startsAt()->lt(now()->addMinutes(\App\Models\BookingTable::LEAD_MINUTES))) {
+            $prepMinutes = $order->items()->exists() ? \App\Models\Delivery::preparationMinutesForOrder($order) : 0;
+            if ($bookingToPay && $bookingToPay->startsAt()->lt(\App\Models\Delivery::earliestBookingArrivalForDateAt(now(), $bookingToPay->booking_date->toDateString(), $prepMinutes))) {
                 return response()->json([
-                    'message' => 'Giờ đến đã quá gần (phải cách hiện tại ít nhất 60 phút), không thể thanh toán đơn này. Vui lòng quay lại đặt lại.',
+                    'message' => \App\Support\PreferredLanguage::fromRequest($request) === 'en'
+                        ? "The booking does not leave enough time for its estimated preparation ({$prepMinutes} minutes). Choose a later arrival time."
+                        : "Giờ đến chưa đủ thời gian chuẩn bị dự tính ({$prepMinutes} phút). Vui lòng chọn giờ muộn hơn.",
                 ], 422);
             }
         }
@@ -48,7 +79,9 @@ class VnpayController extends Controller
             $order->loadMissing('delivery');
             if ($order->delivery && $order->delivery->isPreferredTimeTooClose(now())) {
                 return response()->json([
-                    'message' => 'Thời điểm giao hàng mong muốn đã quá gần, không đủ thời gian chuẩn bị. Vui lòng quay lại chọn lại thời điểm.',
+                    'message' => \App\Support\PreferredLanguage::fromRequest($request) === 'en'
+                        ? 'The requested delivery time is too soon for preparation. Please choose a later time.'
+                        : 'Thời điểm giao hàng mong muốn đã quá gần, không đủ thời gian chuẩn bị. Vui lòng quay lại chọn lại thời điểm.',
                 ], 422);
             }
         }
@@ -84,7 +117,9 @@ class VnpayController extends Controller
         $amount = (int) round($finalAmount);
 
         if ($amount < 1000) {
-            return response()->json(['message' => 'Invalid order amount (amount < 1000 VND)'], 422);
+            return response()->json(['message' => \App\Support\PreferredLanguage::fromRequest($request) === 'en'
+                ? 'The order amount must be at least 1,000 VND.'
+                : 'Tổng tiền đơn hàng phải từ 1.000đ trở lên.'], 422);
         }
 
         $vnp_TmnCode    = config('vnpay.tmn_code');
@@ -146,201 +181,35 @@ class VnpayController extends Controller
         $vnpSecureHash = hash_hmac('sha512', $hashData, $vnp_HashSecret);
         $paymentUrl    = $vnp_Url . "?" . $query . 'vnp_SecureHash=' . $vnpSecureHash;
 
-        Log::info('VNPay createPaymentUrl (no Bill created yet)', [
-            'order_id'    => $orderId,
-            'amount'      => $amount,
-            'txn_ref'     => $vnp_TxnRef,
-            'secure_hash' => $vnpSecureHash,
-            'payment_url' => $paymentUrl,
+        Log::info('VNPay payment URL created', [
+            'order_id' => $orderId,
+            'amount' => $amount,
+            'txn_ref' => $vnp_TxnRef,
         ]);
 
         return response()->json(['payment_url' => $paymentUrl]);
     }
 
-    public function createRefundUrl(Request $request)
-    {
-        $request->validate([
-            'order_id' => 'required|exists:orders,order_id',
-        ]);
-
-        $orderId = $request->input('order_id');
-
-        $order = Order::with(['user', 'bill', 'booking', 'delivery'])->where('order_id', $orderId)->first();
-
-        if (!$order) {
-            return response()->json(['message' => 'Order not found'], 404);
-        }
-
-        if ($order->user_id !== $request->user()->user_id) {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
-
-        $bill = $order->bill;
-        if (!$bill || $bill->payment_method === 'unpaid' || $bill->payment_method === null) {
-            return response()->json(['message' => 'Đơn hàng chưa được thanh toán, không thể hủy/hoàn tiền.'], 400);
-        }
-
-        if ($order->order_type === 'booking_table') {
-            $booking = $order->booking;
-
-            if (!$booking || $booking->booking_status !== 'scheduled') {
-                return response()->json(['message' => 'Không thể hủy đơn hàng ở trạng thái này'], 400);
-            }
-
-            $bookingDateStr = $booking->booking_date instanceof \Carbon\Carbon
-                ? $booking->booking_date->format('Y-m-d')
-                : \Carbon\Carbon::parse($booking->booking_date)->format('Y-m-d');
-
-            $bookingDateTime = \Carbon\Carbon::parse($bookingDateStr . ' ' . $booking->start_time);
-            $deadline = $bookingDateTime->copy()->subHour();
-
-            if (now()->greaterThanOrEqualTo($deadline)) {
-                return response()->json(['message' => 'Đã quá thời hạn cho phép hủy đơn (phải hủy trước giờ đặt ít nhất 60 phút).'], 400);
-            }
-        } elseif ($order->order_type === 'delivery') {
-            $delivery = $order->delivery;
-
-            if (!$delivery || !in_array($delivery->delivery_status, ['waiting_payment', 'scheduled'])) {
-                return response()->json(['message' => 'Đơn hàng đang được chuẩn bị, không thể hủy'], 400);
-            }
-
-            // Job chuyển sang 'preparing' có thể chạy trễ nên kiểm tra giờ nấu thật.
-            if ($delivery->cooking_at !== null && $delivery->cooking_at->lte(now())) {
-                return response()->json(['message' => 'Đơn hàng đã tới giờ chuẩn bị, không thể hủy'], 400);
-            }
-        }
-
-        // Đơn VNPay: hủy sẽ thu hồi điểm đã nhận lúc thanh toán. Nếu khách đã tiêu
-        // số điểm đó (ví dụ trả đơn khác bằng điểm) thì không đủ để thu hồi -> chặn hủy,
-        // tránh âm điểm và tránh khách giữ đơn đã dùng điểm miễn phí.
-        if ($bill->payment_method === 'vnpay') {
-            $pointsRecord = \App\Models\Points::where('bill_id', $bill->bill_id)
-                ->orderBy('created_at')
-                ->first();
-            $pointsToRevoke = $pointsRecord ? (int) $pointsRecord->points_earned : 0;
-
-            if ($pointsToRevoke > 0 && (int) $order->user->points < $pointsToRevoke) {
-                return response()->json(['message' => 'Bạn không có đủ điểm để thực hiện hủy đơn này.'], 400);
-            }
-        }
-
-        // Dùng số tiền khách THỰC SỰ đã trả (có tính giảm giá sự kiện nếu có),
-        // không dùng order->subtotal_price (giá gốc trước giảm giá).
-        $amount = (int) round((float) ($bill->sale_off_total_price ?? $bill->total_price));
-
-        if ($amount < 1000) {
-            return response()->json(['message' => 'Invalid order amount (amount < 1000 VND)'], 422);
-        }
-
-        $vnp_TmnCode    = config('vnpay.tmn_code');
-        $vnp_HashSecret = config('vnpay.hash_secret');
-        $vnp_Url        = config('vnpay.url');
-        $vnp_ReturnUrl  = config('vnpay.return_url');
-
-        $vnp_TxnRef     = $orderId . '_' . time();
-        $vnp_Amount     = $amount * 100;
-        $vnp_CreateDate = now()->format('YmdHis');
-        // Link hoàn tiền sống tối đa 15 phút, nhưng KHÔNG được sống quá hạn hủy đơn (đặt bàn: trước giờ đến 60';
-        // ship: trước giờ bắt đầu nấu), nếu không khách có thể tạo link lúc còn hạn rồi trả sau khi đã quá hạn.
-        // Trừ 1 phút làm đệm cho độ trễ giữa VNPay và server.
-        $linkDeadline = null;
-        if ($order->order_type === 'booking_table') {
-            $linkDeadline = $deadline;
-        } elseif ($order->order_type === 'delivery' && $delivery->cooking_at && $delivery->cooking_at->gt(now())) {
-            $linkDeadline = $delivery->cooking_at;
-        }
-
-        $expireAt = now()->addMinutes(15);
-        if ($linkDeadline) {
-            $cap = $linkDeadline->copy()->subMinute();
-            if ($cap->lt($expireAt)) {
-                $expireAt = $cap;
-            }
-        }
-        if ($expireAt->lt(now()->addMinutes(2))) {
-            return response()->json(['message' => 'Đã quá sát thời hạn hủy đơn nên không thể tạo yêu cầu hoàn tiền mới.'], 400);
-        }
-
-        $vnp_ExpireDate = $expireAt->format('YmdHis');
-        $vnp_OrderInfo  = 'Hoan tien don hang ' . $orderId;
-
-        // Giới hạn hủy đơn theo tuần: kiểm tra còn lượt + giữ chỗ 1 link hoàn tiền đang chờ (15 phút).
-        // Lượt chỉ bị trừ thật ở IPN, khi VNPay xác nhận hoàn tiền xong.
-        if ($blocked = $request->user()->reserveRefundLink($orderId, $expireAt)) {
-            return response()->json($blocked, 422);
-        }
-
-        $rawIp = $request->header('X-Forwarded-For') ?? $request->ip();
-        $ip    = trim(explode(',', $rawIp)[0]);
-
-        $inputData = [
-            "vnp_Version"    => "2.1.0",
-            "vnp_TmnCode"    => $vnp_TmnCode,
-            "vnp_Amount"     => $vnp_Amount,
-            "vnp_Command"    => "pay",
-            "vnp_CreateDate" => $vnp_CreateDate,
-            "vnp_CurrCode"   => "VND",
-            "vnp_ExpireDate" => $vnp_ExpireDate,
-            "vnp_IpAddr"     => $ip,
-            "vnp_Locale"     => "vn",
-            "vnp_OrderInfo"  => $vnp_OrderInfo,
-            "vnp_OrderType"  => "other",
-            "vnp_ReturnUrl"  => $vnp_ReturnUrl,
-            "vnp_TxnRef"     => $vnp_TxnRef,
-        ];
-
-        $bankCode = $request->input('bankCode');
-        if (!empty($bankCode)) {
-            $inputData['vnp_BankCode'] = $bankCode;
-        }
-
-        ksort($inputData);
-
-        $i        = 0;
-        $hashData = "";
-        $query    = "";
-
-        foreach ($inputData as $key => $value) {
-            if ($value !== '' && $value !== null) {
-                if ($i == 1) {
-                    $hashData .= '&' . urlencode($key) . "=" . urlencode($value);
-                } else {
-                    $hashData .= urlencode($key) . "=" . urlencode($value);
-                    $i = 1;
-                }
-                $query .= urlencode($key) . "=" . urlencode($value) . '&';
-            }
-        }
-
-        $vnpSecureHash = hash_hmac('sha512', $hashData, $vnp_HashSecret);
-        $paymentUrl    = $vnp_Url . "?" . $query . 'vnp_SecureHash=' . $vnpSecureHash;
-
-        Log::info('VNPay createRefundUrl', [
-            'order_id'    => $orderId,
-            'amount'      => $amount,
-            'txn_ref'     => $vnp_TxnRef,
-            'secure_hash' => $vnpSecureHash,
-            'payment_url' => $paymentUrl,
-        ]);
-
-        return response()->json(['payment_url' => $paymentUrl]);
-    }
-
-    /**
-     * Người dùng được VNPAY redirect về đây sau khi thanh toán.
-     *
-     * ⚠️ KHÔNG cập nhật trạng thái ở đây (đó là việc của IPN).
-     * Ở đây chỉ dùng để hiển thị kết quả tạm thời cho người dùng.
-     * 
-     * ✅ NEW: Extract orderId từ txn_ref, tìm Bill đã được IPN tạo.
-     */
     public function vnpayReturn(Request $request)
     {
-        Log::info('vnpayReturn called', ['query' => $request->query()]);
+        Log::info('vnpayReturn called', ['host' => $request->getHost()]);
 
         $result = $this->verifyAndGetResult($request);
-
         $vnp_TxnRef = $result['data']['vnp_TxnRef'] ?? '';
+        $vnp_OrderInfo = (string) ($result['data']['vnp_OrderInfo'] ?? '');
+        $isRefund = str_contains(strtolower($vnp_OrderInfo), 'hoan tien');
+        $localSettlementRejected = false;
+
+        if ($this->localReturnSettlementEnabled($request) && !$isRefund && $result['is_success']) {
+            if (!$result['is_valid_signature'] || !$this->matchesMerchant($result['data'])) {
+                $localSettlementRejected = true;
+            } else {
+                $settlement = $this->settleSuccessfulPayment($result['data'], false);
+                $settlementCode = (string) ($settlement->getData(true)['RspCode'] ?? '99');
+                $localSettlementRejected = !in_array($settlementCode, ['00', '02'], true);
+            }
+        }
+
         $orderId    = $this->extractOrderIdFromTxnRef($vnp_TxnRef);
 
         if (!$orderId) {
@@ -361,11 +230,12 @@ class VnpayController extends Controller
         }
 
         $frontendUrl  = config('app.frontend_url', 'http://localhost:5173');
-        $status       = $result['is_success'] ? 'success' : 'failed';
+        $status       = $result['is_success'] && !$localSettlementRejected ? 'success' : 'failed';
         $responseCode = $result['data']['vnp_ResponseCode'] ?? '99';
-
-        $vnp_OrderInfo = $result['data']['vnp_OrderInfo'] ?? '';
-        $isRefund = str_contains(strtolower($vnp_OrderInfo), 'hoan tien');
+        if ($isRefund) {
+            // A redirect from the legacy checkout URL is never evidence of a refund in this demo.
+            $status = 'pending';
+        }
 
         Log::info('vnpayReturn redirect', [
             'bill_id'       => $billId,
@@ -379,9 +249,8 @@ class VnpayController extends Controller
         $orderIdParam = $orderId ? "&order_id={$orderId}" : '';
 
         if ($isRefund) {
-            return redirect()->away(
-                "{$frontendUrl}/refund-result?bill_id={$billId}&status={$status}&code={$responseCode}&order_type={$orderType}{$orderIdParam}"
-            );
+            // A legacy redirect cannot confirm a refund; show the persisted request lifecycle instead.
+            return redirect()->away("{$frontendUrl}/profile/refunds");
         }
 
         return redirect()->away(
@@ -399,263 +268,129 @@ class VnpayController extends Controller
      */
     public function vnpayIpn(Request $request)
     {
-        // Log raw IPN entry for diagnostics (query + headers)
-        Log::info('VNPay IPN entry', [
-            'full_url' => $request->fullUrl(),
-            'method' => $request->method(),
-            'headers' => $request->headers->all(),
-            'query' => $request->query(),
-            'ip' => $request->ip(),
-        ]);
-
         $result = $this->verifyAndGetResult($request);
-
-        if (!$result['is_valid_signature']) {
-            Log::warning('VNPay IPN invalid signature', ['query' => $request->query()]);
-            return response()->json(['RspCode' => '97', 'Message' => 'Invalid signature']);
+        if (!$result['is_valid_signature'] || !$this->matchesMerchant($result['data'])) {
+            Log::warning('VNPay IPN rejected by signature or merchant check', [
+                'txn_ref' => $result['data']['vnp_TxnRef'] ?? null,
+            ]);
+            return response()->json(['RspCode' => '97', 'Message' => 'Invalid signature or merchant']);
         }
 
-        $vnp_TxnRef = $result['data']['vnp_TxnRef'] ?? '';
-        
-        // 🔑 Extract orderId từ txn_ref (format: "{orderId}_{timestamp}")
-        $orderId = $this->extractOrderIdFromTxnRef($vnp_TxnRef);
-
-        if (!$orderId) {
-            Log::warning('VNPay IPN invalid TxnRef format', ['txn_ref' => $vnp_TxnRef]);
-            return response()->json(['RspCode' => '01', 'Message' => 'Order not found']);
+        $data = $result['data'];
+        if (($data['vnp_ResponseCode'] ?? '') !== '00' || ($data['vnp_TransactionStatus'] ?? '') !== '00') {
+            return response()->json(['RspCode' => '00', 'Message' => 'Payment was not successful']);
         }
 
-        // Lấy order
-        $order = Order::with('user', 'delivery', 'booking_table')->where('order_id', $orderId)->first();
+        if (str_contains(strtolower((string) ($data['vnp_OrderInfo'] ?? '')), 'hoan tien')) {
+            // This demo never treats a callback as confirmation of a real refund.
+            Log::warning('VNPay refund callback acknowledged; refund remains demo-pending', [
+                'txn_ref' => $data['vnp_TxnRef'] ?? null,
+            ]);
+            return response()->json(['RspCode' => '00', 'Message' => 'Refund remains pending demo confirmation']);
+        }
 
+        return $this->settleSuccessfulPayment($data, true);
+    }
+
+    private function localReturnSettlementEnabled(Request $request): bool
+    {
+        return config('app.env') === 'local'
+            && (bool) config('vnpay.local_return_settlement')
+            && in_array($request->getHost(), ['localhost', '127.0.0.1'], true);
+    }
+
+    private function matchesMerchant(array $data): bool
+    {
+        $expected = trim((string) config('vnpay.tmn_code'));
+        $received = trim((string) ($data['vnp_TmnCode'] ?? ''));
+        return $expected !== '' && $received !== '' && hash_equals($expected, $received);
+    }
+
+    /** Shared, idempotent settlement used by IPN and explicitly enabled local browser returns. */
+    private function settleSuccessfulPayment(array $data, bool $allowOrphanTransfer)
+    {
+        if (($data['vnp_ResponseCode'] ?? '') !== '00' || ($data['vnp_TransactionStatus'] ?? '') !== '00') {
+            return response()->json(['RspCode' => '00', 'Message' => 'Payment was not successful']);
+        }
+        if (!$this->matchesMerchant($data)) {
+            return response()->json(['RspCode' => '97', 'Message' => 'Merchant mismatch']);
+        }
+
+        $txnRef = (string) ($data['vnp_TxnRef'] ?? '');
+        $orderId = $this->extractOrderIdFromTxnRef($txnRef);
+        if (!$orderId || ($data['vnp_OrderInfo'] ?? '') !== 'Thanh toan don hang ' . $orderId) {
+            return response()->json(['RspCode' => '01', 'Message' => 'Payment reference mismatch']);
+        }
+        if (!preg_match('/^' . preg_quote($orderId, '/') . '_(\d{10})$/', $txnRef, $matches)) {
+            return response()->json(['RspCode' => '01', 'Message' => 'Payment attempt format is invalid']);
+        }
+        $attemptTimestamp = (int) $matches[1];
+        if ($attemptTimestamp > now()->timestamp + 120 || $attemptTimestamp < now()->timestamp - 17 * 60) {
+            return response()->json(['RspCode' => '01', 'Message' => 'Payment attempt has expired']);
+        }
+
+        $rawAmount = (string) ($data['vnp_Amount'] ?? '');
+        if (!preg_match('/^\d+$/', $rawAmount) || ((int) $rawAmount % 100) !== 0) {
+            return response()->json(['RspCode' => '04', 'Message' => 'Invalid payment amount']);
+        }
+        $vndAmount = intdiv((int) $rawAmount, 100);
+        $order = Order::where('order_id', $orderId)->first();
         if (!$order) {
-            Log::warning('VNPay IPN order not found', ['order_id' => $orderId]);
             return response()->json(['RspCode' => '01', 'Message' => 'Order not found']);
         }
-
-        $vnpAmount = ($result['data']['vnp_Amount'] ?? 0) / 100;
-        $responseCode      = $result['data']['vnp_ResponseCode']      ?? '';
-        $transactionStatus = $result['data']['vnp_TransactionStatus'] ?? '';
-
-        // ⚠️ Chỉ xử lý khi VNPay báo thành công
-        if ($responseCode !== '00' || $transactionStatus !== '00') {
-            Log::warning('VNPay IPN failed', [
-                'order_id'           => $orderId,
-                'response_code'      => $responseCode,
-                'transaction_status' => $transactionStatus,
-            ]);
-            return response()->json(['RspCode' => '00', 'Message' => 'Confirm Success']);
+        $saleOffPercentage = $order->pending_sale_off_percentage !== null
+            ? (float) $order->pending_sale_off_percentage
+            : null;
+        $expectedAmount = $saleOffPercentage !== null
+            ? round((float) $order->subtotal_price * (1 - $saleOffPercentage / 100), 2)
+            : (float) $order->subtotal_price;
+        if ($vndAmount !== (int) round($expectedAmount)) {
+            return response()->json(['RspCode' => '04', 'Message' => 'Payment amount mismatch']);
         }
 
-        $vnp_OrderInfo = $result['data']['vnp_OrderInfo'] ?? '';
-        $isRefund = str_contains(strtolower($vnp_OrderInfo), 'hoan tien');
-
-        if ($isRefund) {
-            Log::info('VNPay IPN refund', ['order_id' => $orderId]);
-
-            DB::beginTransaction();
-            try {
-            // Khóa dòng Order rồi đọc lại bản mới nhất từ DB, để IPN gọi song song phải chờ nhau
-            // và các hàm phía sau (Stock::restoreForOrder, thu hồi điểm) không dùng dữ liệu cũ.
-            $order = Order::with('user', 'delivery', 'booking')
-                ->where('order_id', $orderId)
-                ->lockForUpdate()
-                ->first();
-
-            // Chặn xử lý lặp: đơn đã hoàn rồi thì không thu hồi điểm / hoàn kho lần nữa
-            $alreadyRefunded = $order->order_type === 'delivery'
-                ? $order->delivery?->D_payment_status === 'refunded'
-                : \App\Models\BookingTable::where('order_id', $orderId)
-                    ->where('B_payment_status', 'refunded')
-                    ->exists();
-            if ($alreadyRefunded) {
-                DB::rollBack();
-                return response()->json(['RspCode' => '02', 'Message' => 'Order already confirmed']);
-            }
-
-            // Kiểm tra lại hạn hủy đặt bàn theo giờ khách THỰC SỰ trả (vnp_PayDate),
-            // vì ở createRefundUrl chỉ kiểm tra lúc tạo link.
-            if ($order->order_type === 'booking_table') {
-                $booking = $order->booking;
-                if ($booking) {
-                    $bookingDateStr = \Carbon\Carbon::parse($booking->booking_date)->format('Y-m-d');
-                    $cancelDeadline = \Carbon\Carbon::parse($bookingDateStr . ' ' . $booking->start_time)->subHour();
-
-                    $payDateRaw = $result['data']['vnp_PayDate'] ?? '';
-                    try {
-                        $paidAt = $payDateRaw !== ''
-                            ? \Carbon\Carbon::createFromFormat('YmdHis', $payDateRaw)
-                            : now();
-                    } catch (\Throwable $e) {
-                        $paidAt = now();
-                    }
-
-                    if ($paidAt->greaterThanOrEqualTo($cancelDeadline)) {
-                        Log::critical('VNPay IPN refund quá hạn hủy đặt bàn, bỏ qua, cần xử lý thủ công', [
-                            'order_id'        => $orderId,
-                            'paid_at'         => $paidAt->toDateTimeString(),
-                            'cancel_deadline' => $cancelDeadline->toDateTimeString(),
-                        ]);
-                        DB::rollBack();
-                        return response()->json(['RspCode' => '00', 'Message' => 'Confirm Success']);
-                    }
-                }
-            }
-
-            // Đơn ship: khách trả tiền hoàn sau giờ nấu (cooking_at) thì không được hủy nữa.
-            if ($order->order_type === 'delivery' && $order->delivery && $order->delivery->cooking_at) {
-                $payDateRaw = $result['data']['vnp_PayDate'] ?? '';
-                try {
-                    $paidAt = $payDateRaw !== ''
-                        ? \Carbon\Carbon::createFromFormat('YmdHis', $payDateRaw)
-                        : now();
-                } catch (\Throwable $e) {
-                    $paidAt = now();
-                }
-
-                if ($paidAt->greaterThanOrEqualTo($order->delivery->cooking_at)) {
-                    Log::critical('VNPay IPN refund quá giờ nấu đơn ship, bỏ qua, cần xử lý thủ công', [
-                        'order_id'   => $orderId,
-                        'paid_at'    => $paidAt->toDateTimeString(),
-                        'cooking_at' => $order->delivery->cooking_at->toDateTimeString(),
-                    ]);
-                    DB::rollBack();
-                    return response()->json(['RspCode' => '00', 'Message' => 'Confirm Success']);
-                }
-            }
-
-            $bill = \App\Models\Bill::where('order_id', $orderId)->first();
-            $user = $order->user;
-            $pointsToRevoke = 0;
-
-            if ($bill && $user) {
-                $pointsRecord = \App\Models\Points::where('bill_id', $bill->bill_id)
-                    ->orderBy('created_at')
-                    ->first();
-                $pointsToRevoke = $pointsRecord ? (int) $pointsRecord->points_earned : 0;
-            }
-
-            if ($order->order_type === 'delivery' && $order->delivery) {
-                $order->delivery->update([
-                    'delivery_status' => 'cancelled',
-                    'D_payment_status' => 'refunded'
-                ]);
-            } elseif ($order->order_type === 'booking_table') {
-                \App\Models\BookingTable::where('order_id', $orderId)->update([
-                    'booking_status' => 'cancelled',
-                    'B_payment_status' => 'refunded',
-                ]);
-            }
-
-            \App\Models\Stock::restoreForOrder($order);
-
-            // Thu hồi điểm — lấy đúng số điểm đã thực sự ghi nhận vào bảng points
-            // tại thời điểm thanh toán, KHÔNG tính lại từ đầu. Tính lại dễ bị lệch
-            // vì: (1) nếu đơn có áp dụng sự kiện giảm giá, công thức basePoints lúc
-            // cộng điểm dùng giá gốc còn total_price hiện tại là giá đã giảm; (2)
-            // bonusPoints phụ thuộc membership tại thời điểm thanh toán, có thể đã
-            // đổi khác so với membership hiện tại lúc hủy đơn.
-            if ($pointsToRevoke > 0 && $user) {
-                $user->points -= $pointsToRevoke;
-                if ($user->points < 0) $user->points = 0;
-                $user->updateMembership();
-                $user->save();
-            }
-
-            // Revert thống kê: đơn VNPay lúc thanh toán đã cộng số đơn, total_spent
-            // (bill->total_price) và total_points (điểm tích lũy + thưởng) nên trừ đủ cả 3.
-            // Gọi ngoài điều kiện $pointsToRevoke > 0 vì số đơn luôn phải trừ.
-            if ($user) {
-                $stats = $user->statistics;
-                if ($stats) {
-                    $stats->revertOrder(
-                        $order->order_type,
-                        $bill ? (float) $bill->total_price : 0,
-                        $pointsToRevoke
-                    );
-                }
-            }
-
-            // Giới hạn hủy đơn theo tuần: hoàn tiền xong hoàn chỉnh mới trừ 1 lượt, đồng thời xóa khóa link chờ.
-            // Gọi sau khi đã save điểm của user (hàm này refresh model).
-            if ($user) {
-                $user->consumeCancelAttemptAfterRefund($orderId);
-            }
-
-            DB::commit();
-            return response()->json(['RspCode' => '00', 'Message' => 'Confirm Success']);
-            } catch (\Throwable $e) {
-                DB::rollBack();
-                Log::error('VNPay IPN refund transaction failed', [
-                    'order_id' => $orderId,
-                    'error'    => $e->getMessage(),
-                ]);
-                return response()->json(['RspCode' => '99', 'Message' => 'Unknown error']);
-            }
-        }
-
-        DB::beginTransaction();
         try {
-            // Serialize success callbacks on the order before reading payment state.
-            $order = Order::where('order_id', $orderId)->lockForUpdate()->first();
-            if (!$order) {
-                DB::rollBack();
-                return response()->json(['RspCode' => '01', 'Message' => 'Order not found']);
-            }
-            $order->load('user', 'delivery', 'booking');
+            return DB::transaction(function () use ($orderId, $vndAmount, $data, $txnRef) {
+                $order = Order::where('order_id', $orderId)->lockForUpdate()->first();
+                if (!$order) return response()->json(['RspCode' => '01', 'Message' => 'Order not found']);
+                $order->load('user', 'delivery', 'booking');
 
-            // Lock the payable row too. A simultaneous IPN must observe the committed status.
-            if ($order->order_type === 'delivery') {
-                $record = \App\Models\Delivery::where('order_id', $orderId)->lockForUpdate()->first();
-                $order->setRelation('delivery', $record);
-            } else {
-                $record = \App\Models\BookingTable::where('order_id', $orderId)->lockForUpdate()->first();
-                $order->setRelation('booking', $record);
-            }
-            [$record, $paidField] = $this->resolveOrderRecord($order);
-            if (!$record) {
-                DB::rollBack();
-                Log::warning('VNPay IPN delivery/booking record not found', ['order_id' => $orderId]);
-                return response()->json(['RspCode' => '01', 'Message' => 'Order record not found']);
-            }
-            if (in_array($record->{$paidField}, ['paid', 'refunded'], true)) {
-                DB::commit();
-                Log::info('VNPay IPN order already paid', ['order_id' => $orderId]);
-                return response()->json(['RspCode' => '02', 'Message' => 'Order already confirmed']);
-            }
+                if ($order->order_type === 'delivery') {
+                    $record = \App\Models\Delivery::where('order_id', $orderId)->lockForUpdate()->first();
+                    $order->setRelation('delivery', $record);
+                } else {
+                    $record = BookingTable::where('order_id', $orderId)->lockForUpdate()->first();
+                    $order->setRelation('booking', $record);
+                }
+                [$record, $paidField] = $this->resolveOrderRecord($order);
+                if (!$record) return response()->json(['RspCode' => '01', 'Message' => 'Order record not found']);
+                if (in_array($record->{$paidField}, ['paid', 'refund_pending', 'refunded'], true)) {
+                    return response()->json(['RspCode' => '02', 'Message' => 'Order already confirmed']);
+                }
 
-            // 🔑 STEP 1: Tạo Bill nếu chưa tồn tại
-            $bill = Bill::where('order_id', $orderId)->lockForUpdate()->first();
-            if (!$bill) {
-                $bill = $this->createBillForOrder($order, $vnpAmount, $vnp_TxnRef);
-                Log::info('VNPay IPN created new Bill', ['bill_id' => $bill->bill_id, 'order_id' => $orderId]);
-            }
+                $bill = Bill::where('order_id', $orderId)->lockForUpdate()->first();
+                if (!$bill) $bill = $this->createBillForOrder($order, $vndAmount, $txnRef);
+                $processed = $this->processPaymentConfirmation(
+                    $bill->bill_id,
+                    $vndAmount,
+                    (string) ($data['vnp_TransactionNo'] ?? ''),
+                    (string) ($data['vnp_PayDate'] ?? '')
+                );
+                if (!$processed) throw new \RuntimeException('Payment confirmation could not be applied.');
 
-            // 🔑 STEP 2: Cập nhật payment status + delivery/booking status
-            if ($this->processPaymentConfirmation($bill->bill_id, $vnpAmount)) {
-                Log::info('VNPay IPN success', ['bill_id' => $bill->bill_id, 'order_id' => $orderId]);
-                DB::commit();
-            } else {
-                DB::rollBack();
-                return response()->json(['RspCode' => '99', 'Message' => 'Unknown error']);
-            }
+                Log::info('VNPay payment settlement completed', ['bill_id' => $bill->bill_id, 'order_id' => $orderId]);
+                return response()->json(['RspCode' => '00', 'Message' => 'Confirm Success']);
+            });
         } catch (\Throwable $e) {
-            DB::rollBack();
-            Log::error('VNPay IPN transaction failed', [
-                'order_id' => $orderId,
-                'error'    => $e->getMessage(),
-            ]);
+            Log::error('VNPay payment settlement failed', ['order_id' => $orderId, 'error' => $e->getMessage()]);
             return response()->json(['RspCode' => '99', 'Message' => 'Unknown error']);
         }
-
-        return response()->json(['RspCode' => '00', 'Message' => 'Confirm Success']);
     }
 
     // -------------------------------------------------------------------------
     // Private helpers
     // -------------------------------------------------------------------------
 
-    private function processPaymentConfirmation($billId, $vnpAmount): bool
+    private function processPaymentConfirmation($billId, $vnpAmount, string $transactionNo, string $payDate): bool
     {
         $bill = Bill::with('order.user')->where('bill_id', $billId)->lockForUpdate()->first();
         if (!$bill || !$bill->order) {
@@ -680,6 +415,13 @@ class VnpayController extends Controller
             return false;
         }
 
+        if ($transactionNo !== '') $bill->vnp_transaction_no = $transactionNo;
+        if ($payDate !== '') {
+            try { $bill->vnp_paid_at = \Carbon\Carbon::createFromFormat('YmdHis', $payDate); }
+            catch (\Throwable) { /* Keep provider data optional if it is malformed. */ }
+        }
+        $bill->save();
+
         if ($saleOffPercentage !== null) {
             $bill->sale_off_percentage = $saleOffPercentage;
             $bill->sale_off_total_price = $expectedAmount;
@@ -690,6 +432,21 @@ class VnpayController extends Controller
             $bill->total_price = $vnpAmount;
         }
 
+        if ($order->order_type === 'delivery' && $order->delivery?->preferred_delivery_time) {
+            $delivery = $order->delivery;
+            $prep = \App\Models\Delivery::preparationMinutesForOrder($order);
+            if (\App\Models\Delivery::isPreferredArrivalTooEarly(
+                $delivery->preferred_delivery_time,
+                (int) ($delivery->estimated_duration_minutes ?? 0),
+                now(),
+                $prep
+            )) {
+                Log::warning('VNPay payment arrived too late for the requested delivery estimate', ['order_id' => $order->order_id]);
+                $this->markRefundPending($order, $bill, 'Requested delivery window elapsed before payment confirmation.');
+                return true;
+            }
+        }
+
         [$record, $paidField, $statusField, $nextStatus] = $this->resolveOrderRecord($bill->order);
 
         if (!$record || $record->{$paidField} === 'paid') {
@@ -697,6 +454,39 @@ class VnpayController extends Controller
         }
 
         try {
+            if ($order->order_type === 'booking_table') {
+                $booking = $order->booking;
+                if ($booking && $order->items()->exists()) {
+                    $prep = \App\Models\Delivery::preparationMinutesForOrder($order);
+                    $arrival = $booking->startsAt();
+                    if ($arrival->lt(\App\Models\Delivery::earliestBookingArrivalForDateAt(now(), $booking->booking_date->toDateString(), $prep))) {
+                        Log::warning('VNPay payment arrived too late for booking preorder preparation', ['order_id' => $order->order_id]);
+                        $this->markRefundPending($order, $bill, 'Preordered dishes cannot be prepared before the selected arrival time.');
+                        return true;
+                    }
+                }
+            }
+
+            try {
+                app(\App\Services\SellableDishService::class)->assertOrderSellable($order, true, 'vi');
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                Log::warning('VNPay payment arrived after the dish lost its published recipe.', ['order_id' => $order->order_id]);
+                $this->markRefundPending($order, $bill, 'The dish recipe is no longer published.');
+                return true;
+            }
+
+            $stockPlan = \App\Models\Stock::planOrder($order);
+            try {
+                \App\Models\Stock::reserveForOrder($order, $stockPlan['date'], (int) ($order->user_id ?? 0));
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                Log::critical('VNPay charge cannot be fulfilled because the recipe cannot be reserved.', ['order_id' => $order->order_id, 'errors' => $e->errors()]);
+                $this->markRefundPending($order, $bill, 'The recipe cannot be reserved from approved inventory.');
+                return true;
+            }
+            if ($order->order_type === 'delivery' && $order->delivery) {
+                $order->delivery->setRelation('order', $order);
+                $order->delivery->applyCookingSchedule(now());
+            }
             $record->{$paidField}   = 'paid';
             $record->{$statusField} = $nextStatus;
             $record->save();
@@ -705,11 +495,12 @@ class VnpayController extends Controller
             if ($order->order_type === 'booking_table') {
                 \App\Models\BookingTable::where('order_id', $order->order_id)->update([
                     'B_payment_status' => 'paid',
-                    'booking_status'   => 'scheduled',
+                    'booking_status'   => 'awaiting_review',
+                    'preparation_estimated_at' => $order->items()->exists()
+                        ? $order->booking?->startsAt()->subMinutes(\App\Models\Delivery::preparationMinutesForOrder($order))
+                        : null,
                 ]);
             }
-
-            \App\Models\Stock::commitAtPayment($order);
 
             $bill->payment_method = 'vnpay';
             $bill->save();
@@ -718,15 +509,36 @@ class VnpayController extends Controller
             $order->pending_sale_off_percentage = null;
             $order->save();
 
-            $this->awardPointsAndStats($bill, $bill->order);
+            $this->recordPaymentStats($bill, $bill->order);
+            $bill->payment_confirmed_at = now();
+            $bill->save();
+
+            if ($order->order_type === 'delivery' && $order->delivery) {
+                $delivery = $order->delivery;
+                $scheduled = (bool) $delivery->preferred_delivery_time;
+                foreach (User::where('role', 'admin')->get() as $admin) {
+                    $english = $admin->preferred_language === 'en';
+                    UserNotification::firstOrCreate(
+                        ['event_key' => 'delivery-paid-review:' . $delivery->delivery_id . ':' . $admin->user_id],
+                        [
+                            'user_id' => $admin->user_id,
+                            'type' => 'delivery_review_ready',
+                            'title' => $english ? 'Delivery order awaits review' : 'Đơn đặt ship đang chờ duyệt',
+                            'message' => $scheduled
+                                ? ($english ? "Delivery invoice {$bill->bill_id} has been paid and is waiting for review. Its estimated kitchen time is {$delivery->preparation_estimated_at?->format('H:i d/m/Y')}."
+                                    : "Đơn đặt ship {$bill->bill_id} đã thanh toán và đang chờ duyệt. Giờ nấu dự kiến là {$delivery->preparation_estimated_at?->format('H:i d/m/Y')}.")
+                                : ($english ? "Delivery invoice {$bill->bill_id} has been paid and can be reviewed now."
+                                    : "Có đơn đặt ship {$bill->bill_id} có thể duyệt ngay."),
+                        ]
+                    );
+                }
+            }
 
             return true;
         } catch (\App\Exceptions\StockUnavailableException $e) {
-            Log::critical('VNPay đã thu tiền nhưng kho không còn đủ, cần hoàn tiền thủ công', [
-                'bill_id' => $billId,
-                'order_id' => $order->order_id,
-            ]);
-            return false;
+            Log::critical('VNPay stock reservation failed after charge.', ['bill_id' => $billId, 'order_id' => $order->order_id, 'issues' => $e->issues]);
+            $this->markRefundPending($order, $bill, 'Insufficient approved ingredient stock after payment.');
+            return true;
         } catch (\Throwable $e) {
             Log::error('VNPay payment update failed', [
                 'bill_id' => $billId,
@@ -736,12 +548,62 @@ class VnpayController extends Controller
         }
     }
 
+    private function markRefundPending(Order $order, Bill $bill, string $reason): void
+    {
+        if ($order->order_type === 'booking_table') {
+            \App\Models\BookingTable::where('order_id', $order->order_id)->update([
+                'booking_status' => 'rejected',
+                'B_payment_status' => 'refund_pending',
+            ]);
+        } else {
+            \App\Models\Delivery::where('order_id', $order->order_id)->update([
+                'delivery_status' => 'cancelled',
+                'D_payment_status' => 'refund_pending',
+                'rejection_reason' => $reason,
+            ]);
+        }
+        $bill->payment_method = 'vnpay';
+        $bill->save();
+        if ($order->user_id) {
+            $english = $order->user?->preferred_language === 'en';
+            $reasonKey = match ($reason) {
+                'Requested delivery window elapsed before payment confirmation.' => 'delivery_time_expired',
+                'Preordered dishes cannot be prepared before the selected arrival time.' => 'booking_prep_deadline',
+                'The dish recipe is no longer published.' => 'recipe_not_published',
+                'The recipe cannot be reserved from approved inventory.' => 'recipe_unavailable',
+                default => 'ingredient_shortage',
+            };
+            $reasonLabels = [
+                'delivery_time_expired' => ['vi' => 'Giờ giao đã chọn không còn đủ thời gian chuẩn bị sau khi thanh toán được xác nhận.', 'en' => 'The selected delivery window no longer allows enough preparation time after payment confirmation.'],
+                'booking_prep_deadline' => ['vi' => 'Món đặt trước không còn đủ thời gian chuẩn bị trước giờ khách đến.', 'en' => 'There is no longer enough time to prepare the preorder before the guest arrival time.'],
+                'recipe_not_published' => ['vi' => 'Món không còn phiên bản công thức được duyệt và công bố để bán.', 'en' => 'The dish no longer has an approved published recipe version for sale.'],
+                'recipe_unavailable' => ['vi' => 'Công thức chưa thể giữ nguyên liệu đã duyệt.', 'en' => 'The approved recipe ingredients could not be reserved.'],
+                'ingredient_shortage' => ['vi' => 'Nguyên liệu đã duyệt không đủ sau khi thanh toán.', 'en' => 'Approved ingredient stock was insufficient after payment.'],
+            ];
+            RefundRequest::firstOrCreate(
+                ['idempotency_key' => 'payment-failure-refund:' . $order->order_id],
+                [
+                    'order_id' => $order->order_id,
+                    'user_id' => $order->user_id,
+                    'refund_method' => 'vnpay',
+                    'status' => 'pending',
+                    'amount' => round((float) ($bill->sale_off_total_price ?? $bill->total_price), 2),
+                    'customer_cancelled' => false,
+                    'source_payment_method' => 'vnpay',
+                    'request_reason' => $reasonLabels[$reasonKey][$english ? 'en' : 'vi'],
+                    'requested_by' => $order->user_id,
+                    'requested_at' => now(),
+                ],
+            );
+        }
+    }
+
     /**
      * Verify chữ ký VNPAY — build hashData theo đúng chuẩn code mẫu (urlencode thủ công).
      */
     private function verifyAndGetResult(Request $request): array
     {
-        $vnp_HashSecret = trim(config('vnpay.hash_secret'));
+        $vnp_HashSecret = trim((string) config('vnpay.hash_secret'));
 
         // Chỉ lấy các param bắt đầu bằng "vnp_" — giống code mẫu IPN VNPAY
         // Tránh trường hợp URL có thêm param lạ làm sai hash
@@ -773,15 +635,8 @@ class VnpayController extends Controller
         }
         // --------------------------------------------------------
 
-        $secureHash = hash_hmac('sha512', $hashData, $vnp_HashSecret);
-
-        Log::info('VNPay Verify', [
-            'hash_data'      => $hashData,
-            'received_hash'  => $vnp_SecureHash,
-            'generated_hash' => $secureHash,
-        ]);
-
-        $isValidSignature = hash_equals($secureHash, $vnp_SecureHash);
+        $secureHash = $vnp_HashSecret === '' ? '' : hash_hmac('sha512', $hashData, $vnp_HashSecret);
+        $isValidSignature = $secureHash !== '' && $vnp_SecureHash !== '' && hash_equals($secureHash, $vnp_SecureHash);
 
         // Theo code mẫu IPN VNPAY: phải check CẢ HAI ResponseCode VÀ TransactionStatus đều là '00'
         $isSuccess = $isValidSignature
@@ -880,54 +735,21 @@ class VnpayController extends Controller
         return $bill->fresh(); // lấy giá trị sau trigger
     }
     
-    private function awardPointsAndStats(Bill $bill, $order): void
+    private function recordPaymentStats(Bill $bill, $order): void
     {
         $amountPaid = (float) $bill->total_price;      
-        $originalAmount = (float) $order->subtotal_price;
         $user = $order->user;
 
         if (!$user) {
-            Log::warning('VNPay IPN: order has no user, skip points/statistics', [
+            Log::warning('VNPay IPN: order has no user, skip customer statistics', [
                 'bill_id' => $bill->bill_id,
             ]);
             return;
         }
 
-        // Nếu có áp dụng giảm giá sự kiện, điểm tích lũy cơ bản vẫn tính theo
-        // giá gốc (subtotal) chứ không theo giá đã giảm — giữ đúng quy tắc cũ.
-        $basePoints = $bill->sale_off_percentage !== null
-            ? floor($originalAmount / 1000)
-            : floor($amountPaid / 1000);
-        $bonusPoints = 0;
-        
-        if ($originalAmount >= 100000 && $user->role !== 'admin' && $user->membership !== 'administrator') {
-            $bonusMap = [
-                'bronze' => 10,
-                'silver' => 20,
-                'gold' => 30,
-                'platinum' => 40,
-                'diamond' => 50,
-            ];
-            $bonusPoints = $bonusMap[$user->membership] ?? 0;
-        }
-
-        $pointsEarned = $basePoints + $bonusPoints;
-
-        // Cộng điểm có thể tiêu (balance) và cập nhật membership
-        $user->incrementPoints($pointsEarned);
-
-        Points::create([
-            'user_id'              => $user->user_id,
-            'bill_id'              => $bill->bill_id,
-            'points_earned'        => $pointsEarned,
-            'booking_total_price'  => $order->order_type === 'booking_table' ? $amountPaid : 0,
-            'delivery_total_price' => $order->order_type === 'delivery' ? $amountPaid : 0,
-        ]);
-
         $stats = $user->getOrCreateStatistics();
         $stats->incrementTotalOrders();
         $stats->addSpent($amountPaid);
-        $stats->addPoints($pointsEarned);
 
         if ($order->order_type === 'booking_table') {
             $stats->booking_orders += 1;
@@ -948,7 +770,7 @@ class VnpayController extends Controller
                 $order->delivery,
                 'D_payment_status',
                 'delivery_status',
-                'scheduled',
+                'awaiting_review',
             ];
         }
 
@@ -956,7 +778,7 @@ class VnpayController extends Controller
             $order->booking,
             'B_payment_status',
             'booking_status',
-            'scheduled',
+            'awaiting_review',
         ];
     }
 }

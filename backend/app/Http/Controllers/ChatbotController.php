@@ -179,10 +179,11 @@ class ChatbotController extends Controller
         }
         if (PHP_SAPI !== 'cli' && function_exists('set_time_limit')) @set_time_limit(90);
         if ($request->type === 'text' && !$request->boolean('resume_pending')) {
+            $ownDeliveryAddressRequest = !$visualIds && $this->isOwnDeliveryAddressQuestion($user, (string) $request->user_input);
             // Uploaded images and this exact caption were already moderated together.
             // New captions still go through moderation; approved old images need not
             // be re-uploaded for every follow-up.
-            $decision = $sameApprovedCaption ? ['decision' => 'allow'] : ($visualIds && $visualPayloads
+            $decision = $sameApprovedCaption || $ownDeliveryAddressRequest ? ['decision' => 'allow'] : ($visualIds && $visualPayloads
                 ? $this->gemini->moderateChat((string) $request->user_input, null, $visualPayloads)
                 : $this->gemini->moderateChat((string) $request->user_input));
             if ($decision['decision'] !== 'allow') {
@@ -295,7 +296,7 @@ class ChatbotController extends Controller
                 $entry['attached_to_current_turn'] = in_array($entry['image_message_id'], $visualIds, true) || ($resuming && $entry['image_message_id'] > $currentUserMessageId);
             }
             unset($entry);
-            $freeform = $this->gemini->answerFreeform((string) $request->user_input, $request->input('lang'), $history, $catalog, $visualPayloads, $pageContext, $this->chatCustomer($user));
+            $freeform = $this->gemini->answerFreeform((string) $request->user_input, $request->input('lang'), $history, $catalog, $visualPayloads, $pageContext, $this->chatCustomer($user), $user);
             if ($visualIds && !empty($freeform['visual_context'])) {
                 $context = $session->context_data ?? [];
                 $context['visual'] = ['message_ids' => $visualIds, 'summary' => $freeform['visual_context'] ?? null, 'expires_at' => now()->addMinutes(30)->toIso8601String()];
@@ -370,7 +371,28 @@ class ChatbotController extends Controller
 
     private function chatCustomer(User $user): array
     {
-        return ['display_name' => $user->username, 'role' => $user->role, 'membership' => $user->membership];
+        return ['display_name' => $user->username, 'role' => $user->role];
+    }
+
+    private function isOwnDeliveryAddressQuestion(User $user, string $content): bool
+    {
+        if (\App\Services\RestaurantContentPolicy::containsKnownAbuse($content)
+            || preg_match('/(?:địa chỉ(?: giao hàng)?|giao tới đâu|where.{0,20}deliver|delivery address)/iu', $content) !== 1
+            || preg_match('/(?:\bID\b.{0,24}(?:khách|customer|user|tài khoản)|(?:khách|customer|user|tài khoản).{0,24}\bID\b|mã khách|số điện thoại|phone|email|contact)/iu', $content) === 1
+            || preg_match('/(?:đơn|order).{0,40}(?:của (?:người khác|bạn tôi|bạn mình|anh tôi|chị tôi|em tôi|vợ|chồng|đồng nghiệp)|someone else|another person|someone else.s order)/iu', $content) === 1) {
+            return false;
+        }
+
+        if (preg_match_all('/(?<![A-Za-z0-9-])\d{6,20}(?![A-Za-z0-9-])/', $content, $matches) !== 1) {
+            return false;
+        }
+
+        return \App\Models\Bill::query()
+            ->where('bill_id', $matches[0][0])
+            ->whereHas('order', fn ($query) => $query
+                ->where('user_id', $user->user_id)
+                ->where('order_type', 'delivery'))
+            ->exists();
     }
 
     private function dishVoteChatbotReply(User $user, ChatSession $session, string $question, string $period, string $language, array $history)
@@ -396,7 +418,7 @@ class ChatbotController extends Controller
             ->when($period === 'latest_published', fn ($query) => $query->whereNotNull('c.announced_at')->whereNotNull('c.finalized_at'))
             ->orderByDesc('c.cycle_key')->limit($period === 'latest_published' ? 1 : 36)->get([
                 'c.cycle_key', 'c.status', 'c.top_results', 'c.winner_dish_name', 'c.winner_username', 'c.announced_at',
-                'c.finalized_at', 's.proposer_user_id', 's.award_paid_at',
+                'c.finalized_at', 's.proposer_user_id',
             ])->map(function ($cycle) use ($user) {
             $isPublicResult = (bool) $cycle->announced_at && (bool) $cycle->finalized_at;
             $top = $isPublicResult ? (json_decode($cycle->top_results ?? '[]', true) ?: []) : [];
@@ -414,7 +436,6 @@ class ChatbotController extends Controller
                     'dish_name' => $cycle->winner_dish_name,
                     'proposer_name' => $cycle->winner_username,
                     'is_current_customer' => (int) $cycle->proposer_user_id === (int) $user->user_id,
-                    'reward_paid' => $cycle->award_paid_at !== null,
                 ];
             }
             return $fact;

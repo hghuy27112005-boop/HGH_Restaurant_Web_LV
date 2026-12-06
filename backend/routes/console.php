@@ -8,7 +8,7 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-// Gom các tác vụ tự động đặt bàn, giao hàng và mở khóa vào một lệnh chạy mỗi phút.
+// Chỉ gửi nhắc đặt bàn/bếp, cảnh báo mốc trễ và mở khóa tài khoản đến hạn; không đổi trạng thái vật lý đơn.
 Schedule::command('notifications:process-automatic')->everyMinute()->withoutOverlapping();
 
 // Gửi mail nền: các mail đưa vào hàng đợi (queue) được xử lý mỗi phút, request thanh toán không phải chờ SMTP.

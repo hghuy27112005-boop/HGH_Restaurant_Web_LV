@@ -51,25 +51,25 @@ class ChatbotLayoutGuidanceTest extends TestCase
                     && str_contains($parts[0]['text'], 'ĐỀ XUẤT VÀ BÌNH CHỌN MÓN MỚI PHÍA KHÁCH')
                     && str_contains($parts[0]['text'], 'Receive daily vote ticket')
                     && str_contains($parts[0]['text'], 'Submit dish suggestion')
-                    && str_contains($parts[0]['text'], '3.000 điểm')
+                    && !str_contains($parts[0]['text'], 'điểm tích lũy')
                     && str_contains($parts[0]['text'], 'entirely in '.$outputLanguage)
                     && str_contains($parts[0]['text'], '"new_image_without_request":true');
             });
         }
     }
 
-    public function test_ballot_reward_policy_does_not_reuse_a_prior_invoice(): void
+    public function test_ballot_answer_does_not_reuse_invoice_data_or_invent_rewards(): void
     {
         Http::preventStrayRequests();
-        $answer = 'Người đề xuất món đứng đầu duy nhất được cộng 3.000 điểm.';
+        $answer = 'Kết quả bình chọn chỉ công bố món đứng đầu của kỳ.';
         Http::fake(['*' => Http::response(['candidates' => [['content' => ['parts' => [[
             'text' => json_encode(['reply' => $answer, 'ballot_help' => true, 'ballot_question' => null]),
         ]]]]]])]);
         $result = app(GeminiChatbotService::class)->answerFreeform(
-            'Đề xuất thắng bình chọn thì được cộng bao nhiêu điểm?',
+            'Kết quả bình chọn tháng này được công bố ở đâu?',
             'vi',
             [['sender' => 'user', 'content' => 'Hóa đơn HD-12345 của mình.']],
-            [['invoice_code' => 'HD-12345', 'earned_points' => 10, 'subtotal' => 120000]]
+            [['invoice_code' => 'HD-12345', 'subtotal' => 120000]]
         );
         $this->assertSame($answer, $result['reply']);
     }

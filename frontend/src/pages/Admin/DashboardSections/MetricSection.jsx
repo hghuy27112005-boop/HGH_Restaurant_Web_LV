@@ -7,7 +7,7 @@ import {
 } from 'recharts';
 import { RED, LINE_COLORS, YEAR_OPTIONS, MONTH_OPTIONS, fmtMoney, extractError } from './helpers';
 
-// Dùng chung cho vùng "Doanh thu" (metric='revenue') và "Số đơn hàng" (metric='orders')
+// Shares completed revenue and completed paid order-count charts.
 const MetricSection = ({ metric }) => {
     const isRevenue = metric === 'revenue';
     const fmt = (v) => (isRevenue ? fmtMoney(v) : Number(v || 0).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN'));
@@ -20,10 +20,10 @@ const MetricSection = ({ metric }) => {
             noun: english ? 'Revenue' : 'Doanh thu',
         }
         : {
-            total: i18n.t('Tổng số đơn', { ns: 'legacy', keySeparator: false }),
-            booking: english ? 'Table bookings' : 'Số đơn đặt bàn',
-            ship: english ? 'Delivery orders' : 'Số đơn đặt ship',
-            noun: english ? 'Orders' : 'Số đơn',
+            total: i18n.t('dashboardMetrics.completedOrders'),
+            booking: i18n.t('dashboardMetrics.completedBookings'),
+            ship: i18n.t('dashboardMetrics.completedDeliveries'),
+            noun: i18n.t('dashboardMetrics.completedOrders'),
         };
 
     const now = new Date();

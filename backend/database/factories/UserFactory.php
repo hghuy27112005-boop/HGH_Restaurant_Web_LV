@@ -29,8 +29,6 @@ class UserFactory extends Factory
             'password_hash' => static::$password ??= Hash::make('password'),
             'tele_number' => fake()->unique()->numerify('0#########'),
             'role' => 'user',
-            'points' => 0,
-            'membership' => 'bronze',
         ];
     }
 }

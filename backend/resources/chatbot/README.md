@@ -1,6 +1,6 @@
 # Kiến thức chatbot phía khách
 
-Đối chiếu frontend và backend ngày 04/11/2026. Chỉ mô tả hành vi khách thực sự làm được, không cấp hướng dẫn quản trị cho mô hình.
+Đối chiếu frontend và backend đến ngày 03/12/2026. Chỉ mô tả hành vi khách thực sự làm được, không cấp hướng dẫn quản trị cho mô hình.
 
 ## Cấu trúc
 
@@ -19,32 +19,36 @@ Các đường dẫn trong bảng tương đối so với gốc repository. Ki�
 | Trang / nhóm | Frontend | Backend / quy định đã rà |
 | --- | --- | --- |
 | Routes, khung chung, truy cập | `frontend/src/App.jsx`, `components/Layout.jsx`, `Navbar.jsx`, `ProtectedRoute.jsx`, `SessionEndedModal.jsx`, `hooks/useApi.js` | `backend/routes/api.php`, `AuthController`, middleware locked, `User::isLocked` |
-| `/` Trang chủ | `pages/Home/HomeApp.jsx`, `components/Footer.jsx` | `DishController::index`, `DishRankingService`; có bestseller, không có danh sách sự kiện trên Home hiện tại |
+| `/` Trang chủ | `pages/Home/HomeApp.jsx`, `components/Footer.jsx` | `DishController::index`, `DishRankingService`; có banner không gian và bestseller; lịch sự kiện ở `/updates` |
 | `/login` đăng nhập/đăng ký | `pages/Auth/LoginPage.jsx` | `AuthController::login/register/logout`, Google/Facebook auth; giới hạn đăng ký, duy nhất phiên đăng nhập |
 | `/forgot-password` | `pages/Auth/ForgotPasswordPage.jsx` | `AuthController::sendResetOtp/verifyResetOtp/resetPassword`, `PasswordResetOtp`; hạn mã/gửi lại, số lần sai, khóa OTP khác khóa tài khoản |
-| `/menu` | `pages/Menu/MenuPage.jsx`, `FavoriteRecommendations.jsx` | `DishController::index`, `RecommendationController`, `RatingController`; 1–3 yêu thích, tối đa 6 gợi ý, loại trừ đánh giá thấp |
-| `/dish-details/:id?` | `pages/Menu/DishDetailPage.jsx` | `DishController::show`, `DishCustomizationController`, `DishCustomizationService`, `IngredientSubstitutionPolicy`, `PhoRecipeProfiles`, `RecipeIngredientSet`; đổi ít nhất một nguyên liệu, preview/lưu, hết hạn, sở hữu, trùng, xóa, snapshot đơn |
+| `/menu` | `pages/Menu/MenuPage.jsx`, `FavoriteRecommendations.jsx` | `DishController::index`, `RecommendationController`, `RatingController`, `SellableDishService`; món active + published vẫn hiện khi hết tồn nhưng nhận cờ `can_order=false`, nhãn Hết hàng và nút đặt bị khóa; 1–3 yêu thích, tối đa 6 gợi ý, loại trừ đánh giá thấp |
+| `/updates` Cập nhật thông tin (yêu cầu đăng nhập) | `pages/Customer/CustomerUpdatesPage.jsx`, `components/Navbar.jsx`, `components/ProtectedRoute.jsx` | `RestaurantGalleryController`, `BookingTableController::getPublicOccupiedTables`, `SaleOffEventController`; gallery bàn/availability/sự kiện yêu cầu Sanctum và không cho cache công khai; endpoint ảnh không gian công khai chỉ trả cover photos |
+| `/dish-details/:id?` | `pages/Menu/DishDetailPage.jsx` | `DishController::show`, `SellableDishService`, `TieredRecipeService`; món chưa có recipe published bị ẩn/không mở được; xem công thức nhà hàng, chọn khẩu phần/giá và snapshot định lượng theo tier |
 | `/cart` | `pages/Cart/CartLayout.jsx`, `utils/cartStorage.js` | Hai giỏ riêng theo tài khoản, tự chọn giỏ có việc; rỗng vẫn vào tab xem đơn cũ được |
-| `/cart/bookings` | `pages/Booking/BookingsPage.jsx`, `EditBookingModal.jsx` | `BookingTableController`, `BillController`, `BookingTable`, `User`, `Stock`; 5 bước, giờ/ngày/bàn, mốc chuẩn bị cũ, thanh toán, sửa/hủy và lượt |
-| `/cart/deliveries` | `pages/Delivery/DeliveriesPage.jsx`, `EditDeliveryModal.jsx` | `OrderController`, `DeliveryController`, `Delivery`, `DeliveryDistanceService`, `User`, `Stock`; địa chỉ/phí, hẹn giờ mới vs sửa, dời lịch, giao ngay khóa sửa |
-| Thanh toán, ưu đãi, điểm | Hộp thanh toán ở Booking/Delivery, `pages/Payment/PaymentResultPage.jsx` | `BillController::payWithPointsByOrder`, `VnpayController`, `SaleOffEvent`, `User::updateMembership`, `Points`; thu riêng ship, thưởng theo hạng trước trả, thu hồi khi hủy |
-| `/profile` | `pages/User/ProfileLayout.jsx`, `ProfilePage.jsx` | `UserController`; giới hạn sửa hồ sơ khác đăng ký, đổi/cắt/lưu avatar, đổi mật khẩu, điểm/lượt |
-| `/profile/orders` | `pages/Order/OrdersPage.jsx`, `components/Chatbot/SaveInvoiceMenu.jsx` | `OrderController::myBillsJson`, `BillController::exportPDF`, `ChatbotController::saveInvoice`; xem/lưu hóa đơn, không có sửa đơn |
-| `/profile/ratings` | `pages/Rating/RatingPage.jsx`, `components/CollapsibleSection.jsx` | `RatingController`, `CommunityRecipeController`, `RecipeIngredientSet`, `ContentModerationService`; đánh giá trực tiếp, cộng đồng bên dưới, trùng chia sẻ toàn cộng đồng vs trùng lưu cùng người/món |
-| `/payment-result`, `/refund-result` | `pages/Payment/PaymentResultPage.jsx`, `pages/Refund/RefundResultPage.jsx` | `VnpayController`, `BillController`, các nhánh hủy Points; phân biệt kết quả tạm/chính thức, khoản hoàn/điểm thưởng bị thu hồi |
-| Cài đặt, chuông | `components/SettingsMenu.jsx`, `NotificationCenter.jsx`, `i18n.js` | `UserController::updatePreferredLanguage`, `UserNotificationController`, `UserNotificationService`; công tắc đổi ngay, cài nhận tin cần Lưu, không có route riêng |
-| Chat, ảnh, lịch sử | `components/Chatbot/ChatbotWidget.jsx`, `sendVisualJob.js`, `ImageLibrary.jsx`, `SaveInvoiceMenu.jsx` | `ChatbotController`, `ChatVisualContext`, `ChatImageStorage`, `SavedInvoiceLibrary`, `ContentModerationService`; phạm vi, sở hữu, ngày chat, ảnh mới/ảnh cũ, xóa ảnh khác hủy đơn |
+| Ảnh không gian và từng bàn (01/12/2026) | `components/RestaurantGallery.jsx`, `pages/Home/HomeApp.jsx`, `pages/Booking/BookingsPage.jsx`, `pages/Delivery/DeliveriesPage.jsx`; quản trị tại `pages/Admin/AdminRestaurantPage.jsx` | `RestaurantGalleryController`, `RestaurantPhoto`, migration `2026_12_01_000001_create_restaurant_photos_table`; banner trang chủ có điều khiển/tự chuyển 30 giây, ảnh/chú thích Việt–Anh, ảnh bàn mặc định từ thư viện `public/tables`, ảnh bàn xem độc lập với chọn, dữ liệu trống không được suy đoán |
+| `/cart/bookings` | `pages/Booking/BookingsPage.jsx`, `EditBookingModal.jsx`, `EditAssistedBookingModal.jsx`, `components/SeatingSelection.jsx`, `components/SeatingPicker.jsx`, `hooks/useSeatingReview.js` | `BookingTableController`, `BillController`, `SeatingController`, `VnpayController`, `Admin/OrderWorkflowController`, `Delivery`, `BookingTable`, `User`; thanh toán rồi chờ duyệt, lead time món đặt trước theo tổng khẩu phần, theo dõi khách đến/phục vụ/rời và dọn bàn |
+| Sơ đồ chọn bàn và quản lý loại/bàn (02/12/2026) | `components/SeatingPicker.jsx`, quản trị `pages/Admin/AdminRestaurantPage.jsx` | `RestaurantLayout`, `RestaurantTablesSeeder`, `RestaurantGalleryController`, `RestaurantTableZone`; bố trí mặc định 27 bàn/4 tầng, quản trị có thể thêm loại/bàn, kéo đổi vị trí, thêm/xóa hàng cột và ẩn bàn; khách chỉ thấy bàn hoạt động và lưới đã lưu; booking giữ ID bàn ổn định và số bàn lịch sử khi số hiển thị được tái dùng |
+| `/cart/deliveries` | `pages/Delivery/DeliveriesPage.jsx`, `EditDeliveryModal.jsx` | `OrderController`, `DeliveryController`, `Admin/OrderWorkflowController`, `Delivery`, `DeliveryDistanceService`, `User`; thanh toán rồi chờ duyệt, lịch dự tính và mốc thực tế, trạng thái bếp/bàn giao/giao |
+| Thanh toán, ưu đãi | Hộp thanh toán ở Booking/Delivery, `pages/Payment/PaymentResultPage.jsx` | `VnpayController`, `SaleOffEvent`; thu riêng phí ship trực tiếp bởi shipper |
+| `/profile` | `pages/User/ProfileLayout.jsx`, `ProfilePage.jsx` | `UserController`; giới hạn sửa hồ sơ khác đăng ký, đổi/cắt/lưu avatar, đổi mật khẩu, vé bình chọn và quota đơn |
+| `/profile/orders` | `pages/Order/OrdersPage.jsx`, `components/Chatbot/SaveInvoiceMenu.jsx` | `OrderController::myBillsJson`, `BillController::exportPDF`, `ChatbotController::saveInvoice`, `DeliveryReceiptController`; xem đơn, chuyển booking sang giao, báo chưa nhận |
+| Tra cứu đơn trong chatbot | `GeminiChatbotService::answerWithCustomerTools`, `CustomerChatbotTools::get_my_orders`, `pages/Delivery/DeliveriesPage.jsx`, `pages/Order/OrdersPage.jsx` | Mã hóa đơn chính xác được truy vấn cùng điều kiện user đăng nhập; mã không khớp không xác nhận tồn tại/thuộc ai và nhắc không dò đơn người khác. Nếu hỏi chung trả tối đa 30 đơn mới nhất. Địa chỉ không gửi cho Gemini; khi khách quên, hướng dẫn ngắn gọn tới thẻ đơn ở Giỏ hàng → Đặt ship, không nói lý do kỹ thuật |
+| `/profile/ratings` | `pages/Rating/RatingPage.jsx`, `components/CollapsibleSection.jsx`, `pages/Rating/DishProposalBuilder.jsx` | `RatingController`, `DishProposalController`, `BookingTable`, `ContentModerationService`; đủ điều kiện đánh giá theo đơn/tháng, danh sách món chưa đủ điều kiện, đề xuất và bình chọn món mới; không còn khu công thức cộng đồng hoặc chức năng chia sẻ công thức |
+| `/menu` | `pages/Menu/MenuPage.jsx` | `RatingController::eligibleDishes`; bộ lọc đăng nhập chỉ hiện món đã ăn trong tháng |
+| `/payment-result`, `/profile/refunds` | `pages/Payment/PaymentResultPage.jsx`, `pages/User/CustomerRefundsPage.jsx`, `pages/Admin/Orders/AdminRefundsTab.jsx` | `VnpayController`, `RefundController`, `Admin_RefundController`, `OrderWorkflowController`; theo dõi yêu cầu VNPay qua pending → processing → refunded → refund_received |
+| Cài đặt, chuông | `components/SettingsMenu.jsx`, `NotificationCenter.jsx`, `i18n.js` | `UserController::updatePreferredLanguage`, `UserNotificationController`, `UserNotificationService`; cài nhận tin cần Lưu, mã nhận hàng bắt buộc qua web và email tùy chọn |
+| Chat, ảnh, lịch sử | `components/Chatbot/ChatbotWidget.jsx`, `sendVisualJob.js`, `ImageLibrary.jsx`, `SaveInvoiceMenu.jsx` | `ChatbotController`, `ChatVisualContext`, `ChatImageStorage`, `SavedInvoiceLibrary`, `ContentModerationService`; câu hỏi địa chỉ giao chỉ được miễn cảnh cáo khi mã hóa đơn được xác thực thuộc đơn ship của tài khoản; yêu cầu ID khách vẫn bị chặn; phạm vi, sở hữu, ngày chat, ảnh mới/ảnh cũ, xóa ảnh khác hủy đơn |
 
 ## Những điểm cần giữ đúng khi thay đổi code
 
 - Một tính năng phải có cả vị trí lẫn điều kiện; hỏi nhiều phần không chỉ trả phần lý do.
 - “Chưa thấy” cần đường tìm từ mốc khách đang thấy. Không thấy trong viewport không đồng nghĩa không tồn tại.
-- Rating → phần đánh giá → bên dưới mới là Công thức thay thế; nút Chia sẻ ở đầu nội dung mục này; lưu bản công khai nằm trong hộp chi tiết. Trình chỉnh nguyên liệu chỉ ở Chi tiết món.
-- Sửa/hủy bàn phải trước mốc chuẩn bị 60 phút tính theo lịch cũ (backend từ chối cả khi đúng mốc); lịch mới hợp lệ không khôi phục hạn cũ.
-- Ship mới tính giờ hẹn với 45 phút chờ thanh toán; sửa đơn đã trả dùng 15 phút đệm. Không áp khoảng chờ 45 phút để hứa giao ngay vẫn có thời gian sửa.
+- Rating có phần đánh giá và luồng đề xuất/bình chọn món mới; không có mục công thức khách hàng.
+- Đặt bàn bắt buộc có ít nhất một món đặt trước và phải đủ thời gian chuẩn bị dự tính: 20 phút + 10 phút mỗi phần trong toàn bộ số lượng. UI và API chặn giỏ trống; checkout kiểm tra lại lead time theo tổng số phần. Chỉnh/hủy vẫn được khi đã qua mốc nấu dự kiến nếu admin chưa xác nhận bếp bắt đầu; giờ chuẩn bị là ước tính, không phải cam kết.
+- Lịch ship mới và lịch sau sửa dùng cùng công thức: bắt đầu nấu sớm nhất tại thời điểm muộn hơn giữa hiện tại và 07:00 ngày hoạt động phù hợp; sau đó cộng thời gian chuẩn bị theo số phần và thời gian giao theo địa chỉ. Hẹn quá giờ đóng cửa được xử lý sang ngày hoạt động tiếp theo; các mốc là ước tính.
 - Không hẹn giờ trong giờ phục vụ và kịp giao hôm đó thì nấu ngay sau thanh toán; ngoài giờ/cận đóng cửa có thể dời lịch. Dựa mốc nấu thật, không chỉ nhãn chờ chuẩn bị.
 - Ship nhập giờ/phút, không chọn ngày nhận tự do. Cả ngày/giờ giao dự kiến có thể thay đổi theo lịch.
-- Điều kiện đủ điểm thu hồi để hủy VNPay không được áp thành chặn hủy Points; hai nhánh xử lý khác nhau.
 - Sửa hồ sơ không dùng giới hạn email/điện thoại/tên của đăng ký.
 - Lưu hóa đơn là dropdown PDF/chat; ngôn ngữ là công tắc, không phải item English để bấm.
 - Nội dung mẫu không được quảng cáo thành đánh giá khách đã mua/trải nghiệm được xác minh.
@@ -62,12 +66,127 @@ Các test không migrate/seed: kiểm kê routes frontend và whitelist ngữ c�
 Khi thử trực tiếp Gemini, dùng tình huống giả lập không chứa thông tin cá nhân, ghi cả các lần không nhận phản hồi và câu trả lời sai/thiếu. Không gọi kết quả đạt chỉ vì request HTTP thành công. Bộ tình huống nên phủ:
 
 1. Menu: tìm đề xuất, chưa chọn yêu thích; chọn đủ 3; ô tìm bị khóa; kết quả ít/trống.
-2. Chi tiết món: tìm nút công thức ở dưới các bước nấu; giữ nguyên chưa tạo được; preview không khớp/hết hạn; trùng bản riêng; vị trí nút xóa.
-3. Rating: chưa chọn món; đã chọn nhưng chỉ thấy đánh giá; thu gọn; tìm lưu bản cộng đồng khác tìm chia sẻ; trùng chia sẻ vs trùng lưu; thật/giả.
+2. Chi tiết món: kiểm tra đúng các thao tác khách hiện có; không hướng dẫn biến thể phở/profile đã ngừng hoạt động.
+3. Rating: chưa chọn món; điều kiện chọn món theo tháng; đánh giá; đề xuất/bình chọn; hỏi về chia sẻ công thức thì giải thích hiện không hỗ trợ.
 4. Bàn: chưa có món; đổi số/loại bàn từ sơ đồ; bàn bị chiếm; quá giờ thanh toán; quá mốc cũ dù muốn dời lịch mới.
 5. Ship: nơi nhận khác GPS; bị từ chối quyền vị trí; không có tuyến; hẹn quá sớm; không hẹn giờ vừa trả không sửa được; dời sáng hôm sau; lịch sau sửa nấu ngay.
-6. Điểm/hủy: trả bằng điểm vẫn thưởng hạng; 0đ không miễn phí; dùng chung lượt; chờ hoàn; VNPay thiếu điểm thu hồi; ảnh cũ không xác nhận trạng thái hiện tại.
+6. Hủy/hoàn: dùng chung lượt hủy; chờ hoàn không phải đã hoàn; ảnh cũ không xác nhận trạng thái hiện tại.
 7. Hồ sơ/auth: hồ sơ khác đăng ký; lưu avatar khác lưu thông tin; OTP hết hạn/nhập sai; phiên kết thúc khác khóa tài khoản/khóa chat.
 8. Lịch sử/kết quả/cài đặt/chat: tìm PDF hoặc ảnh hóa đơn; muốn sửa từ lịch sử; kết quả chưa xác nhận; công tắc ngôn ngữ vs lưu thông báo; ảnh/lịch sử theo ngày, xóa ảnh không xóa đơn.
 
 Thử tiếp nối nhiều lượt và cách diễn đạt khác, cả hai ngôn ngữ, ảnh cắt, mobile và sáng/tối; không chỉ một câu mẫu đã ghi trong kiến thức.
+
+
+## Cập nhật 01/12/2026: ảnh không gian và bàn
+
+- Phía khách: banner trang chủ có ảnh không gian với nút chuyển và tự chạy 30 giây (hiển thị cho user và admin); `/cart/bookings` và `/cart/deliveries` không có thẻ khám phá ảnh. Bước 2 Chọn chỗ ngồi vẫn có sơ đồ và chi tiết ảnh, sức chứa, vị trí theo số bàn, rồi chọn riêng. Giữ nguyên kiểm tra bàn trống, số lượng/loại bàn và thanh toán.
+- Phía quản trị: `/admin/restaurant` (Không gian nhà hàng) gồm Không gian nhà hàng và Danh sách bàn. Có tải ảnh JPG/PNG/WebP tối đa 5 MB, sửa/thay tệp ảnh và chú thích Việt/Anh, mặc định mọi ảnh là minh họa, sắp thứ tự và xóa ảnh. Ảnh không gian xuất hiện trong banner trang chủ, nền trang chủ vẫn là `dishes/00.jpg`. Vị trí/mô tả bàn có hai ngôn ngữ; sức chứa vẫn lấy từ loại bàn. Danh sách admin hiển thị ảnh theo loại sức chứa cho từng bàn khi chưa có ảnh riêng.
+- Chưa cung cấp ảnh thật: trạng thái trống, không có ảnh mẫu giả danh ảnh thật. Chatbot chỉ biết đường xem ảnh, không tự có dữ liệu ảnh/khu vực từng bàn; không khẳng định vị trí khi chưa được cung cấp.
+- Đã cập nhật `[space]`, chỉ mục trang đặt bàn, bản đồ giao diện và hướng dẫn tư vấn. Khi đổi đường đi hoặc khả năng xem/chọn, cập nhật đồng thời các nguồn này.
+
+
+## Luồng chọn chỗ ngồi 01/12/2026
+
+- Tạo mới: Ngày & Giờ → Chọn chỗ ngồi → Xác nhận & Thanh toán. `SeatingPicker.jsx` dùng trong tạo mới và sửa đơn có `guest_count`; đơn cũ vẫn dùng phần sửa cũ.
+- `SeatingPlanner` tính tổ hợp tối đa 3 bàn đủ chỗ, loại trừ mọi đặt bàn chưa hủy chồng giờ. Ngồi gần nhau yêu cầu cùng floor/zone_code. Tầng bắt buộc lọc cứng; tầng ưu tiên/loại bàn xếp hạng, cảnh báo khi không khớp. Chấp nhận ngồi tách là lựa chọn chủ động.
+- `SeatingController`: suggestions kiểm tra ngày/giờ, chỉ loại trừ đơn đang sửa thuộc chính tài khoản; review dùng snapshot bàn trống để đánh giá phương án. Biểu mẫu khách tự chọn điều kiện, không còn ô nhập mô tả hay chức năng AI hiểu nhu cầu.
+- `RestaurantLayout` là sơ đồ minh họa mặc định 27 bàn trên bốn tầng, 12 bàn 2 chỗ ở tầng trệt và 15 bàn loại khác ở ba tầng trên; tổng mặc định 144 chỗ. Admin có thể thêm loại bàn (tên Việt/Anh, sức chứa, ảnh/chú thích) và bàn; ảnh loại bàn tham chiếu bằng `table_type_id` để các loại cùng sức chứa vẫn độc lập. Seeder giữ các loại mặc định, nạp bàn mẫu và làm mới thư viện ảnh mặc định. Thay đổi migration theo quy ước được áp dụng bằng migrate:fresh --seed; không tự reset database đang dùng.
+- `BillController::store` kiểm tra sức chứa/khu/bàn trống trong transaction khi có số khách. `BookingTableController::modify` giữ điều kiện cho đơn có số khách; DB exclusion constraint vẫn chống đặt chồng giờ. Chưa thanh toán không coi là đặt thành công.
+- Ảnh của từng loại bàn do `RestaurantGalleryController` quản lý theo `table_type_id`; chỉ dùng khi bàn không có ảnh riêng và hiển thị nhãn minh họa. Thứ tự hiển thị chỉ dùng cho ảnh không gian. Không cần ảnh để chạy bộ đề xuất.
+- Nguồn UI: `pages/Booking/BookingsPage.jsx`, `EditAssistedBookingModal.jsx`, `components/SeatingPicker.jsx`, `pages/Admin/AdminRestaurantPage.jsx`, `utils/seating.js`. Kiến thức: `[seating]`, `[booking]`, `[space]`, chỉ mục `/cart/bookings`, layout và script bước chọn bàn đã đồng bộ.
+
+- Nền trang chủ luôn dùng ảnh mặc định `dishes/00.jpg`; ảnh không gian trong thư viện không thay nền này. Hai ảnh không gian hiển thị trong banner trang chủ (user và admin), có nút chuyển và tự chuyển mỗi 30 giây; Đặt bàn/Đặt ship không còn khu vực khám phá ảnh. Nhãn Ảnh minh họa hiển thị cùng ảnh không gian/bàn ở banner và khu vực xem bàn.
+
+
+## Chặn bàn thừa (01/12/2026)
+
+- `SeatingPlanner::hasRedundantTable` loại tổ hợp có thể bỏ bàn mà vẫn đủ chỗ. Áp dụng trong đề xuất, `assertSelection` khi tạo/sửa và `assertOrderSelection` trước khi tạo liên kết VNPay. Không thay đổi việc xử lý callback cho giao dịch đã diễn ra. Đơn mới bắt buộc có `booking_table.guest_count`; đơn cũ không có số khách không bị suy đoán.
+- `utils/seating.js::selectionDetails` dùng cùng quy tắc, trả các tập con tối giản thỏa khu và tầng bắt buộc, ưu tiên gần nhau. `SeatingPicker` cảnh báo, cho khách xem/áp dụng phương án giảm qua xác nhận; lựa chọn dư ghế cần thiết vẫn hợp lệ. Phương án khác ít ghế dư hơn là tư vấn tùy chọn, không chặn.
+- `BookingsPage` chặn đi tiếp/xác nhận; `EditAssistedBookingModal` khóa lưu khi lựa chọn không hợp lệ. Việt/Anh, theme và responsive dùng khung hiện tại. Kiến thức quy tắc, layout và tư vấn đã cập nhật; đường đi kịch bản không thay đổi.
+
+
+## Bảng chọn bàn riêng (01/12/2026)
+
+- `components/SeatingSelection.jsx` bọc `SeatingPicker`: trên bước 2 và màn sửa đơn chỉ hiện tóm tắt và nút mở. Tạo bản sao số khách/nhu cầu/bàn khi mở; mọi callback bên trong chỉ sửa bản tạm. Hủy/Đóng/Escape giữ nguyên bản cũ. Xác nhận lựa chọn xác thực và kiểm tra bàn trống trước khi cập nhật cả nhu cầu lẫn bàn rồi đóng. Lỗi hoặc bàn vừa bận không cập nhật bản đã lưu.
+- `SeatingPicker` cung cấp trạng thái bận/lỗi để khóa xác nhận, bố cục hai cột desktop và xếp dọc mobile; ảnh/mô tả phương án thu gọn trong Xem ảnh và chi tiết. Header/footer bảng cố định, body cuộn; mobile dùng toàn màn hình. Bảng khóa cuộn trang nền, giữ focus trong bảng và trả focus về nút mở khi đóng.
+- `BookingsPage` và `EditAssistedBookingModal` dùng cùng wrapper. Xác nhận bảng không tạo/sửa đơn hay thanh toán; các kiểm tra backend ở bước đặt/lưu đơn vẫn giữ nguyên. Cập nhật `[booking]`, `[space]`, `[seating]`, bản đồ giao diện, hướng dẫn tư vấn và lời bước trong script; chỉ mục trang và đường dẫn không đổi.
+
+- Điều chỉnh điều khiển bảng chọn bàn: Sơ đồ bàn/Danh sách bàn tô đỏ nút đang chọn; Xem phương án chỉ ở Hỗ trợ chọn bàn. Chế độ tự chọn vẫn có nút Kiểm tra lại riêng khi lỗi tải bàn trống. Các nguồn kiến thức quy tắc, layout và tư vấn đã đồng bộ.
+
+
+## Rà soát AI theo tình hình bàn trống (01/12/2026)
+
+Gemini chỉ tham gia rà soát lựa chọn thủ công bằng dữ liệu bàn trống; hệ thống kiểm tra quy tắc và tính phương án bằng backend. Phần nhận mô tả tự do để điền điều kiện đã được gỡ khỏi giao diện đặt bàn.
+
+`ConcurrentSeatingCheckoutTest` và `tests/Fixtures/seating_checkout_worker.php` chạy hai tiến trình PHP độc lập với hai khách giả lập cùng bàn/giờ, xác nhận cả hai đang chờ khóa transaction trước khi cho chạy. Kết quả thực tế: một HTTP 201, một HTTP 422; DB chỉ có một order, bill, booking và order item, không có đơn dở của request thua. Chỉ chạy trên `hgh_restaurant_test`, không thanh toán hay sử dụng tài khoản thật. Đây là kiểm tra cạnh tranh lúc tạo đơn, không thay thế kiểm thử hoàn tiền VNPay.
+
+Sửa lỗi xác nhận tạo đơn: `OrderCodeGenerator::generateBillId` khóa cấp mã chung trong transaction và bỏ qua mã hóa đơn đã dùng, tránh xung đột giữa booking_stt mới theo nhóm với hóa đơn cũ theo booking_id từng bàn. Không sửa mã hóa đơn đã tồn tại. `SeatingPlannerTest` tái hiện hai lần tạo đơn liên tiếp khi có mã cũ trùng. `BookingsPage` bỏ đếm ngược/reset khi tạo đơn thất bại, giữ thông tin và cho thử lại; chỉ các hành vi hủy sau khi tạo đơn vẫn dọn đơn như trước. Đã đồng bộ rules/layout/guidance; đường dẫn và script không đổi.
+
+- Thay quy tắc chỉ bỏ bớt bàn bằng `SeatingPlanner::reviewSelection` và `assertEfficientSelection`: so toàn bộ bàn khả dụng theo khung giờ, tối đa số bàn hiện tại, giữ tầng nếu lựa chọn cùng một tầng và không làm nhóm vốn ngồi gần bị tách. Khi còn phương án ít ghế dư hơn, phải chọn lại; ưu tiên loại bàn không được vượt điều kiện này. `suggest` cũng lọc phương án không tối ưu theo các ràng buộc đó.
+- Endpoint `/booking-tables/seating/review` lấy snapshot thật ở server rồi gọi `GeminiChatbotService::reviewSeatingSelection`. Gemini độc lập rà soát và ưu tiên index phương án đã được chứng minh hợp lệ. Kết quả mâu thuẫn hoặc index ngoài danh sách bị loại; trạng thái chưa được AI rà soát được báo đúng. Không gửi thông tin người dùng/đơn của khách khác. Cache 30 giây chỉ cho snapshot công khai giống hệt, vẫn đọc lại bàn trống trước mỗi lần.
+- `useSeatingReview` gọi tự động sau 850 ms khi đổi lựa chọn, số khách hoặc nhu cầu ở cả hai chế độ. Bỏ phản hồi cũ/hủy request khi thay tiếp, khóa xác nhận khi chờ/lỗi/không phù hợp. `SeatingSelection` kiểm tra lại khi xác nhận; backend tạo/sửa/thanh toán kiểm tra hiệu quả độc lập, không gọi AI trong transaction. Không đổi xử lý callback thanh toán đã diễn ra.
+- Đã bỏ hẳn dòng Dư ... chỗ; bỏ bất kỳ bàn nào... khỏi `SeatingSummary` và bản dịch. Thay thông báo tùy chọn ít dư hơn thành hướng dẫn chọn lại khi có phương án khả dụng phù hợp. Các hướng dẫn cũ về chỉ bỏ bàn/cho phép dư ghế mặc định được thay bằng chính sách mới trong rules/layout/guidance.
+
+
+## Bố trí 27 bàn và đơn seed tương thích (02/12/2026)
+
+- Bố trí seeder: tầng trệt A 1–6/B 7–12, đều bàn 2 chỗ; tầng 1 A 13–15/B 16–17; tầng 2 A 18,20,19/B 21,22; tầng 3 A 23,25,24/B 26,27. Sức chứa theo tầng 24/30/45/45, tổng 144. Khu là nhóm vị trí và ràng buộc ngồi gần; không còn trường/cơ chế cụm.
+- Tối đa 3 bàn mỗi đơn và 40 khách vẫn giữ nguyên; 144 là tổng sức chứa toàn nhà hàng, không phải giới hạn khách mỗi đơn. `TableSeatingPlanner` tính đủ loại 2/5/10/15. Ngồi gần nhau yêu cầu cùng tầng/khu; ngồi tách cần khách chọn chủ động.
+- `OrdersSeeder` lấy số bàn/sức chứa/khu từ DB; nếu ngồi gần thì chọn cùng khu khi đủ bàn, còn ngồi tách lưu `seating_together=false`. Lưu `guest_count` cho đơn đặt bàn; đơn ship giữ `guest_count=null`. Kiểm tra lịch trùng và constraint PostgreSQL vẫn bảo vệ lúc insert. Mã bill/booking/order tiếp tục theo ngày.
+- DatabaseSeeder gọi seeder bàn và ảnh loại sau khi tạo bảng/types. Cần `migrate:fresh --seed` trên database được phép reset để dựng lại số bàn 1–27 và 4 loại ảnh; không tự reset database đang dùng. Bố trí admin/khách lấy chung `restaurant_tables`.
+
+
+## Thay ảnh trong hộp chỉnh sửa (01/12/2026)
+
+- AdminRestaurantPage cho chọn ảnh ở cả thêm/sửa, xem trước bằng object URL, chỉ bắt buộc tệp khi thêm. Không chọn tệp khi sửa thì giữ ảnh; Hủy không gửi thay đổi. Ô tick minh họa đã bỏ ở cả hai biểu mẫu. Client chỉ gửi các trường chú thích/thứ tự và tệp tùy chọn, không cho đổi đích ảnh trong lúc chỉnh sửa.
+- restaurantAPI.updatePhoto gửi multipart POST với _method=PUT để PHP nhận tệp, vẫn tương thích PUT JSON sửa thông tin. RestaurantGalleryController dùng cùng luật JPG/PNG/WebP tối đa 5 MB và 10000 pixel; giữ ID/đích ảnh, lưu tệp mới rồi khóa bản ghi trong transaction, dọn tệp mới nếu DB lỗi, chỉ xóa tệp cũ sau khi lưu DB. URL ảnh có phiên bản theo path để trình duyệt hiển thị ảnh thay thế.
+- Backend luôn lưu is_illustration=true khi tạo/sửa, mặc định model/schema cũng true. Public gallery trả nhãn minh họa cho cả ảnh cũ; không cần backfill hoặc migration mới. Không đổi điều kiện đặt bàn; rules/layout/guidance đã đồng bộ.
+- RestaurantGalleryTest kiểm tra thay ảnh không gian/loại bàn/bàn cụ thể qua multipart, giữ ID/đích, dọn tệp cũ, ảnh sai giữ nguyên tệp/thông tin, và sửa thông tin không cần ảnh hay trường minh họa.
+
+
+## Bộ ảnh mặc định HGH (01/12/2026)
+
+- Nguồn gốc `backend/public/pics/HGH_Restaurant_pic1.png` đến `HGH_Restaurant_pic6.png`: lần lượt mặt tiền, nội thất chính, ảnh minh họa bàn 2, 5, 10, 15 chỗ. Runtime không lấy ảnh bàn trực tiếp từ `pics`; `backend/public/tables` là bản thư viện được dùng cho bốn ảnh loại bàn. Ảnh chỉ minh họa, không xác nhận sức chứa thực tế hay mặt bằng từ ảnh.
+- `RestaurantTablesSeeder` gọi `RestaurantGallerySeeder`: hai ảnh không gian được lưu trong public storage, còn bốn ảnh loại bàn trong database trỏ tới `tables/HGH_Restaurant_pic3.png` đến `pic6.png`. Mỗi lần seed bàn, seeder xóa các tệp hình ảnh trong `public/tables`, rồi chép lại đủ sáu ảnh từ `pics`; các tệp không phải hình được giữ nguyên. Ảnh không gian chỉ xuất hiện trong banner trang chủ, không làm nền trang chủ.
+- Có thể chạy riêng `php artisan db:seed --class=RestaurantTablesSeeder` để dựng lại bàn và thư viện ảnh mà không reset đơn/tài khoản. Gallery admin vẫn lưu ảnh tải lên trong public storage; ảnh tải lên không bị xóa khi thư viện `tables` được làm mới. Chạy seed bảng mặc định theo quy trình này sẽ khôi phục ảnh loại bàn về bộ ảnh `pics`.
+- RestaurantGalleryTest kiểm tra seed mới/chạy lại sáu ảnh gốc, API ảnh không gian/loại bàn, fallback đủ 27 bàn, tái sử dụng ảnh admin và giữ ảnh không liên quan. Cập nhật rules/layout/guidance; banner trang chủ tự chuyển 30 giây và không đổi kịch bản nút hay đường dẫn.
+
+## Hoàn tiền VNPay (04/12/2026)
+- Nguồn hành vi/điều kiện: customer_rules.txt mục [payment_refund]; nguồn vị trí/thao tác: customer_layout.txt trang /profile/refunds; nguồn tư vấn: website_knowledge.txt mục Thanh toán và hoàn tiền.
+- CustomerWebsiteKnowledge::PAGE_TOPICS đưa /profile/refunds tới các mục hủy và lịch sử.
+- Trạng thái: pending → processing → refunded → refund_received. Admin gửi yêu cầu hoàn qua VNPay; chỉ kết quả API có chữ ký hợp lệ mới ghi nhận refunded. Khách xác nhận nhận tiền sau khi khoản tiền thực sự về tài khoản; không khẳng định có tiền về chỉ từ trạng thái provider chấp nhận yêu cầu.
+
+## Chuyển đặt bàn sang giao hàng (02/12/2026)
+- Nguồn điều kiện: customer_rules.txt mục [booking_delivery_transfer]; nguồn thao tác: customer_layout.txt trang /profile/orders; nguồn tư vấn: website_knowledge.txt mục Chuyển đặt bàn sang giao hàng.
+- CustomerWebsiteKnowledge::PAGE_TOPICS cho /profile/orders bổ sung booking/delivery để tư vấn deadline, trạng thái yêu cầu và báo phí.
+- Yêu cầu gồm địa chỉ/lý do; hệ thống lưu thời gian giao dự kiến riêng với booking gốc. Điều phối chấp nhận thì tạo delivery thật và giải phóng bàn; không thu khoản chuyển/đóng gói bổ sung.
+
+## Cập nhật luồng đặt bàn, hoàn tiền và chuyển đơn (05/12/2026)
+- Nguồn hành vi/điều kiện: customer_rules.txt mục [booking], [payment_refund], [booking_delivery_transfer]; nguồn vị trí/thao tác: customer_layout.txt phần lịch sử đơn, yêu cầu hoàn và chuyển đơn; nguồn tư vấn: website_knowledge.txt các phần trạng thái booking, VNPay và chuyển đơn.
+- Khách báo đến/rời là tín hiệu; admin xác nhận theo start_time và điều kiện món. No-show tự sinh tại end_time nếu thiếu xác nhận đến từ user/admin. Bồi thường do món trễ được xử lý trực tiếp tại chỗ.
+- Chuyển booking chỉ yêu cầu địa chỉ/lý do, có queue riêng, giữ order ID và booking audit; không có khoản phí phát sinh.
+- Hoàn tiền chỉ hiển thị hoàn tất sau xác nhận VNPay; docs không hướng dẫn chatbot nói đã hoàn nếu kết quả provider chưa xác nhận.
+- Bắt đầu chuẩn bị booking dựa trên `start_time - (20 phút + 10 phút mỗi phần)`; scheduler chỉ nhắc admin, còn admin bấm xác nhận mới consume kho và thông báo khách. Web notification luôn bật; email theo opt-in.
+- Transfer được gửi sau thanh toán tới trước `end_time` nếu đơn chưa terminal/cancelled, kể cả đã bắt đầu chuẩn bị. Hủy do món trễ được nhà hàng bồi thường trực tiếp, không tạo refund VNPay.
+- Hoàn hủy qua VNPay cần phản hồi API có chữ ký hợp lệ; thiếu metadata, timeout hoặc trạng thái chưa cuối cùng vẫn giữ yêu cầu đang xử lý để đối soát.
+
+## OTP nhận đơn giao (03/12/2026)
+- Nguồn hành vi: customer_rules.txt mục [delivery_receipt]; thao tác: customer_layout.txt mục Mã nhận đơn giao; tư vấn: website_knowledge.txt mục Mã OTP nhận hàng.
+- Backend: `DeliveryReceiptCode`, `OrderWorkflowController`, `DeliveryReceiptController`; web notification luôn bắt buộc, email theo tùy chọn; mã không xuất hiện trong giao diện/API của khách vận hành.
+- `/profile/orders` được đưa vào PAGE_TOPICS cho delivery_receipt. Không hướng dẫn khách đọc mã trước khi nhận món/trả phí shipper; mã sai/hết hạn/báo chưa nhận chuyển sang điều phối xác minh.
+
+## Điều chỉnh giờ giao dự tính và xử lý món no-show (03/12/2026)
+- Nguồn thao tác khách: customer_layout.txt phần /cart và chuông thông báo; nguồn tư vấn: website_knowledge.txt phần luồng đơn và delivery; quy tắc chatbot: customer_rules.txt mục [delivery_reschedule_notice].
+- Điều phối phải nhập lý do khi đổi lịch; event workflow lưu mốc dự tính cũ/mới và khách nhận thông báo ở chuông website. Mốc thực tế không bị thay bởi lịch dự tính.
+- Bếp có thể ghi nhận món no-show là xử lý suất nhân viên hoặc hao hụt bằng event riêng; đây là ghi chú vận hành, không sửa sổ kho và không xác nhận món đã nấu.
+- Giao thất bại/ngoại lệ được điều phối chốt là terminal `failed`; tiền món dùng RefundRequest VNPay qua hàng đợi admin. Phí ship trực tiếp với shipper không đưa vào hoàn của nhà hàng.
+
+## Hạn mức thao tác tuần (02/12/2026)
+- Rules: customer_rules.txt mục [weekly_actions]; vị trí: customer_layout.txt phần /profile; hướng dẫn: website_knowledge.txt mục Hạn mức thao tác khách hàng.
+- /profile hiển thị quota khả dụng: hủy và chuyển đặt bàn sang giao dùng chung; chỉnh sửa độc lập. Tuần lịch bắt đầu thứ Hai theo múi giờ app.
+- Pending cancellation/refund và booking transfer được tính là lượt giữ chỗ; chỉ hoàn tất/được điều phối chấp nhận mới tiêu hao. Admin từ chối và lỗi hoàn tiền không tiêu hao.
+
+## Luồng vận hành đơn ship và xác nhận nhận hàng (05/12/2026)
+- Nguồn hành vi/điều kiện: `customer_rules.txt` mục `[delivery]` và `[delivery_receipt]`; thao tác: `customer_layout.txt` phần Giỏ hàng/Đặt ship, Lịch sử giao dịch và Mã nhận đơn giao; tư vấn: `website_knowledge.txt` mục Luồng đơn ship; `/profile/orders` đã có chủ đề `delivery` và `delivery_receipt` trong `CustomerWebsiteKnowledge::PAGE_TOPICS`.
+- `/cart/deliveries`, `/profile/orders`, `DeliveryReceiptController`, `OrderWorkflowController`, `Delivery`, `Stock`, `UserNotificationService` cùng mô tả trạng thái và hành động nhận hàng. Đơn không hẹn giữ trống các mốc dự kiến tới lúc bếp bắt đầu; mốc nấu thực tế tách khỏi ETA.
+- OTP được gửi tới khách và courier được gán; sau xác thực, khách xác nhận nhận hàng trên Đặt ship hoặc Lịch sử. Không cập nhật `script_nodes.json`: đường kịch bản chatbot không đổi.

@@ -1,10 +1,12 @@
 import IngredientLimitModal from '../../components/IngredientLimitModal';
+import EditAssistedBookingModal from './EditAssistedBookingModal';
 import { translateIngredients } from '../Menu/DishDetailPage';
 import i18n from '../../i18n.js';
 import React, { useState, useEffect, useMemo } from 'react';
 import { bookingService } from '../../services/api';
 import { Modal } from '../../components/Shared';
 import { getTableSelectionLimitMessage } from '../../i18nMessageFormatters';
+import { earliestBookingArrival, preparationMinutesForPortions } from '../../utils/orderSchedule';
 
 // Modal chỉnh sửa đơn đặt bàn ĐÃ thanh toán: ngày giờ, số lượng + loại bàn, số thứ tự bàn.
 // Dùng state riêng, không dùng chung với wizard đặt bàn mới ở BookingsPage (wizard gắn chặt
@@ -98,7 +100,11 @@ const parseTimeRange = (sh, sm, eh, em) => {
  *  - onClose: đóng modal
  *  - onSaved({ date, attemptsLeft }): gọi sau khi lưu thành công
  */
-export default function EditBookingModal({ isOpen, bill, attemptsLeft, getServerNow, onClose, onSaved }) {
+export default function EditBookingModal(props) {
+    return props.bill?.guest_count ? <EditAssistedBookingModal {...props} /> : <LegacyEditBookingModal {...props} />;
+}
+
+function LegacyEditBookingModal({ isOpen, bill, attemptsLeft, getServerNow, onClose, onSaved }) {
     const orderId = bill?.order_id;
     const original = useMemo(() => getOriginal(bill), [bill]);
 
@@ -191,6 +197,10 @@ export default function EditBookingModal({ isOpen, bill, attemptsLeft, getServer
 
     // Ngày nhỏ nhất/lớn nhất được phép chọn (theo giờ server, khớp giới hạn backend 60 ngày)
     const serverNow = getServerNow();
+    const portionCount = (bill?.items || bill?.order?.items || []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+    const preparationMinutes = preparationMinutesForPortions(portionCount);
+    const earliestStart = earliestBookingArrival(serverNow, preparationMinutes);
+    const earliestStartLabel = earliestStart.toLocaleString(i18n.resolvedLanguage === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'short', timeStyle: 'short' });
     const minDate = toLocalDateStr(serverNow);
     const maxDate = toLocalDateStr(new Date(serverNow.getTime() + 60 * 24 * 60 * 60 * 1000));
 
@@ -215,8 +225,8 @@ export default function EditBookingModal({ isOpen, bill, attemptsLeft, getServer
         if (range.eMin - range.sMin > 90) return 'Chỉ được đặt bàn tối đa 90 phút. Vui lòng chỉnh lại thời gian.';
 
         const bookingDateTime = new Date(`${bookingDate}T${range.start}:00`);
-        if (bookingDateTime < new Date(serverNow.getTime() + 60 * 60000)) {
-            return 'Giờ đến phải sau thời điểm hiện tại ít nhất 60 phút.';
+        if (bookingDateTime < earliestStart) {
+            return `${i18n.t('Món đặt trước cần đủ thời gian chuẩn bị. Giờ đến sớm nhất có thể chọn:', { ns: 'legacy', keySeparator: false })} ${earliestStartLabel}`;
         }
         return null;
     };
@@ -301,7 +311,7 @@ export default function EditBookingModal({ isOpen, bill, attemptsLeft, getServer
             if (data?.stock_status) {
                 setStockError(data);
             } else {
-                setSaveError(data?.message || err.message || 'Không thể chỉnh sửa đơn. Vui lòng thử lại.');
+                setSaveError(data?.message || i18n.t('apiErrors.networkError'));
             }
         } finally {
             setSaving(false);
@@ -343,6 +353,9 @@ export default function EditBookingModal({ isOpen, bill, attemptsLeft, getServer
                         <h3 className="font-bold text-base text-red-600 mb-1">{i18n.t("1. Ngày & giờ", { ns: 'legacy', keySeparator: false })}</h3>
                         <p className="text-gray-600 mb-3">{i18n.t("Giờ hoạt động: 07:00 - 22:00.", { ns: 'legacy', keySeparator: false }) + " "}<strong className="text-red-600">{i18n.t("Chỉ được đặt bàn tối đa 90'.", { ns: 'legacy', keySeparator: false })}</strong>
                         </p>
+                        {preparationMinutes > 0 && <p className="mb-3 rounded border border-amber-300 bg-amber-50 p-3 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+                            {i18n.t("Món đặt trước cần khoảng", { ns: 'legacy', keySeparator: false })} {preparationMinutes} {i18n.t("phút chuẩn bị dự tính. Giờ đến sớm nhất:", { ns: 'legacy', keySeparator: false })} {earliestStartLabel}. {i18n.t("Thời gian này chỉ là ước tính.", { ns: 'legacy', keySeparator: false })}
+                        </p>}
                         <div className="space-y-4">
                             <div>
                                 <label className="block font-semibold mb-1">{i18n.t("Ngày đặt", { ns: 'legacy', keySeparator: false })}</label>

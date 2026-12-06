@@ -3,7 +3,7 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuthContext } from '../context/AuthContext';
 
-// Sidebar chỉ dùng cho admin (khách và người dùng thường dùng Navbar ở trên cùng)
+// Sidebar dành cho tài khoản quản trị/nhân viên.
 const Sidebar = ({ open, setOpen }) => {
     const { t } = useTranslation();
     const { user } = useAuthContext();
@@ -19,7 +19,9 @@ const Sidebar = ({ open, setOpen }) => {
         { path: '/admin/stocks', label: t('navigation.stocks') },
         { path: '/admin/menu', label: t('navigation.dishes') },
         { path: '/admin/orders', label: t('navigation.orders') },
+        { path: '/admin/restaurant', label: t('restaurant.title') },
     ];
+    if (user?.role === 'staff') links.unshift({ path: '/courier/deliveries', label: t('common.courierDeliveries') });
 
     const roleLabel = user?.role
         ? user.role.charAt(0).toUpperCase() + user.role.slice(1)

@@ -5,13 +5,15 @@ import { notificationAPI, userAPI } from '../services/api';
 
 const NOTIFICATION_TYPES = [
     { id: 'booking_reminder', labelKey: 'settings.bookingReminder' },
+    { id: 'refund_update', labelKey: 'settings.refundUpdate' },
     { id: 'delivery_preparing', labelKey: 'settings.deliveryPreparing' },
     { id: 'account_locked', labelKey: 'settings.accountLocked' },
     { id: 'account_unlocked', labelKey: 'settings.accountUnlocked' },
+    { id: 'delivery_receipt_otp', labelKey: 'settings.deliveryReceiptOtp' },
 ];
 
 const DEFAULT_PREFERENCES = Object.fromEntries(
-    NOTIFICATION_TYPES.map(({ id }) => [id, { in_app: true, email: true }])
+    NOTIFICATION_TYPES.map(({ id }) => [id, { in_app: true, email: false }])
 );
 
 const SettingsMenu = ({
@@ -93,10 +95,10 @@ const SettingsMenu = ({
         }
     };
 
-    const togglePreference = (type, channel) => {
+    const togglePreference = (type) => {
         setPreferences((current) => ({
             ...current,
-            [type]: { ...current[type], [channel]: !current[type]?.[channel] },
+            [type]: { ...current[type], email: !current[type]?.email },
         }));
     };
 
@@ -167,7 +169,7 @@ const SettingsMenu = ({
             {open && (
                 <section
                     aria-label={t('common.settings')}
-                    className="absolute right-0 z-50 mt-2 w-[min(96vw,460px)] overflow-visible rounded-xl border border-gray-200 bg-white p-3 text-gray-800 shadow-xl"
+                    className={`absolute right-0 z-50 mt-2 w-[min(96vw,460px)] overflow-visible rounded-xl border p-3 shadow-xl ${isDarkAppearance ? 'border-gray-700 bg-gray-900 text-gray-100' : 'border-gray-200 bg-white text-gray-800'}`}
                 >
                     {showThemeToggle && (
                         <div className="grid grid-cols-3 items-center gap-2 rounded-lg px-2 py-2">
@@ -228,21 +230,13 @@ const SettingsMenu = ({
                                         <>
                                             <div className="space-y-1">
                                                 {NOTIFICATION_TYPES.map(({ id, labelKey }) => (
-                                                    <div key={id} className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto_auto] items-center gap-x-2 rounded-md px-1 py-2">
+                                                    <div key={id} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 rounded-md px-1 py-2">
                                                         <span className="min-w-0 text-xs font-semibold text-gray-800">{t(labelKey)}</span>
-                                                        <span className="text-xs text-gray-600">{t('settings.inApp')}</span>
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={preferences[id]?.in_app ?? true}
-                                                            onChange={() => togglePreference(id, 'in_app')}
-                                                            aria-label={`${t(labelKey)}: ${t('settings.inApp')}`}
-                                                            className="h-4 w-4 accent-red-600"
-                                                        />
                                                         <span className="text-xs text-gray-600">{t('settings.email')}</span>
                                                         <input
                                                             type="checkbox"
                                                             checked={preferences[id]?.email ?? true}
-                                                            onChange={() => togglePreference(id, 'email')}
+                                                            onChange={() => togglePreference(id)}
                                                             aria-label={`${t(labelKey)}: ${t('settings.email')}`}
                                                             className="h-4 w-4 accent-red-600"
                                                         />

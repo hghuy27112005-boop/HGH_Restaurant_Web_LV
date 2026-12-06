@@ -8,7 +8,6 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Delivery;
 use App\Models\Dish;
-use App\Models\DishCustomization;
 use App\Models\Stock;
 use App\Services\OrderCodeGenerator;
 use App\Support\PreferredLanguage;
@@ -18,6 +17,7 @@ class OrderController extends Controller
     
     public function store(Request $request, \App\Services\DeliveryDistanceService $distanceService)
     {
+        $this->rejectLegacyRecipeCustomization($request);
         if (!$request->user()->hasOrderPhone()) {
             return response()->json([
                 'code' => 'order_phone_required',
@@ -29,13 +29,10 @@ class OrderController extends Controller
 
         $validated = $request->validate([
             'order_type' => 'required|in:delivery', // đơn đặt bàn chỉ tạo qua BillController::store (nơi áp luật đặt bàn)
+            'payment_method' => 'sometimes|in:vnpay',
             'items' => 'required|array|min:1',
             'items.*.dish_id' => 'required|exists:dishes,dish_id',
-            'items.*.customization_id' => 'nullable|integer|exists:dish_customizations,dish_customization_id',
             'items.*.price_tier' => 'nullable|in:low,standard,high',
-            'items.*.customization_name' => 'nullable|string|max:255',
-            'items.*.ingredients' => 'nullable|string',
-            'items.*.removed_ingredients' => 'nullable|array',
             'items.*.quantity' => 'required|integer|min:1|max:' . Stock::ORDER_LIMIT,
             'delivery.address' => 'required_if:order_type,delivery|string|max:500',
             'delivery.lat' => 'nullable|numeric|between:-90,90',
@@ -49,11 +46,9 @@ class OrderController extends Controller
         ]);
 
         Stock::assertCartLineLimits($validated['items']);
-        app(\App\Services\DishCustomizationService::class)->assertOwnedVariants(
-            $validated['items'],
-            (int) $request->user()->user_id
+        app(\App\Services\SellableDishService::class)->assertDishIds(
+            array_column($validated['items'], 'dish_id'), false, PreferredLanguage::fromRequest($request)
         );
-
         DB::beginTransaction();
         try {
             // Serialize daily MAX + 1 code allocation across all order creation paths.
@@ -73,8 +68,11 @@ class OrderController extends Controller
                     'message' => 'Một hoặc nhiều món hiện không được bán.',
                 ], 422);
             }
+            app(\App\Services\SellableDishService::class)->assertDishIds(
+                $dishIds->all(), true, PreferredLanguage::fromRequest($request)
+            );
 
-            $subtotalBeforePoints = 0;
+            $subtotal = 0;
             $itemsWithRealPrice = [];
 
             foreach ($validated['items'] as $item) {
@@ -102,23 +100,15 @@ class OrderController extends Controller
                     }
                     $realPrice = (float) $dish->price;
                 }
-                $recipeSnapshot = app(\App\Services\DishCustomizationService::class)->orderVariantSnapshot(
-                    $dish,
-                    isset($item['customization_id']) ? (int) $item['customization_id'] : null
-                );
                 $pricingSnapshot = app(\App\Services\TieredRecipeService::class)->orderPricingSnapshot(
-                    $dish, $tier, isset($item['customization_id']) ? (int) $item['customization_id'] : null, (int) $request->user()->user_id,
+                    $dish, $tier, null, (int) $request->user()->user_id,
                     $request->header('Accept-Language') === 'en' ? 'en' : 'vi'
                 );
                 $realPrice += (int) $pricingSnapshot['price_adjustment'];
-                $subtotalBeforePoints += $realPrice * $item['quantity'];
+                $subtotal += $realPrice * $item['quantity'];
 
                 $itemsWithRealPrice[] = [
                     'dish_id'  => $item['dish_id'],
-                    'customization_id' => $item['customization_id'] ?? null,
-                    'customization_name' => $recipeSnapshot['customization_name'],
-                    'ingredients' => $recipeSnapshot['ingredients'],
-                    'removed_ingredients' => $recipeSnapshot['removed_ingredients'],
                     'price_tier' => $tier,
                     'ingredient_quantities_snapshot' => $pricingSnapshot['ingredient_quantities'],
                     'quantity' => $item['quantity'],
@@ -132,7 +122,7 @@ class OrderController extends Controller
                 return response()->json(\App\Models\Stock::shortagePayload(['status' => 'over_limit', 'over_limit' => $overLimit]), 422);
             }
 
-            $totalAmount = round($subtotalBeforePoints, 2);
+            $totalAmount = round($subtotal, 2);
 
             $generator = new OrderCodeGenerator();
             // Dùng MAX(order_stt) thay vì COUNT(*) để sinh số thứ tự tiếp theo — tránh
@@ -148,7 +138,7 @@ class OrderController extends Controller
                 'order_stt' => $orderStt,
                 'user_id' => $request->user()->user_id,
                 'order_type' => $validated['order_type'],
-                'subtotal_price' => $subtotalBeforePoints,
+                'subtotal_price' => $subtotal,
                 'created_at' => now(),
             ]);
 
@@ -156,10 +146,6 @@ class OrderController extends Controller
                 \App\Models\OrderItem::create([
                     'order_id' => $orderId,
                     'dish_id' => $item['dish_id'],
-                    'customization_id' => $item['customization_id'] ?? null,
-                    'customization_name' => $item['customization_name'] ?? null,
-                    'ingredients' => $item['ingredients'] ?? null,
-                    'removed_ingredients' => $item['removed_ingredients'] ?? [],
                     'quantity' => $item['quantity'],
                     'unit_price' => $item['price'],
                     'price_tier' => $item['price_tier'],
@@ -198,16 +184,16 @@ class OrderController extends Controller
                 }
 
                 $preferredDeliveryTime = $validated['delivery']['preferred_delivery_time'] ?? null;
+                $prepMinutes = Delivery::preparationMinutesForPortions((int) collect($validated['items'])->sum('quantity'));
                 if ($preferredDeliveryTime) {
-                    // Giờ hẹn trong ngày không được sớm hơn "giờ tới sớm nhất"
-                    // (chờ thanh toán + 15' chuẩn bị + thời gian giao, và không trước 7:45).
-                    // Giờ sau 22:00 vẫn được lưu để nấu/giao sáng hôm sau.
                     $durationMinutes = (int) $shippingResult['duration_minutes'];
-                    if (Delivery::isPreferredArrivalTooEarly($preferredDeliveryTime, $durationMinutes, now())) {
+                    if (Delivery::isPreferredArrivalTooEarly($preferredDeliveryTime, $durationMinutes, now(), $prepMinutes)) {
+                        $earliest = Delivery::earliestArrivalAt(now(), $durationMinutes, $prepMinutes);
                         DB::rollBack();
-                        $earliest = Delivery::earliestArrivalAt(now(), $durationMinutes);
                         return response()->json([
-                            'message' => 'Thời điểm giao hàng mong muốn quá sớm. Hàng sớm nhất tới lúc ' . $earliest->format('H:i') . '.',
+                            'message' => \App\Support\PreferredLanguage::fromRequest($request) === 'en'
+                                ? 'The requested arrival time is too early. The earliest estimated arrival is ' . $earliest->format('H:i d/m/Y') . '.'
+                                : 'Thời điểm nhận mong muốn quá sớm. Giờ nhận sớm nhất dự tính là ' . $earliest->format('H:i d/m/Y') . '.',
                         ], 422);
                     }
                 }
@@ -219,6 +205,7 @@ class OrderController extends Controller
                     'distance_km' => $shippingResult['distance_km'],
                     'estimated_duration_minutes' => $shippingResult['duration_minutes'],
                     'preferred_delivery_time' => $preferredDeliveryTime,
+                    'estimated_duration_minutes' => $shippingResult['duration_minutes'],
                     'shipping_fee' => $shippingResult['shipping_fee'],
                     'destination_lat' => $shippingResult['lat'],
                     'destination_lng' => $shippingResult['lng'],
@@ -238,6 +225,12 @@ class OrderController extends Controller
                     ->value('max_seq');
                 $baseCount = $maxBookingSeq ?? 0;
                 $tableIndex = 0;
+                $tableRecords = \App\Models\RestaurantTable::where('is_active', true)
+                    ->whereIn('table_number', $validated['booking_table']['tables'])->lockForUpdate()->get()->keyBy('table_number');
+                if ($tableRecords->count() !== count($validated['booking_table']['tables'])) {
+                    DB::rollBack();
+                    return response()->json(['message' => 'Một hoặc nhiều bàn không còn hoạt động.'], 422);
+                }
 
                 foreach ($validated['booking_table']['tables'] as $tableNumber) {
                     $seq = $baseCount + $tableIndex + 1;
@@ -248,6 +241,7 @@ class OrderController extends Controller
                         'booking_id'       => $bookingId,
                         'order_id'         => $orderId,
                         'table_number'     => $tableNumber,
+                        'restaurant_table_id' => $tableRecords->get($tableNumber)->restaurant_table_id,
                         'booking_date'     => $validated['booking_table']['start_date'],
                         'start_time'       => $startTime,
                         'end_time'         => $endTime,
@@ -262,9 +256,9 @@ class OrderController extends Controller
             return response()->json([
                 'data' => [
                     'order_id'               => $orderId,
-                    'subtotal'               => $subtotalBeforePoints,
+                    'subtotal'               => $subtotal,
                 ],
-                'message' => 'Order created successfully',
+                'message' => PreferredLanguage::fromRequest($request) === 'en' ? 'Order created successfully.' : 'Đã tạo đơn hàng thành công.',
             ], 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             DB::rollBack();
@@ -282,27 +276,24 @@ class OrderController extends Controller
      */
     public function checkCartIngredients(Request $request)
     {
+        $this->rejectLegacyRecipeCustomization($request);
         $validated = $request->validate([
             'items' => 'required|array|min:1',
             'items.*.dish_id' => 'required|exists:dishes,dish_id',
-            'items.*.customization_id' => 'nullable|integer|exists:dish_customizations,dish_customization_id',
             'items.*.price_tier' => 'nullable|in:low,standard,high',
-            'items.*.ingredients' => 'nullable|string',
             'items.*.quantity' => 'required|integer|min:1|max:' . Stock::ORDER_LIMIT,
         ]);
 
         Stock::assertCartLineLimits($validated['items']);
-        app(\App\Services\DishCustomizationService::class)->assertOwnedVariants(
-            $validated['items'],
-            (int) $request->user()->user_id
+        app(\App\Services\SellableDishService::class)->assertDishIds(
+            array_column($validated['items'], 'dish_id'), false, PreferredLanguage::fromRequest($request)
         );
-
         $dishes = Dish::whereIn('dish_id', array_column($validated['items'], 'dish_id'))->get()->keyBy('dish_id');
         foreach ($validated['items'] as &$item) {
             $pricing = app(\App\Services\TieredRecipeService::class)->orderPricingSnapshot(
                 $dishes[$item['dish_id']],
                 $item['price_tier'] ?? 'standard',
-                isset($item['customization_id']) ? (int) $item['customization_id'] : null,
+                null,
                 (int) $request->user()->user_id,
                 PreferredLanguage::fromRequest($request)
             );
@@ -318,10 +309,27 @@ class OrderController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    private function rejectLegacyRecipeCustomization(Request $request): void
+    {
+        $legacyKeys = ['customization_id', 'customization_name', 'ingredients', 'removed_ingredients', 'selection', 'template_key', 'replacements', 'removed_ingredient_ids', 'add_on_ingredient_ids'];
+        foreach ((array) $request->input('items', []) as $index => $item) {
+            if (!is_array($item)) continue;
+            foreach ($legacyKeys as $key) {
+                if (array_key_exists($key, $item)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        "items.{$index}.{$key}" => PreferredLanguage::fromRequest($request) === 'en'
+                            ? 'Customer recipe customization is no longer supported. Choose a standard portion size.'
+                            : 'Không còn hỗ trợ tùy chỉnh công thức khi đặt món. Vui lòng chọn khẩu phần chuẩn.',
+                    ]);
+                }
+            }
+        }
+    }
+
     public function destroy(Request $request, Order $order)
     {
         if ($order->user_id !== $request->user()->user_id) {
-            return response()->json(['message' => 'Unauthorized'], 403);
+            return response()->json(['message' => PreferredLanguage::fromRequest($request) === 'en' ? 'You are not authorized to cancel this order.' : 'Bạn không có quyền hủy đơn hàng này.'], 403);
         }
 
         $existingBill = \App\Models\Bill::where('order_id', $order->order_id)->first();
@@ -348,19 +356,17 @@ class OrderController extends Controller
             'invoice_search' => ['nullable', 'string', 'regex:/\A[0-9]{1,10}\z/'],
         ]);
 
-        \App\Models\Delivery::autoCompleteExpired();
-        \App\Models\Delivery::autoStartReady();
-
-        try {
-            \App\Models\Stock::deductDueBookings();
-        } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::error('Cập nhật trạng thái đặt bàn khi tải trang thất bại: ' . $e->getMessage());
-        }
-
         $query = Order::where('user_id', $request->user()->user_id);
 
         if ($request->filled('order_type')) {
-            $query->where('order_type', $request->order_type);
+            if ($request->order_type === 'delivery') {
+                $query->where(function ($orders) {
+                    $orders->where('order_type', 'delivery')
+                        ->orWhereHas('delivery');
+                });
+            } else {
+                $query->where('order_type', $request->order_type);
+            }
         }
 
         if ($request->filled('invoice')) {
@@ -373,7 +379,7 @@ class OrderController extends Controller
             });
         }
 
-        $orders = $query->with(['bill', 'items.dish.priceProfile', 'bookings', 'delivery'])
+        $orders = $query->with(['bill', 'items.dish.priceProfile', 'bookings', 'delivery', 'bookingDeliveryTransfer'])
             ->orderByDesc('created_at')
             ->limit(100)
             ->get();
@@ -384,39 +390,64 @@ class OrderController extends Controller
             if (!$bill) return null;
 
             $delivery = $order->delivery;
-            $automaticStart = null;
-            $automaticArrival = null;
-            if ($delivery) {
-                $automaticStart = $delivery->ship_at?->copy();
-                $automaticArrival = $delivery->estimated_completion_at?->copy();
-            }
-
             // All booking rows for this order (one per table)
             $bookingRows = $order->bookings;
             $firstBooking = $bookingRows->first();
+            $transferDeadline = null;
+            if ($bookingRows->isNotEmpty()) {
+                $latestEnd = $bookingRows->map(fn ($booking) => $booking->startsAt()->setTimeFromTimeString((string) $booking->end_time))->max();
+                $transferDeadline = $latestEnd;
+            }
 
+            $refundRequest = \App\Models\RefundRequest::where('order_id', $order->order_id)->first();
+            $transfer = $order->bookingDeliveryTransfer;
             return [
                 'bill_id'              => $bill->bill_id,
                 'order_id'             => $order->order_id,
                 'order_stt'            => $order->order_stt,
                 'order_type'           => $order->order_type,
+                'guest_count'          => $order->guest_count,
+                'seating_together'     => $order->seating_together,
                 'subtotal_price'       => $order->subtotal_price,   // giá gốc trước khi giảm giá
-                'total_price'          => $bill->total_price,        // giá thực trả (sau giảm giá VNPay hoặc 0 nếu điểm)
+                'total_price'          => $bill->total_price,        // số tiền đã ghi nhận trên bill (sau ưu đãi VNPay nếu có)
                 'sale_off_percentage'  => $bill->sale_off_percentage,   // % giảm giá sự kiện đã áp dụng (null nếu không dùng)
                 'sale_off_total_price' => $bill->sale_off_total_price, // giá sau khi áp giảm giá sự kiện (null nếu không dùng)
                 'payment_method'       => $bill->payment_method,
-                'is_paid'        => $bill->payment_method !== 'unpaid',
-                'status'         => $bill->payment_method !== 'unpaid' ? 'paid' : 'unpaid',
+                'is_paid'        => ($delivery ? $delivery->D_payment_status : ($order->isDelivery() ? $delivery?->D_payment_status : $firstBooking?->B_payment_status)) === 'paid',
+                'status'         => ($delivery ? $delivery->D_payment_status : ($order->isDelivery() ? $delivery?->D_payment_status : $firstBooking?->B_payment_status)),
+                'refund_request' => $refundRequest ? ['status' => $refundRequest->status, 'amount' => (float) $refundRequest->amount] : null,
                 'created_at'     => $order->created_at,
                 'booking_table'  => $firstBooking ? [
                     // Shared info (same for all tables in this order)
-                    'booking_date'     => $firstBooking->booking_date,
-                    'start_time'       => $firstBooking->start_time,
-                    'end_time'         => $firstBooking->end_time,
+                    'booking_date'     => $firstBooking->booking_date?->format('Y-m-d'),
+                    'start_time'       => \Carbon\Carbon::parse($firstBooking->start_time)->format('H:i'),
+                    'end_time'         => \Carbon\Carbon::parse($firstBooking->end_time)->format('H:i'),
                     'B_payment_status' => $firstBooking->B_payment_status,
                     'booking_status'   => $firstBooking->booking_status,
+                    'preparation_estimated_at' => $firstBooking->preparation_estimated_at,
+                    'preparation_started_at' => $firstBooking->preparation_started_at,
+                    'ready_at' => $firstBooking->ready_at,
+                    'guest_arrived_at' => $firstBooking->guest_arrived_at,
+                    'preparation_started_at' => $firstBooking->preparation_started_at,
+                    'transfer_requested_at' => $firstBooking->transfer_requested_at,
+                    'customer_arrival_reported_at' => $firstBooking->customer_arrival_reported_at,
+                    'customer_leave_reported_at' => $firstBooking->customer_leave_reported_at,
+                    'served_at' => $firstBooking->served_at,
+                    'guest_left_at' => $firstBooking->guest_left_at,
+                    'table_ready_at' => $firstBooking->table_ready_at,
+                    'delivery_transfer_deadline_at' => $transferDeadline?->toIso8601String(),
                     // All table numbers for this order
                     'table_numbers'    => $bookingRows->pluck('table_number')->sort()->values(),
+                ] : null,
+                'booking_delivery_transfer' => $transfer ? [
+                    'transfer_id' => $transfer->transfer_id,
+                    'status' => $transfer->status,
+                    'address' => $transfer->address,
+                    'deadline_at' => $transfer->deadline_at?->toIso8601String(),
+                    'decision_reason' => $transfer->decision_reason,
+                    'request_reason' => $transfer->request_reason,
+                    'estimated_delivery_start_at' => $transfer->estimated_delivery_start_at,
+                    'estimated_arrival_at' => $transfer->estimated_arrival_at,
                 ] : null,
                 'delivery' => $delivery ? [
                     'delivery_id'      => $delivery->delivery_id,
@@ -428,8 +459,10 @@ class OrderController extends Controller
                     'paid_at'      => $delivery->paid_at,
                     'cooking_at' => $delivery->cooking_at,
                     'ship_at' => $delivery->ship_at,
-                    'automatic_start_at' => $automaticStart,
-                    'automatic_arrival_at' => $automaticArrival,
+                    'preparation_estimated_at' => $delivery->preparation_estimated_at,
+                    'preparation_started_at' => $delivery->preparation_started_at,
+                    'ready_at' => $delivery->ready_at,
+                    'handoff_at' => $delivery->handoff_at,
                     'delivery_started_at'     => $delivery->delivery_started_at,
                     'estimated_completion_at' => $delivery->estimated_completion_at,
                 ] : null,
@@ -437,8 +470,6 @@ class OrderController extends Controller
                     'dish_id'    => $item->dish_id,
                     'dish_name'  => $item->dish?->dish_name,
                     'dish_name_en' => $item->dish?->dish_name_en,
-                    'customization_id' => $item->customization_id,
-                    'customization_name' => $item->customization_name,
                     'quantity'   => $item->quantity,
                     'unit_price' => $item->unit_price,
                     'price_tier' => $item->price_tier,

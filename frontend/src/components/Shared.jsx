@@ -79,7 +79,7 @@ const translateModalContent = (node) => {
     return node;
 };
 
-export const Modal = ({ isOpen, title, titleClassName = '', className = '', children, onClose, onConfirm, confirmText = 'Xác nhận', cancelText = 'Đóng', onSecondary, secondaryText = 'Quay lại', secondaryClassName = '', onTertiary, tertiaryText = 'Quay lại', tertiaryClassName = '', showHeaderClose = false, showFooterClose = true, confirmDisabled = false, footerStart = null }) => {
+export const Modal = ({ isOpen, title, titleClassName = '', className = '', children, onClose, onConfirm, confirmText = 'Xác nhận', cancelText = 'Đóng', onSecondary, secondaryText = 'Quay lại', secondaryClassName = '', onTertiary, tertiaryText = 'Quay lại', tertiaryClassName = '', showHeaderClose = false, showFooterClose = true, confirmDisabled = false, footerStart = null, dialogLabel, zIndexOverride = null }) => {
     const [zIndex, setZIndex] = useState(50);
     const mouseDownOnBackdrop = useRef(false);
 
@@ -110,11 +110,11 @@ export const Modal = ({ isOpen, title, titleClassName = '', className = '', chil
     return (
         <div
             className="page-modal-backdrop fixed inset-0 flex items-center justify-center"
-            style={{ backgroundColor: 'rgba(0, 0, 0, 0.5)', zIndex }}
+            style={{ backgroundColor: 'rgba(0, 0, 0, 0.5)', zIndex: zIndexOverride ?? zIndex }}
             onMouseDown={handleBackdropMouseDown}
             onMouseUp={handleBackdropMouseUp}
         >
-            <div className={`page-modal-panel bg-white rounded-lg shadow-lg p-6 w-full mx-4 flex flex-col max-h-[90dvh] ${className || 'max-w-md'}`}>
+            <div role={dialogLabel ? 'dialog' : undefined} aria-modal={dialogLabel ? true : undefined} aria-label={dialogLabel} className={`page-modal-panel bg-white rounded-lg shadow-lg p-6 w-full mx-4 flex flex-col max-h-[90dvh] ${className || 'max-w-md'}`}>
                 <h2 className={`-mx-6 -mt-6 mb-4 flex shrink-0 items-center justify-between gap-4 rounded-t-lg bg-red-600 px-6 py-4 text-xl font-bold ${titleClassName} text-white`}>
                     <span>{i18n.t(title, { ns: 'legacy', keySeparator: false })}</span>
                     {showHeaderClose && (

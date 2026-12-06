@@ -113,10 +113,10 @@ class DishProposalBoundaryTest extends TestCase
         }
     }
 
-    public function test_admin_cannot_close_current_ballot_before_cutoff_and_reward_is_paid_once(): void
+    public function test_admin_cannot_close_current_ballot_before_cutoff_and_publishing_a_winner_does_not_award_points(): void
     {
-        $winner = $this->customer('reward-winner', '0903000003', 9990, 'platinum');
-        $observer = $this->customer('reward-observer', '0903000004', 10);
+        $winner = $this->customer('proposal-winner', '0903000003');
+        $observer = $this->customer('proposal-observer', '0903000004');
         $admin = $this->admin();
         $proposal = $this->proposal('2026-11', $winner, 'Winning dish');
         $this->at('2026-11-30 21:59:59');
@@ -135,7 +135,6 @@ class DishProposalBoundaryTest extends TestCase
         Sanctum::actingAs($admin);
         $this->postJson(self::CLOSE_BALLOT)->assertConflict()->assertJsonPath('code', 'ballot_not_closed');
         $this->assertDatabaseMissing('dish_proposal_cycles', ['cycle_key' => '2026-11']);
-        $this->assertSame(9990, (int) $winner->fresh()->points);
 
         $this->at('2026-11-30 22:00:00');
         $this->postJson(self::CLOSE_BALLOT)->assertOk()
@@ -145,9 +144,6 @@ class DishProposalBoundaryTest extends TestCase
         $this->assertDatabaseCount('admin_dish_suggestions', 1);
         $this->assertDatabaseCount('dishes', 0);
         $this->assertDatabaseHas('admin_dish_suggestions', ['cycle_key' => '2026-11', 'status' => 'pending', 'dish_id' => null]);
-        $this->assertSame(12990, (int) $winner->fresh()->points);
-        $this->assertSame('diamond', $winner->fresh()->membership);
-        $this->assertSame(10, (int) $observer->fresh()->points);
 
         foreach (['dish_proposals', 'dish_proposal_votes', 'dish_proposal_daily_claims', 'dish_proposal_phone_bindings'] as $table) {
             $this->assertDatabaseCount($table, 0);
@@ -174,19 +170,16 @@ class DishProposalBoundaryTest extends TestCase
         $this->postJson(self::CLOSE_BALLOT)->assertConflict()->assertJsonPath('code', 'winner_unavailable');
         $this->assertDatabaseMissing('dish_proposal_cycles', ['cycle_key' => '2026-10']);
         $this->assertDatabaseCount('user_notifications', 2);
-        $this->assertSame(12990, (int) $winner->fresh()->points);
-        $this->assertSame('diamond', $winner->fresh()->membership);
-        $this->assertSame(10, (int) $observer->fresh()->points);
         $this->assertDatabaseCount('admin_dish_suggestions', 1);
         $this->assertDatabaseCount('dishes', 0);
         $this->assertSame(2, DB::table('user_notifications')->where('type', 'monthly_dish_winner')->count());
     }
 
-    public function test_tied_first_place_closes_without_award_and_notifies_non_admin_users(): void
+    public function test_tied_first_place_closes_without_winner_and_notifies_non_admin_users(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-11-01 00:05:00', config('app.timezone')));
-        $winnerA = $this->customer('tie-a', '0901000001', 9990, 'platinum');
-        $winnerB = $this->customer('tie-b', '0901000002', 9990, 'platinum');
+        $winnerA = $this->customer('tie-a', '0901000001');
+        $winnerB = $this->customer('tie-b', '0901000002');
         $proposalA = $this->proposal('2026-10', $winnerA, 'Dish A');
         $proposalB = $this->proposal('2026-10', $winnerB, 'Dish B');
         DB::table('dish_proposal_cycles')->insert(['cycle_key' => '2026-10', 'status' => 'open']);
@@ -210,8 +203,6 @@ class DishProposalBoundaryTest extends TestCase
         $this->assertDatabaseCount('dish_proposal_votes', 0);
         $this->assertDatabaseHas('user_notifications', ['user_id' => $winnerA->user_id, 'type' => 'monthly_dish_no_winner']);
         $this->assertDatabaseHas('user_notifications', ['user_id' => $winnerB->user_id, 'type' => 'monthly_dish_no_winner']);
-        $this->assertSame(9990, (int) $winnerA->fresh()->points);
-        $this->assertSame(9990, (int) $winnerB->fresh()->points);
     }
 
     public function test_no_votes_closes_without_winner_and_keeps_the_new_month_available_at_midnight(): void
@@ -226,7 +217,6 @@ class DishProposalBoundaryTest extends TestCase
         $this->assertDatabaseHas('dish_proposal_cycles', ['cycle_key' => '2026-10', 'status' => 'empty']);
         $this->assertDatabaseHas('user_notifications', ['user_id' => $proposer->user_id, 'type' => 'monthly_dish_no_winner']);
         $this->assertDatabaseCount('admin_dish_suggestions', 0);
-        $this->assertSame(0, (int) $proposer->fresh()->points);
 
         // With no scheduler, a request at 00:00 derives the new cycle directly
         // from the calendar month, even if that ballot has not received votes.
@@ -337,7 +327,6 @@ class DishProposalBoundaryTest extends TestCase
     {
         $this->at('2026-11-08 12:00:00');
         $winner = $this->customer('winner-new-name', '0904000002');
-        $winner->update(['membership' => 'gold']);
         $other = $this->customer('winner-old-name', '0904000003');
         DB::table('dish_proposal_cycles')->insert([
             'cycle_key' => '2026-10', 'status' => 'finalized', 'winner_dish_name' => 'Bánh đúc',
@@ -346,7 +335,7 @@ class DishProposalBoundaryTest extends TestCase
         DB::table('admin_dish_suggestions')->insert([
             'cycle_key' => '2026-10', 'proposer_user_id' => $winner->user_id, 'dish_name' => 'Bánh đúc',
             'image_url' => 'dish-proposals/test.jpg', 'ingredients' => 'Bột gạo',
-            'recipe_instructions' => 'Khuấy bột trên lửa nhỏ.', 'vote_count' => 3, 'award_paid_at' => now(),
+            'recipe_instructions' => 'Khuấy bột trên lửa nhỏ.', 'vote_count' => 3,
         ]);
 
         $question = 'Ai thắng kỳ bầu chọn vừa qua?';
@@ -375,10 +364,10 @@ class DishProposalBoundaryTest extends TestCase
             ])->assertOk()->assertJsonPath('ballot_warning', false);
         }
 
-        $this->assertSame(['display_name' => $winner->username, 'role' => 'user', 'membership' => 'gold'], $profiles[0]);
+        $this->assertSame(['display_name' => $winner->username, 'role' => 'user'], $profiles[0]);
         $this->assertSame($other->username, $profiles[1]['display_name']);
         $this->assertTrue($facts[0]['latest_published_cycle']['winner']['is_current_customer']);
-        $this->assertTrue($facts[0]['latest_published_cycle']['winner']['reward_paid']);
+        $this->assertArrayNotHasKey('reward_paid', $facts[0]['latest_published_cycle']['winner']);
         $this->assertFalse($facts[1]['latest_published_cycle']['winner']['is_current_customer']);
     }
 
@@ -516,7 +505,7 @@ class DishProposalBoundaryTest extends TestCase
     public function test_demo_votes_seed_one_ticket_and_vote_per_voter_per_elapsed_day(): void
     {
         $this->at('2026-11-01 08:00:00');
-        foreach (['Bronze', 'Silver', 'Gold', 'Platinum'] as $index => $name) {
+        foreach (['DemoVoter01', 'DemoVoter02', 'DemoVoter03', 'DemoVoter04'] as $index => $name) {
             $this->customer($name, '099800000'.$index);
         }
         DB::table('dish_proposal_cycles')->insert(['cycle_key' => '2026-11', 'status' => 'open']);
@@ -572,15 +561,13 @@ class DishProposalBoundaryTest extends TestCase
         return $admin;
     }
 
-    private function customer(string $username, string $phone, int $points = 0, string $membership = 'bronze'): User
+    private function customer(string $username, string $phone): User
     {
         return User::create([
             'username' => $username,
             'email' => $username . '@example.test',
             'tele_number' => $phone,
             'role' => 'user',
-            'points' => $points,
-            'membership' => $membership,
         ]);
     }
 

@@ -543,10 +543,6 @@ export default function ProfilePage() {
             </p>
             {user?.role !== 'admin' && (
               <>
-                <p style={{ color: "#555", margin: "0 0 8px", fontSize: 15, fontWeight: 600 }}>{i18n.t("Cấp bậc thành viên:", { ns: 'legacy', keySeparator: false }) + " "}<strong style={{ color: "#333" }}>{user?.membership}</strong>
-                </p>
-                <p style={{ color: "#555", margin: "0 0 8px", fontSize: 15, fontWeight: 600 }}>{i18n.t("Điểm tích lũy:", { ns: 'legacy', keySeparator: false }) + " "}<strong style={{ color: "#C0392B" }}>{user?.points ?? 0}</strong>
-                </p>
                 <div className="vote-ticket-panel rounded-lg border border-amber-200 bg-amber-50 p-3 text-left" style={{ margin: '12px 0' }}>
                   <p className="font-semibold text-amber-900">{i18n.t('dishCommunity.voteTickets')} : {voteTickets}</p>
                   {!user?.tele_number && <p className="my-2 text-xs text-amber-900">{i18n.t('dishCommunity.phoneRequired')}</p>}
@@ -557,7 +553,7 @@ export default function ProfilePage() {
                     finally { setBusy(null); }
                   }}>{claimedVoteToday ? i18n.t('dishCommunity.claimToday') : voteWindowClosed ? i18n.t('dishCommunity.voteClosed') : i18n.t('dishCommunity.receiveTicket')}</button>
                 </div>
-                <p style={{ color: "#555", margin: "0 0 8px", fontSize: 15, fontWeight: 600 }}>{i18n.t("Lượt hủy đơn:", { ns: 'legacy', keySeparator: false })}{" "}
+                <p style={{ color: "#555", margin: "0 0 8px", fontSize: 15, fontWeight: 600 }}>{i18n.t("Lượt hủy/chuyển đơn:", { ns: 'legacy', keySeparator: false })}{" "}
                   <strong style={{ color: (user?.cancel_attempts_left ?? 0) === 0 ? "#C0392B" : "#333" }}>
                     {user?.cancel_attempts_left ?? 0}/2
                   </strong>
@@ -567,7 +563,7 @@ export default function ProfilePage() {
                     {user?.modify_attempts_left ?? 0}/2
                   </strong>
                 </p>
-                <p style={{ color: "#999", margin: "0 0 16px", fontSize: 12 }}>{i18n.t("Lượt được làm mới vào thứ Hai hàng tuần, tính chung đặt bàn và đặt ship.", { ns: 'legacy', keySeparator: false }) + " "}</p>
+                <p style={{ color: "#999", margin: "0 0 16px", fontSize: 12 }}>{i18n.t("Hủy và chuyển đặt bàn sang giao dùng chung lượt theo tuần lịch; chỉnh đơn có 2 lượt riêng. Lượt làm mới vào thứ Hai theo giờ nhà hàng.", { ns: 'legacy', keySeparator: false }) + " "}</p>
               </>
             )}
 

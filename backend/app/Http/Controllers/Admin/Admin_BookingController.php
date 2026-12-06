@@ -13,7 +13,7 @@ class Admin_BookingController extends Controller
     use ParsesDateFilters;
 
     /** Các trạng thái đặt bàn đã thanh toán (không gồm waiting_info). */
-    private const STATUSES = ['scheduled', 'preparing', 'completed', 'cancelled'];
+    private const STATUSES = ['awaiting_review', 'confirmed', 'preparing', 'guest_arrived', 'served', 'guest_left', 'no_show', 'completed', 'rejected', 'cancelled', 'transfer_requested', 'compensated'];
 
     /**
      * Query gốc: đơn đặt bàn đã có hóa đơn + đã qua bước chờ thanh toán,
@@ -31,7 +31,7 @@ class Admin_BookingController extends Controller
         $created = $this->parseDateFilter($request, 'created_');
         $arrival = $this->parseDateFilter($request, 'arrival_');
 
-        $query = Order::where('order_type', 'booking_table')
+        $query = Order::where('order_type', 'booking_table')->whereDoesntHave('delivery')
             ->whereHas('bill')
             ->whereHas('bookings', fn ($q) => $q->whereIn('booking_status', self::STATUSES));
 
@@ -76,6 +76,9 @@ class Admin_BookingController extends Controller
     {
         $bookings = $order->bookings->sortBy('table_number')->values();
         $first = $bookings->first();
+        $noShowHandling = \App\Models\OrderWorkflowEvent::where('order_id', $order->order_id)
+            ->where('target_type', 'booking')->where('target_id', $order->order_id)
+            ->where('action', 'no_show_food_handling')->latest('created_at')->first();
 
         return [
             'order_id' => $order->order_id,
@@ -90,10 +93,29 @@ class Admin_BookingController extends Controller
             'bill' => $order->bill,
             'subtotal_price' => $order->subtotal_price,
             'tables' => $bookings->pluck('table_number')->all(),
+            'guest_count' => $order->guest_count, 'seating_together' => $order->seating_together,
             'booking_date' => $first?->booking_date?->format('Y-m-d'),
             'start_time' => $first ? substr((string) $first->start_time, 0, 5) : null,
             'end_time' => $first ? substr((string) $first->end_time, 0, 5) : null,
             'booking_status' => $first?->booking_status,
+            'customer_arrival_reported_at' => $first?->customer_arrival_reported_at,
+            'customer_leave_reported_at' => $first?->customer_leave_reported_at,
+            'no_show_food_handling' => $noShowHandling ? [
+                'reason' => $noShowHandling->reason,
+                'actor_id' => $noShowHandling->actor_id,
+                'created_at' => $noShowHandling->created_at,
+            ] : null,
+            'delivery_transfer' => \App\Models\BookingDeliveryTransfer::where('order_id', $order->order_id)->first(),
+            'preparation_estimated_at' => $first?->preparation_estimated_at,
+            'preparation_started_at' => $first?->preparation_started_at,
+            'prep_confirmed_at' => $first?->prep_confirmed_at,
+            'ready_at' => $first?->ready_at,
+            'guest_arrived_at' => $first?->guest_arrived_at,
+            'customer_arrival_reported_at' => $first?->customer_arrival_reported_at,
+            'customer_leave_reported_at' => $first?->customer_leave_reported_at,
+            'served_at' => $first?->served_at,
+            'guest_left_at' => $first?->guest_left_at,
+            'table_ready_at' => $first?->table_ready_at,
             'B_payment_status' => $first?->B_payment_status,
             'created_at' => $order->bill?->created_at,
             'items' => $order->items,
@@ -102,7 +124,6 @@ class Admin_BookingController extends Controller
 
     public function index(Request $request)
     {
-        BookingTable::autoCompleteStarted();
 
         try {
             $query = $this->baseQuery($request, true);
@@ -136,7 +157,6 @@ class Admin_BookingController extends Controller
      */
     public function stats(Request $request)
     {
-        BookingTable::autoCompleteStarted();
 
         try {
             $query = $this->baseQuery($request, false);

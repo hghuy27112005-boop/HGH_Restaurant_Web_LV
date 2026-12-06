@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { adminAPI, dishAPI, adminDishSuggestionAPI } from '../../services/api';
 import { TableLoading, Badge, Modal } from '../../components/Shared';
-import { AdminPageShell, StatGrid, StatCard } from '../../components/AdminUI';
+import { AdminPageShell, StatCard } from '../../components/AdminUI';
 import { translateDishName, matchesDishSearch } from '../../dishTranslations';
 import i18n from '../../i18n';
 import { useTranslation } from 'react-i18next';
@@ -28,11 +28,20 @@ const formatMenuCurrency = (amount, language) => {
 };
 
 const STATUS_FILTERS = [
-    { id: 'all', get label() { return i18n.t("Tất cả", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'active', get label() { return i18n.t("Đang bán", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'hidden', get label() { return i18n.t("Đã ẩn", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'bestseller', get label() { return i18n.t("Món bán chạy", { ns: 'legacy', keySeparator: false }); } },
+    { id: 'all', key: 'adminDish.statusFilterAll' },
+    { id: 'available', key: 'adminDish.statusAvailable' },
+    { id: 'unpublished', key: 'adminDish.statusUnpublished' },
+    { id: 'hidden', key: 'adminDish.statusHidden' },
+    { id: 'out_of_stock', key: 'adminDish.statusOutOfStock' },
+    { id: 'bestseller', key: 'adminDish.statusFilterBestseller' },
 ];
+
+const getDishMenuStatus = (dish) => {
+    if (!dish.has_published_recipe) return 'unpublished';
+    if (!dish.is_active) return 'hidden';
+    if (!dish.inventory_available) return 'out_of_stock';
+    return 'available';
+};
 
 const NO_SPIN = '[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none';
 const PRICE_GROUPS = {
@@ -40,13 +49,7 @@ const PRICE_GROUPS = {
     medium: { low: 25000, standard: 30000, high: 40000 },
     large: { low: 35000, standard: 40000, high: 50000 },
 };
-const quantityUnitLabel = (unit, language) => ({
-    g: 'g',
-    kg: 'kg',
-    unit: language === 'en' ? 'unit' : 'cái',
-    small_loaf: language === 'en' ? 'small loaf' : 'ổ nhỏ',
-    large_loaf: language === 'en' ? 'large loaf' : 'ổ lớn',
-}[unit] || 'g');
+const quantityUnitLabel = (unit) => unit === 'ml' || unit === 'g' ? unit : '—';
 const defaultQuantityStep = (category, unit) => (
     ['small_loaf', 'large_loaf', 'unit'].includes(unit) ? 1
         : unit === 'kg' ? 1
@@ -78,7 +81,7 @@ const validFixedCost = (value, hasFixedIngredients) => {
 
 const quantityPayload = (ingredient) => {
     const category = ingredient.quantity_category || classifyIngredient(ingredient);
-    const unit = ingredient.quantity_unit || 'g';
+    const unit = ingredient.quantity_unit;
     return {
         ingredient_id: Number(ingredient.ingredient_id),
         category,
@@ -91,8 +94,8 @@ const quantityPayload = (ingredient) => {
         }),
     };
 };
-const stockUnit = ingredient => ingredient.stock_quantity_unit ?? ingredient.quantity_unit ?? 'portion';
-const usesMeasuredStock = ingredient => ingredient.stock_settings_locked && stockUnit(ingredient) !== 'portion';
+const stockUnit = ingredient => ingredient.stock_quantity_unit ?? ingredient.quantity_unit;
+const usesMeasuredStock = ingredient => ['g', 'ml'].includes(stockUnit(ingredient));
 const savedIngredientRows = (dish) => {
     const measurements = new Map((dish.recipe_measurements || []).map((row) => [Number(row.ingredient_id), row]));
     return (dish.ingredient_rules || []).map((rule) => {
@@ -156,6 +159,7 @@ const AdminMenuManagement = () => {
     const renderMsg = (message) =>
         typeof message === 'string' && /^(adminDish|dishCommunity|inputValidation)\./.test(message) ? t(message) : message;
     const [dishes, setDishes] = useState([]);
+    const [savedDraftVersion, setSavedDraftVersion] = useState(null);
     const [dishTypes, setDishTypes] = useState([]);
     const [loading, setLoading] = useState(true);
 
@@ -201,9 +205,6 @@ const AdminMenuManagement = () => {
     const pendingIngredientCleanup = useRef(Promise.resolve());
     const [confirmedIngredients, setConfirmedIngredients] = useState([]);
     const [recipePreview, setRecipePreview] = useState(null);
-    const previewVariableIngredients = confirmedIngredients.filter(
-        item => recipePreview?.quantities?.[item.ingredient_id]?.standard != null
-    );
     const [workflowBusy, setWorkflowBusy] = useState(false);
     const [workflowAction, setWorkflowAction] = useState('');
     const [selectedImage, setSelectedImage] = useState(null);
@@ -215,6 +216,7 @@ const AdminMenuManagement = () => {
     const currentLanguage = i18n.resolvedLanguage?.startsWith('en') ? 'en' : 'vi';
     const selectedDishType = dishTypes.find((type) => String(type.type_id) === String(formData.type_id));
     const isFixedPriceDishType = selectedDishType ? selectedDishType.supports_tiered_portions === false : false;
+    const editingPublishedDish = Boolean(editMode && dishes.find((dish) => Number(dish.dish_id) === Number(selectedDishId))?.is_active);
 
     const discardNewlyCreatedIngredients = (ingredients = confirmedIngredients) => {
         const ids = ingredients
@@ -232,6 +234,45 @@ const AdminMenuManagement = () => {
     useEffect(() => {
         fetchData();
     }, []);
+
+    useEffect(() => {
+        if (!isModalOpen || !selectedDishId) return;
+        let live = true;
+        adminAPI.dishes.latestRecipeDraft(selectedDishId).then((response) => {
+            if (!live) return;
+            const version = response.data?.data;
+            setSavedDraftVersion(version?.version ?? null);
+            if (version?.snapshot && editMode && isEditing) {
+                const snapshot = version.snapshot;
+                const snapshotIngredients = (snapshot.ingredients || []).map((row) => ({
+                    ...row,
+                    ingredient_id: Number(row.ingredient_id),
+                    name_vi: row.name_vi || '', name_en: row.name_en || '',
+                    approval_status: row.approval_status || 'pending',
+                    quantity_unit: row.quantity_unit || row.quantities?.unit || '',
+                    quantity_category: row.quantity_category || '',
+                    preparation_basis: row.preparation_basis || '',
+                    yield_percent: row.yield_percent ?? null,
+                }));
+                const quantities = Object.fromEntries(snapshotIngredients.map((row) => [row.ingredient_id, {
+                    low: row.quantities?.low ?? '', standard: row.quantities?.standard ?? '', high: row.quantities?.high ?? '',
+                }]));
+                const recipeText = currentLanguage === 'en' ? snapshot.instructions_en : snapshot.instructions;
+                setFormData((current) => ({ ...current,
+                    dish_name: (currentLanguage === 'en' ? snapshot.dish_name_en : snapshot.dish_name) || current.dish_name,
+                    type_id: snapshot.type_id || current.type_id, price: snapshot.price || current.price,
+                    price_group: snapshot.price_profile?.price_group || current.price_group,
+                    price_options: snapshot.price_profile?.prices || current.price_options,
+                    ingredients: (currentLanguage === 'en' ? snapshot.ingredients_text_en : snapshot.ingredients_text) || '',
+                    recipe_instructions: recipeText || '' }));
+                setConfirmedIngredients(snapshotIngredients);
+                setDraftIngredients(snapshotIngredients);
+                setRecipePreview({ recipe_instructions: recipeText || '', quantities });
+                setWorkflowLanguage(currentLanguage);
+            }
+        }).catch(() => { if (live) setSavedDraftVersion(null); });
+        return () => { live = false; };
+    }, [isModalOpen, selectedDishId, isEditing, editMode]);
 
     const fetchData = async () => {
         try {
@@ -327,8 +368,8 @@ const AdminMenuManagement = () => {
 
     const visibleDishes = dishes.filter((dish) => {
         if (typeFilter !== '' && String(dish.type_id) !== String(typeFilter)) return false;
-        if (statusFilter === 'active' && !dish.is_active) return false;
-        if (statusFilter === 'hidden' && dish.is_active) return false;
+        if (['available', 'unpublished', 'hidden', 'out_of_stock'].includes(statusFilter)
+            && getDishMenuStatus(dish) !== statusFilter) return false;
         if (statusFilter === 'bestseller' && !dish.is_bestseller) return false;
         if (!matchesDishSearch(dish, search)) return false;
         return true;
@@ -345,10 +386,6 @@ const AdminMenuManagement = () => {
     const isDishFormComplete = () => {
         const language = workflowLanguage || currentLanguage;
         const priceOptions = formData.price_options || PRICE_GROUPS[formData.price_group];
-        const margin = Number(formData.minimum_gross_margin_percent);
-        const tax = Number(formData.tax_percent_included);
-        const variables = confirmedIngredients.filter((item) => (item.quantity_category || classifyIngredient(item)) !== 'fixed');
-        const hasFixedIngredients = confirmedIngredients.some((item) => (item.quantity_category || classifyIngredient(item)) === 'fixed');
 
         if (!formData.dish_name.trim() || !formData.type_id || (!editMode && !selectedImage)
             || !confirmedIngredients.length || !String(recipePreview?.recipe_instructions || '').trim()
@@ -356,10 +393,7 @@ const AdminMenuManagement = () => {
 
         if (isFixedPriceDishType) {
             if (![15000, 30000, 40000].includes(Number(formData.fixed_price ?? formData.price))) return false;
-        } else if (!PRICE_GROUPS[formData.price_group] || !recipePreview?.quantities
-            || !Number.isFinite(margin) || margin < (recipePreview?.preview_token ? 5 : 0) || margin > (recipePreview?.preview_token ? 20 : 90)
-            || !Number.isFinite(tax) || tax < 0 || tax > (recipePreview?.preview_token ? 10 : 100)
-            || (recipePreview?.preview_token && !validFixedCost(formData.fixed_cost_per_serving, hasFixedIngredients))) return false;
+        } else if (!PRICE_GROUPS[formData.price_group] || !recipePreview?.quantities) return false;
 
         if (!isFixedPriceDishType) {
             const expectedPrices = PRICE_GROUPS[formData.price_group];
@@ -368,36 +402,34 @@ const AdminMenuManagement = () => {
 
         const ingredientRowsValid = confirmedIngredients.every((item) => {
             const name = String(item[language === 'en' ? 'name_en' : 'name_vi'] || item.name || item.ingredient_name || item.ingredient_name_vi || '').trim();
-            return Boolean(item.ingredient_id && name && ['required_replaceable', 'required_fixed', 'optional'].includes(item.role));
+            return Boolean(item.ingredient_id && name && ['required_replaceable', 'required_fixed', 'optional'].includes(item.role)
+                && item.approval_status === 'approved' && usesMeasuredStock(item));
         });
         if (!ingredientRowsValid) return false;
 
-        if (isFixedPriceDishType) return confirmedIngredients.every(item => !usesMeasuredStock(item) || Number(item.fixed_stock_quantity) >= 1);
-        return variables.every((item) => {
-            const step = Number(item.quantity_step);
-            const cost = Number(item.cost_per_unit);
-            const minimum = Number(item.minimum_quantity);
-            const maximum = Number(item.maximum_quantity);
-            const rangeIsValid = step > 0 && cost > 0 && minimum >= 0 && maximum >= minimum
-                && (maximum === minimum ? minimum > 0 : maximum - minimum >= (step - 0.0001));
-            if (!rangeIsValid) return false;
+        return confirmedIngredients.every((item) => {
             const quantities = recipePreview.quantities?.[item.ingredient_id];
             if (!quantities) return false;
             const values = ['low', 'standard', 'high'].map((tier) => Number(quantities[tier]));
-            return values.every((value) => Number.isFinite(value) && value >= minimum && value <= maximum && Math.abs((value - minimum) / step - Math.round((value - minimum) / step)) < 0.0001)
-                && values[0] <= values[1] && values[1] <= values[2];
+            if (!values.every((value) => Number.isFinite(value) && value > 0)
+                || values[0] > values[1] || values[1] > values[2]) return false;
+            return !isFixedPriceDishType && (item.quantity_category || classifyIngredient(item)) !== 'fixed'
+                ? true : values[0] === values[1] && values[1] === values[2];
         });
     };
 
     // Thống kê trên toàn bộ món (không đổi theo bộ lọc)
     const totalDishes = dishes.length;
-    const activeDishes = dishes.filter((d) => d.is_active).length;
-    const hiddenDishes = totalDishes - activeDishes;
+    const availableDishes = dishes.filter((d) => getDishMenuStatus(d) === 'available').length;
+    const unpublishedDishes = dishes.filter((d) => getDishMenuStatus(d) === 'unpublished').length;
+    const hiddenDishes = dishes.filter((d) => getDishMenuStatus(d) === 'hidden').length;
+    const outOfStockDishes = dishes.filter((d) => getDishMenuStatus(d) === 'out_of_stock').length;
     const bestsellerDishes = dishes.filter((d) => d.is_bestseller).length;
 
     // ===== Thêm / xem / sửa =====
     const handleOpenModal = (dish = null) => {
         setEditingSuggestionId(null);
+        setSavedDraftVersion(null);
         if (dish) {
             const english = i18n.resolvedLanguage?.startsWith('en');
             const savedIngredients = savedIngredientRows(dish);
@@ -538,6 +570,16 @@ const AdminMenuManagement = () => {
     const handleSubmit = async (e) => {
         e.preventDefault();
 
+        if (editingPublishedDish) {
+            setAlertMessage('adminDish.publishedRecipeDraftOnly');
+            return;
+        }
+
+        if (editingSuggestionId) {
+            await handleSaveRecipeDraft();
+            return;
+        }
+
         if (editMode && !isEditing) return;
 
         if (!editMode && !selectedImage) {
@@ -548,7 +590,7 @@ const AdminMenuManagement = () => {
             setAlertMessage('adminDish.errNeedConfirm');
             return;
         }
-        if ((!isFixedPriceDishType && !recipePreview?.quantities) || !confirmedIngredients.length) {
+        if (!recipePreview?.quantities || !confirmedIngredients.length) {
             setAlertMessage('adminDish.errNeedTieredRecipe');
             return;
         }
@@ -572,16 +614,19 @@ const AdminMenuManagement = () => {
                 : (formData.price_options || PRICE_GROUPS[formData.price_group]);
             data.append('tiered_recipe', JSON.stringify(isFixedPriceDishType ? {
                 mode: 'fixed', price: Number(formData.fixed_price ?? formData.price),
-                stock_quantities: Object.fromEntries(confirmedIngredients.filter(usesMeasuredStock).map(item => [item.ingredient_id, item.fixed_stock_quantity])),
+                stock_quantities: Object.fromEntries(confirmedIngredients.filter(usesMeasuredStock).map(item => [item.ingredient_id, recipePreview.quantities?.[item.ingredient_id]?.standard])),
             } : {
                 price_group: formData.price_group,
                 prices: priceOptions,
                 minimum_gross_margin_percent: formData.minimum_gross_margin_percent,
                 tax_percent_included: formData.tax_percent_included,
                 fixed_cost_per_serving: formData.fixed_cost_per_serving,
-                quantities: confirmedIngredients.map(quantityPayload),
+                quantities: confirmedIngredients.map(item => ({
+                    ...quantityPayload(item),
+                    ...(quantityPayload(item).category === 'fixed' && { fixed_stock_quantity: Number(recipePreview.quantities?.[item.ingredient_id]?.standard) }),
+                })),
                 measurements: recipePreview.quantities,
-                preview_token: recipePreview.preview_token,
+                preview_token: null,
             }));
 
             if (editMode) {
@@ -651,6 +696,74 @@ const AdminMenuManagement = () => {
         }
     };
 
+    const handleSaveRecipeDraft = async () => {
+        if (editingPublishedDish) {
+            setAlertMessage('adminDish.publishedRecipeDraftOnly');
+            return;
+        }
+        if (!formData.dish_name.trim() || !formData.type_id || !confirmedIngredients.length) {
+            setAlertMessage('adminDish.draftNeedsDishAndIngredients');
+            return;
+        }
+        setBusy(true);
+        try {
+            const english = (workflowLanguage || currentLanguage) === 'en';
+            const rows = confirmedIngredients.filter((item) => item.ingredient_id).map((item) => {
+                const amounts = recipePreview?.quantities?.[item.ingredient_id] || {};
+                return {
+                    ingredient_id: Number(item.ingredient_id), role: item.role || 'required_replaceable',
+                    name_vi: item.name_vi || item.ingredient_name_vi || '', name_en: item.name_en || item.ingredient_name || '',
+                    approval_status: item.approval_status || 'pending',
+                    quantities: { unit: item.quantity_unit, is_variable: (item.quantity_category || classifyIngredient(item)) !== 'fixed', low: amounts.low || null, standard: amounts.standard || null, high: amounts.high || null },
+                };
+            });
+            const draft = {
+                ...(selectedDishId ? { dish_id: Number(selectedDishId) } : {}),
+                language: english ? 'en' : 'vi',
+                dish_name: formData.dish_name.trim(), dish_name_en: english ? '' : formData.dish_name.trim(),
+                type_id: Number(formData.type_id), price: Number(formData.fixed_price ?? formData.price),
+                ingredients_text: english ? '' : confirmedIngredients.map((x) => ingredientNameForLanguage(x, 'vi')).join(', '),
+                ingredients_text_en: english ? confirmedIngredients.map((x) => ingredientNameForLanguage(x, 'en')).join(', ') : '',
+                instructions: english ? '' : (recipePreview?.recipe_instructions || formData.recipe_instructions || ''),
+                instructions_en: english ? (recipePreview?.recipe_instructions || formData.recipe_instructions || '') : '',
+                ingredients: rows,
+                price_profile: { price_group: formData.price_group, prices: formData.price_options || PRICE_GROUPS[formData.price_group] },
+            };
+            const draftForm = new FormData();
+            draftForm.append('snapshot', JSON.stringify(draft));
+            if (!editMode && editingSuggestionId) draftForm.append('suggestion_id', editingSuggestionId);
+            if (selectedImage) draftForm.append('image', selectedImage);
+            const saved = await adminAPI.dishes.saveRecipeDraft(draftForm);
+            if (!editMode) {
+                setSelectedDishId(saved.data.dish_id);
+                setEditMode(true);
+                setIsEditing(false);
+                setEditingSuggestionId(null);
+            }
+            setSavedDraftVersion(saved.data.version);
+            setConfirmedIngredients((previous) => previous.map(({ created_in_confirmation, ...item }) => item));
+            setDraftIngredients((previous) => previous.map(({ created_in_confirmation, ...item }) => item));
+            setAlertMessage('adminDish.draftSaved');
+            fetchData();
+        } catch (error) {
+            setAlertMessage(error.response?.data?.message || 'adminDish.saveFailed');
+        } finally { setBusy(false); }
+    };
+
+    const handlePublishRecipeDraft = async () => {
+        if (!selectedDishId || !savedDraftVersion) return;
+        setBusy(true);
+        try {
+            await adminAPI.dishes.publishRecipeDraft(selectedDishId, savedDraftVersion);
+            setSavedDraftVersion(null);
+            setIsModalOpen(false);
+            setIsEditing(false);
+            fetchData();
+        } catch (error) {
+            setAlertMessage(error.response?.data?.message || 'adminDish.publishDraftBlocked');
+        } finally { setBusy(false); }
+    };
+
     const handleAnalyzeIngredients = async () => {
         setImageValidationError('');
         if (!formData.dish_name.trim() || (!selectedImage && !editMode)) {
@@ -693,30 +806,8 @@ const AdminMenuManagement = () => {
 
     const handleConfirmIngredients = async () => {
         if (!draftIngredients.length) return;
-        const margin = Number(formData.minimum_gross_margin_percent);
-        const tax = Number(formData.tax_percent_included);
-        if (!isFixedPriceDishType && (!(margin >= 5 && margin <= 20)
-            || String(formData.tax_percent_included ?? '').trim() === '' || !(tax >= 0 && tax <= 10))) {
-            setAlertMessage('inputValidation.pricingPercentages');
-            return;
-        }
-        if (!isFixedPriceDishType && !validFixedCost(formData.fixed_cost_per_serving,
-            draftIngredients.some(item => quantityPayload(item).category === 'fixed'))) {
-            setAlertMessage('adminDish.fixedCostRange');
-            return;
-        }
         if (draftIngredients.some(item => !String(item[(workflowLanguage || currentLanguage) === 'en' ? 'name_en' : 'name_vi'] || '').trim())) {
             setAlertMessage('adminDish.emptyIngredient'); return;
-        }
-        if (isFixedPriceDishType
-            ? draftIngredients.some(item => usesMeasuredStock(item) && !(Number(item.fixed_stock_quantity) >= 1))
-            : draftIngredients.some(item => {
-                const settings = quantityPayload(item);
-                return settings.category !== 'fixed' && (!(Number(settings.maximum_quantity) >= 1)
-                    || (!item.stock_settings_locked && !(Number(settings.cost_per_unit) >= 1 && Number(settings.step) >= 1)));
-            })) {
-            setAlertMessage('inputValidation.ingredientMinimum');
-            return;
         }
         setWorkflowBusy(true);
         setWorkflowAction('confirm');
@@ -726,24 +817,16 @@ const AdminMenuManagement = () => {
             if (confirmed.length === 0) {
                 const response = await adminAPI.dishes.confirmIngredients(
                     draftIngredients.map(item => {
-                        const settings = quantityPayload(item);
                         return {
                             ingredient_id: item.ingredient_id,
                             name_vi: item.name_vi,
                             name_en: item.name_en,
                             role: item.role,
-                            quantity_category: settings.category,
-                            ...(!isFixedPriceDishType && {
-                                cost_per_unit: settings.cost_per_unit,
-                                quantity_step: settings.step,
-                                minimum_quantity: settings.minimum_quantity,
-                                maximum_quantity: settings.maximum_quantity,
-                            }),
+                            quantity_category: item.quantity_category || classifyIngredient(item),
                         };
                     }),
                     editMode ? selectedDishId : null,
                     workflowLanguage || currentLanguage,
-                    isFixedPriceDishType ? undefined : formData.fixed_cost_per_serving
                 );
                 const resolvedIngredients = response.data.ingredients || [];
                 confirmed = resolvedIngredients.map((resolved, index) => {
@@ -754,13 +837,13 @@ const AdminMenuManagement = () => {
                     ) || draftIngredients[index] || {};
                     return {
                         ...submitted,
-                        ...resolved,
+                            ...resolved,
                         ingredient_id: resolved.ingredient_id,
                         role: submitted.role ?? resolved.role,
                         quantity_category: resolved.stock_settings_locked ? resolved.quantity_category : submitted.quantity_category ?? resolved.quantity_category ?? classifyIngredient({ ...submitted, ...resolved }),
                         quantity_unit: resolved.stock_settings_locked ? resolved.quantity_unit : submitted.quantity_unit ?? resolved.quantity_unit,
                         cost_per_unit: resolved.stock_settings_locked ? resolved.cost_per_unit : submitted.cost_per_unit ?? resolved.cost_per_unit ?? '',
-                        quantity_step: resolved.stock_settings_locked ? resolved.quantity_step : submitted.quantity_step ?? resolved.quantity_step,
+                        quantity_step: resolved.quantity_step,
                     };
                 });
                 setDraftIngredients(confirmed);
@@ -783,51 +866,41 @@ const AdminMenuManagement = () => {
                         quantity_step: ingredient.quantity_step,
                     };
                 }
-                const unit = merged.quantity_unit || (/bánh mì|bread/i.test(`${merged.name_vi || ''} ${merged.name_en || ''}`) ? 'small_loaf' : 'g');
                 return {
                     ...merged,
                     quantity_category: submitted.quantity_category ?? classifyIngredient(merged),
-                    quantity_unit: unit,
+                    quantity_unit: merged.quantity_unit || '',
                     cost_per_unit: merged.cost_per_unit ?? '',
-                    quantity_step: merged.quantity_step ?? defaultQuantityStep(submitted.quantity_category ?? classifyIngredient(merged), unit),
+                    quantity_step: merged.quantity_step ?? '',
                 };
             });
             setConfirmedIngredients(preparedIngredients);
             setDraftIngredients(preparedIngredients);
-            const priceOptions = formData.price_options || PRICE_GROUPS[formData.price_group];
-            if (isFixedPriceDishType) {
-                const recipeResponse = await adminAPI.dishes.previewRecipe({
-                    dish_id: editMode ? selectedDishId : undefined,
-                    dish_name: formData.dish_name.trim(),
-                    language: workflowLanguage || currentLanguage,
-                    ingredient_ids: preparedIngredients.map((ingredient) => Number(ingredient.ingredient_id)),
-                    ingredient_names: preparedIngredients.map((ingredient) => ({ ingredient_id: Number(ingredient.ingredient_id), name: ingredientNameForLanguage(ingredient, workflowLanguage || currentLanguage) })),
-                });
-                setRecipePreview({ recipe_instructions: recipeResponse.data.recipe_instructions, quantities: null });
-                if (editMode) setEditRequiresReconfirmation(false);
-                return;
-            }
             const recipeResponse = await adminAPI.dishes.previewTieredRecipe({
                 dish_id: editMode ? selectedDishId : undefined,
+                type_id: Number(formData.type_id),
                 dish_name: formData.dish_name.trim(),
                 language: workflowLanguage || currentLanguage,
-                price_group: formData.price_group,
-                prices: priceOptions,
-                minimum_gross_margin_percent: formData.minimum_gross_margin_percent,
-                tax_percent_included: formData.tax_percent_included,
-                fixed_cost_per_serving: formData.fixed_cost_per_serving,
                 ingredients: preparedIngredients.map((ingredient) => ({
                     ingredient_id: ingredient.ingredient_id,
                     name: ingredientNameForLanguage(ingredient, workflowLanguage || currentLanguage),
                 })),
-                quantities: preparedIngredients.map(quantityPayload),
             });
+            const aiSuggestions = recipeResponse.data.quantity_suggestions || {};
+            const quantities = Object.fromEntries(preparedIngredients.map(ingredient => {
+                const old = recipePreview?.quantities?.[ingredient.ingredient_id] || ingredient.saved_measurement || {};
+                const suggestion = aiSuggestions[ingredient.ingredient_id] || {};
+                const standard = old.standard ?? old.quantity_standard ?? ingredient.fixed_stock_quantity ?? suggestion.standard ?? '';
+                const low = old.low ?? old.quantity_low ?? suggestion.low ?? standard;
+                const high = old.high ?? old.quantity_high ?? suggestion.high ?? standard;
+                const fixed = isFixedPriceDishType || (ingredient.quantity_category || classifyIngredient(ingredient)) === 'fixed';
+                return [ingredient.ingredient_id, fixed ? { low: standard, standard, high: standard } : { low, standard, high }];
+            }));
             setRecipePreview({
                 recipe_instructions: recipeResponse.data.recipe_instructions,
-                quantities: recipeResponse.data.quantities,
-                budgets: recipeResponse.data.budgets,
-                variable_costs: recipeResponse.data.variable_costs,
-                preview_token: recipeResponse.data.preview_token,
+                quantities,
+                quantity_message: recipeResponse.data.quantity_message,
+                quantity_suggestions_status: recipeResponse.data.quantity_suggestions_status,
             });
             if (editMode) setEditRequiresReconfirmation(false);
         } catch (err) {
@@ -958,11 +1031,20 @@ const AdminMenuManagement = () => {
             ? 'bg-red-600 text-white'
             : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-50'}`;
 
-    const statusBadge = (dish) => dish.is_active ? (
-        <span className="inline-block px-2 py-0.5 text-xs font-semibold rounded bg-green-100 text-green-700">{i18n.t("Đang bán", { ns: 'legacy', keySeparator: false })}</span>
-    ) : (
-        <span className="inline-block px-2 py-0.5 text-xs font-semibold rounded bg-gray-200 text-gray-600">{i18n.t("Đã ẩn", { ns: 'legacy', keySeparator: false })}</span>
-    );
+    const statusBadge = (dish) => {
+        const status = getDishMenuStatus(dish);
+        const styles = {
+            available: 'bg-green-100 text-green-700',
+            unpublished: 'bg-orange-100 text-orange-700',
+            hidden: 'bg-gray-200 text-gray-700',
+            out_of_stock: 'bg-red-100 text-red-700',
+        };
+        const labels = {
+            available: 'adminDish.statusAvailable', unpublished: 'adminDish.statusUnpublished',
+            hidden: 'adminDish.statusHidden', out_of_stock: 'adminDish.statusOutOfStock',
+        };
+        return <span className={`inline-block rounded px-2 py-1 text-xs font-semibold ${styles[status]}`}>{t(labels[status])}</span>;
+    };
 
     return (
         <AdminPageShell
@@ -979,12 +1061,14 @@ const AdminMenuManagement = () => {
                 <div className="space-y-3">{customerSuggestions.map(suggestion => <CustomerSuggestionCard key={suggestion.id} suggestion={suggestion} dishTypes={dishTypes} onEdit={() => openCustomerSuggestion(suggestion)} />)}</div>
             </section>}
             {/* Thống kê: một hàng */}
-            <StatGrid>
-                <StatCard label="Tổng món" value={totalDishes} icon="fa-utensils" tone="red" />
-                <StatCard label="Đang bán" value={activeDishes} icon="fa-check" tone="green" />
-                <StatCard label="Đã ẩn" value={hiddenDishes} icon="fa-eye-slash" tone="gray" />
-                <StatCard label={i18n.t("Món bán chạy", { ns: 'legacy', keySeparator: false })} value={bestsellerDishes} icon="fa-star" tone="yellow" />
-            </StatGrid>
+            <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <StatCard label={t('adminDish.statusTotal')} value={totalDishes} icon="fa-utensils" tone="red" />
+                <StatCard label={t('adminDish.statusAvailable')} value={availableDishes} icon="fa-check" tone="green" />
+                <StatCard label={t('adminDish.statusUnpublished')} value={unpublishedDishes} icon="fa-file-circle-exclamation" tone="orange" />
+                <StatCard label={t('adminDish.statusHidden')} value={hiddenDishes} icon="fa-eye-slash" tone="gray" />
+                <StatCard label={t('adminDish.statusOutOfStock')} value={outOfStockDishes} icon="fa-box-open" tone="red" />
+                <StatCard label={t('adminDish.statusFilterBestseller')} value={bestsellerDishes} icon="fa-star" tone="yellow" />
+            </div>
 
             {/* Thanh công cụ: chip loại món + tìm kiếm + trạng thái + chế độ xem */}
             <div className="mb-4 bg-white rounded-xl border border-gray-100 shadow-sm p-3 space-y-3">
@@ -1018,7 +1102,7 @@ const AdminMenuManagement = () => {
                         className="px-3 py-2 text-sm border border-gray-300 rounded bg-white focus:outline-none focus:border-red-600"
                     >
                         {STATUS_FILTERS.map((s) => (
-                            <option key={s.id} value={s.id}>{s.label}</option>
+                            <option key={s.id} value={s.id}>{t(s.key)}</option>
                         ))}
                     </select>
                     <div className="inline-flex rounded-lg border-2 border-red-600 overflow-hidden bg-white">
@@ -1166,9 +1250,7 @@ const AdminMenuManagement = () => {
                                         {dish.is_bestseller && (
                                             <span className="bg-yellow-400 text-yellow-900 text-xs font-bold px-2 py-0.5 rounded">{i18n.t("⭐ Bestseller", { ns: 'legacy', keySeparator: false })}</span>
                                         )}
-                                        {!dish.is_active && (
-                                            <span className="bg-gray-700 text-white text-xs font-bold px-2 py-0.5 rounded">{i18n.t("Đã ẩn", { ns: 'legacy', keySeparator: false })}</span>
-                                        )}
+                                        {statusBadge(dish)}
                                     </div>
                                 </div>
                                 <div className="p-3 flex flex-col flex-1">
@@ -1384,25 +1466,10 @@ const AdminMenuManagement = () => {
                                                     <select aria-label={t('adminDish.quantityCategoryAria')} value={ingredient.quantity_category || classifyIngredient(ingredient)} disabled={workflowBusy || busy || ingredient.stock_settings_locked} onChange={e => updateDraftIngredient(index, 'quantity_category', e.target.value)} className="rounded border border-gray-300 px-2 py-2 text-sm">
                                                         <option value="fixed">{currentLanguage === 'en' ? 'Fixed ingredient' : 'Cố định'}</option><option value="starch">{currentLanguage === 'en' ? 'Starch' : 'Tinh bột'}</option><option value="protein">{currentLanguage === 'en' ? 'Protein' : 'Đạm'}</option><option value="mushroom">{currentLanguage === 'en' ? 'Mushroom' : 'Nấm'}</option><option value="other">{currentLanguage === 'en' ? 'Other main ingredient' : 'Thành phần chính khác'}</option>
                                                     </select>
-                                                    {((ingredient.quantity_category || classifyIngredient(ingredient)) === 'fixed') ? <div className="rounded bg-gray-50 px-2 py-2 text-xs text-gray-600">{currentLanguage === 'en' ? 'Cost included' : 'Đã tính phí'}</div> : <>
-                                                        <select aria-label={t('adminDish.quantityUnitAria')} value={ingredient.quantity_unit || 'g'} disabled={workflowBusy || busy || ingredient.stock_settings_locked} onChange={e => updateDraftIngredient(index, 'quantity_unit', e.target.value)} className="rounded border border-gray-300 px-2 py-2 text-sm">
-                                                            <option value="g">g</option><option value="kg">kg</option><option value="unit">{currentLanguage === 'en' ? 'unit' : 'cái'}</option><option value="small_loaf">{currentLanguage === 'en' ? 'small loaf' : 'ổ nhỏ'}</option><option value="large_loaf">{currentLanguage === 'en' ? 'large loaf' : 'ổ lớn'}</option>
-                                                        </select>
-                                                        <input type="number" min="1" step="any" aria-label={t('adminDish.costPerUnitAria')} placeholder={t('adminDish.costPerUnitPlaceholder')} value={ingredient.cost_per_unit ?? ''} disabled={workflowBusy || busy || ingredient.stock_settings_locked} onChange={e => updateDraftIngredient(index, 'cost_per_unit', e.target.value)} className="min-w-0 rounded border border-gray-300 px-2 py-2 text-sm" />
-                                                        <div className="flex min-w-0 items-center gap-2 rounded border border-gray-300 px-2">
-                                                            <input type="number" min="1" step="any" aria-label={t('adminDish.quantityStepAria')} placeholder={t('adminDish.quantityStepPlaceholder')} value={ingredient.quantity_step ?? defaultQuantityStep(ingredient.quantity_category || classifyIngredient(ingredient), ingredient.quantity_unit || 'g')} disabled={workflowBusy || busy || ingredient.stock_settings_locked} onChange={e => updateDraftIngredient(index, 'quantity_step', e.target.value)} className="min-w-0 w-full border-0 px-0 py-2 text-sm focus:outline-none focus:ring-0" />
-                                                            <span className="shrink-0 text-sm text-gray-500">{quantityUnitLabel(ingredient.quantity_unit || 'g', currentLanguage)}</span>
-                                                        </div>
-                                                        <input type="number" min="0" step="any" aria-label={t('adminDish.quantityMinimumAria')} placeholder={t('adminDish.quantityMinimumPlaceholder')} value={ingredient.minimum_quantity ?? ''} disabled={workflowBusy || busy} onChange={e => updateDraftIngredient(index, 'minimum_quantity', e.target.value)} className="min-w-0 rounded border border-gray-300 px-2 py-2 text-sm" />
-                                                        <input type="number" min="1" step="any" aria-label={t('adminDish.quantityMaximumAria')} placeholder={t('adminDish.quantityMaximumPlaceholder')} value={ingredient.maximum_quantity ?? ''} disabled={workflowBusy || busy} onChange={e => updateDraftIngredient(index, 'maximum_quantity', e.target.value)} className="min-w-0 rounded border border-gray-300 px-2 py-2 text-sm" />
-                                                    </>}
+                                                    <div className="rounded bg-gray-50 px-2 py-2 text-xs text-gray-600 dark:bg-gray-800 dark:text-gray-200">{currentLanguage === 'en' ? 'Cost comes from Inventory' : 'Giá vốn lấy từ Kho'}</div>
+                                                    <div className="rounded bg-gray-50 px-2 py-2 text-xs text-gray-600 dark:bg-gray-800 dark:text-gray-200">{currentLanguage === 'en' ? 'Enter portions below' : 'Nhập lượng ở bước sau'}</div>
                                                 </div>}
-                                                {isFixedPriceDishType && usesMeasuredStock(ingredient) && (
-                                                    <label className="col-span-2 flex flex-wrap items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
-                                                        {t('adminDish.stockAmountPerServing')} ({quantityUnitLabel(stockUnit(ingredient), currentLanguage)})
-                                                        <input type="number" min="1" step="any" value={ingredient.fixed_stock_quantity ?? ''} disabled={workflowBusy || busy} onChange={e => updateDraftIngredient(index, 'fixed_stock_quantity', e.target.value)} className="w-28 rounded border border-gray-300 px-2 py-2" />
-                                                    </label>
-                                                )}
+                                                {(!usesMeasuredStock(ingredient) || ingredient.approval_status !== 'approved') && <p className="col-span-2 text-xs font-medium text-amber-700 dark:text-amber-300">{t('adminDish.ingredientApprovalRequired')}</p>}
                                                 {ingredient.stock_settings_locked && <p className="col-span-2 text-xs text-gray-500 dark:text-gray-300">{t('adminDish.stockSettingsLocked')}</p>}
                                                 {!isFixedPriceDishType && (ingredient.quantity_category || classifyIngredient(ingredient)) !== 'fixed' && (
                                                     <p className="col-span-2 text-xs text-gray-500">{t('adminDish.quantityRangeHelp')}</p>
@@ -1439,25 +1506,24 @@ const AdminMenuManagement = () => {
                                             <div className="space-y-3">
                                                 <textarea aria-describedby="admin-recipe-word-limit" rows={5} value={recipePreview.recipe_instructions} onChange={(event) => setRecipePreview((current) => ({ ...current, recipe_instructions: event.target.value }))} className="w-full resize-y rounded border border-gray-300 px-3 py-2" />
                                                 <p id="admin-recipe-word-limit" className="text-sm text-gray-600 dark:text-gray-300">{t('inputValidation.recipeWordLimit')}</p>
-                                                {!isFixedPriceDishType && <div className="overflow-x-auto rounded border border-gray-200">
+                                                <p className="text-sm text-gray-600 dark:text-gray-300">{recipePreview.quantity_message || t('adminDish.confirmServingQuantities')}</p>
+                                                <div className="overflow-x-auto rounded border border-gray-200">
                                                     <table className="min-w-full text-sm"><thead className="bg-gray-50"><tr><th className="p-2 text-left">{currentLanguage === 'en' ? 'Ingredient' : 'Nguyên liệu'}</th><th className="p-2">{currentLanguage === 'en' ? 'Low' : 'Ít'}</th><th className="p-2">{currentLanguage === 'en' ? 'Standard' : 'Vừa'}</th><th className="p-2">{currentLanguage === 'en' ? 'High' : 'Nhiều'}</th></tr></thead><tbody>
-                                                        {previewVariableIngredients.map(item => (
+                                                        {confirmedIngredients.map(item => (
                                                             <tr key={item.ingredient_id} className="border-t">
-                                                                <td className="p-2">{ingredientNameForLanguage(item, workflowLanguage || currentLanguage)}</td>
+                                                                <td className="p-2">{ingredientNameForLanguage(item, workflowLanguage || currentLanguage)} ({quantityUnitLabel(item.quantity_unit)})<div className="mt-1 text-xs text-gray-500 dark:text-gray-300">{item.preparation_basis === 'input_weight' ? t('adminDish.rawInputBasis') : item.preparation_basis === 'edible_weight' && Number(item.yield_percent) > 0 ? t('adminDish.edibleWeightBasis', { yield: item.yield_percent }) : t('adminDish.preparationBasisPending')}</div></td>
                                                                 {['low', 'standard', 'high'].map(tier => (
                                                                     <td key={tier} className="whitespace-nowrap p-2 text-center">
-                                                                        {recipePreview.quantities?.[item.ingredient_id]?.[tier]} {item.quantity_unit || 'g'}
+                                                                        <input type="number" min="0.01" max="99999999.99" step="any" aria-label={`${ingredientNameForLanguage(item, workflowLanguage || currentLanguage)} ${tier}`} value={recipePreview.quantities?.[item.ingredient_id]?.[tier] ?? ''} onChange={event => setRecipePreview(current => ({
+                                                                            ...current,
+                                                                            quantities: { ...current.quantities, [item.ingredient_id]: { ...current.quantities?.[item.ingredient_id], [tier]: event.target.value } },
+                                                                        }))} className="w-24 rounded border border-gray-300 px-2 py-2 text-center dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" />
                                                                     </td>
                                                                 ))}
                                                             </tr>
                                                         ))}
                                                     </tbody></table>
-                                                </div>}
-                                                {!isFixedPriceDishType && previewVariableIngredients.length === 0 && <p className="text-sm text-amber-700">{t('adminDish.noVariableIngredientsNote')}</p>}
-                                                {!isFixedPriceDishType && previewVariableIngredients.length > 0 && (
-                                                    <p className="text-sm text-gray-600 dark:text-gray-300">{t('inputValidation.generatedQuantitiesReadOnly')}</p>
-                                                )}
-                                                {!isFixedPriceDishType && previewVariableIngredients.length > 0 && <p className="text-xs text-gray-500">{currentLanguage === 'en' ? 'Variable costs / maximum budgets (target: 85–95% budget use): ' : 'Chi phí biến đổi / ngân sách tối đa (mục tiêu dùng 85–95%): '}{['low', 'standard', 'high'].map(tier => `${currentLanguage === 'en' ? tier : ({ low: 'Ít', standard: 'Vừa', high: 'Nhiều' }[tier])}: ${Number(recipePreview.variable_costs?.[tier] || 0).toLocaleString()} / ${Number(recipePreview.budgets?.[tier] || 0).toLocaleString()}${currentLanguage === 'en' ? ' VND' : 'đ'}`).join(' · ')}</p>}
+                                                </div>
                                             </div>
                                         ) : (
                                             <input
@@ -1490,20 +1556,24 @@ const AdminMenuManagement = () => {
                                 </tbody></table></div>
                             </section>}
 
+                            {editMode && !dishes.find((dish) => Number(dish.dish_id) === Number(selectedDishId))?.has_published_recipe && <p role="status" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">{t('adminDish.recipeMissingPublishHelp')}</p>}
+                            {editMode && editingPublishedDish && <p role="status" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">{t('adminDish.publishedRecipeDraftOnly')}</p>}
                             {isEditing && !isDishFormComplete() && <p role="status" className="text-sm text-red-700">{t(editRequiresReconfirmation ? 'adminDish.errNeedReconfirm' : 'adminDish.completeFieldsBeforeSave')}</p>}
                             <div className="pt-4 border-t border-gray-200 flex justify-between gap-3">
+                                {(isEditing || !editMode) && !editingSuggestionId && <button type="button" onClick={handleSaveRecipeDraft} disabled={busy || workflowBusy || editingPublishedDish} className="px-4 py-2 border border-amber-600 text-amber-800 rounded font-semibold disabled:opacity-50">{t('adminDish.saveDraft')}</button>}
+                                {savedDraftVersion && selectedDishId && <button type="button" onClick={handlePublishRecipeDraft} disabled={busy || workflowBusy || editingPublishedDish} className="px-4 py-2 bg-emerald-700 text-white rounded font-semibold disabled:opacity-50">{t('adminDish.publishDraft')}</button>}
                                 {editMode ? (
                                     <>
                                         <button
                                             type="button"
                                             onClick={isEditing ? handleCancelEditing : () => setIsEditing(true)}
-                                            disabled={busy}
+                                            disabled={busy || editingPublishedDish}
                                             className="px-4 py-2 border border-gray-300 rounded text-gray-700 hover:bg-gray-50 font-semibold disabled:opacity-50"
                                         >{isEditing ? t('adminDish.btnBack') : t('adminDish.btnEdit')}</button>
                                         {isEditing ? (
                                             <button
                                                 type="submit"
-                                                disabled={busy || workflowBusy || editRequiresReconfirmation || !isDishFormComplete()}
+                                                disabled={busy || workflowBusy || editingPublishedDish || editRequiresReconfirmation || !isDishFormComplete()}
                                                 className="px-4 py-2 bg-red-600 rounded text-white hover:bg-red-700 font-semibold disabled:opacity-50"
                                             >{busy ? t('adminDish.btnSaving') : t('adminDish.btnSaveChanges')}</button>
                                         ) : (
@@ -1526,8 +1596,8 @@ const AdminMenuManagement = () => {
                                             disabled={busy || workflowBusy || !isDishFormComplete()}
                                             className="px-4 py-2 bg-red-600 rounded text-white hover:bg-red-700 font-semibold disabled:opacity-50"
                                         >{busy
-                                            ? t(editingSuggestionId ? 'dishCommunity.addingToMenu' : 'adminDish.btnCreating')
-                                            : t(editingSuggestionId ? 'dishCommunity.addToMenu' : 'adminDish.btnCreate')}</button>
+                                            ? t(editingSuggestionId ? 'adminDish.btnSaving' : 'adminDish.btnCreating')
+                                            : t(editingSuggestionId ? 'adminDish.saveDraft' : 'adminDish.btnCreate')}</button>
                                     </>
                                 )}
                             </div>

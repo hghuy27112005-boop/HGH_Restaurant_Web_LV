@@ -21,6 +21,8 @@ class Ingredient extends Model
         'quantity_unit',
         'cost_per_unit',
         'quantity_step',
+        'stock_kind', 'approval_status', 'purchase_unit', 'purchase_to_stock_factor',
+        'preparation_basis', 'yield_percent',
     ];
 
     protected $casts = [
@@ -29,6 +31,8 @@ class Ingredient extends Model
         'is_active' => 'boolean',
         'cost_per_unit' => 'decimal:4',
         'quantity_step' => 'decimal:2',
+        'purchase_to_stock_factor' => 'decimal:4',
+        'yield_percent' => 'decimal:3',
     ];
 
     public function stocks()

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Admin\Concerns\ParsesDateFilters;
 use App\Http\Controllers\Controller;
 use App\Models\Delivery;
+use App\Models\BookingDeliveryTransfer;
 use Illuminate\Http\Request;
 
 class Admin_DeliveryController extends Controller
@@ -12,7 +13,7 @@ class Admin_DeliveryController extends Controller
     use ParsesDateFilters;
 
     /** 5 trạng thái đã thanh toán của đơn ship (không gồm waiting_payment). */
-    private const STATUSES = ['scheduled', 'preparing', 'shipping', 'completed', 'cancelled'];
+    private const STATUSES = ['awaiting_review', 'scheduled', 'preparing', 'ready_for_pickup', 'shipping', 'awaiting_receipt_otp', 'awaiting_customer', 'delivery_exception', 'completed', 'failed', 'cancelled'];
 
     /**
      * Query gốc: đơn ship đã thanh toán + các bộ lọc dùng chung cho danh sách và thống kê.
@@ -28,7 +29,13 @@ class Admin_DeliveryController extends Controller
 
         $created = $this->parseDateFilter($request);
 
-        $query = Delivery::whereIn('delivery_status', self::STATUSES);
+        $query = Delivery::whereIn('delivery_status', self::STATUSES)->where(function ($payment) {
+            $payment->where('D_payment_status', 'paid')
+                ->orWhere(function ($refundedFailure) {
+                    $refundedFailure->whereIn('delivery_status', ['failed', 'cancelled'])
+                        ->whereIn('D_payment_status', ['refund_pending', 'refunded']);
+                });
+        });
 
         // Ngày tạo đơn
         if (!empty($created['dates']) || !empty($created['month'])) {
@@ -63,8 +70,6 @@ class Admin_DeliveryController extends Controller
 
     public function index(Request $request)
     {
-        Delivery::autoCompleteExpired();
-        Delivery::autoStartReady();
 
         try {
             $query = $this->baseQuery($request, true);
@@ -73,9 +78,16 @@ class Admin_DeliveryController extends Controller
         }
 
         $deliveries = $query
-            ->with('order.user', 'order.items.dish', 'order.bill')
+            ->with('order.user', 'order.items.dish', 'order.bill', 'courier:user_id,username')
             ->orderByDesc('created_at')
             ->paginate((int) $request->get('per_page', 25));
+
+        $deliveries->getCollection()->each(function (Delivery $delivery) {
+            $delivery->setAttribute('booking_transfer', BookingDeliveryTransfer::with('payments')
+                ->where('order_id', $delivery->order_id)->first());
+            $delivery->setAttribute('receipt_verified_at', \App\Models\DeliveryReceiptCode::where('delivery_id', $delivery->delivery_id)
+                ->whereNotNull('verified_at')->value('verified_at'));
+        });
 
         return response()->json([
             'data' => $deliveries->items(),
@@ -94,8 +106,6 @@ class Admin_DeliveryController extends Controller
      */
     public function stats(Request $request)
     {
-        Delivery::autoCompleteExpired();
-        Delivery::autoStartReady();
 
         try {
             $query = $this->baseQuery($request, false);

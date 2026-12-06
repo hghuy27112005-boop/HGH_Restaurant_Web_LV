@@ -8,11 +8,6 @@
         "intent": "Khách muốn đặt món ăn, đặt bàn hoặc đặt ship"
       },
       {
-        "id": "modify_dish",
-        "labelKey": "chatbot.options.modifyDish",
-        "intent": "Khách muốn biết cách bỏ bớt nguyên liệu không thích để tạo công thức riêng cho món ăn"
-      },
-      {
         "id": "view_history",
         "labelKey": "chatbot.options.viewHistory",
         "intent": "Khách muốn xem lại lịch sử các đơn hàng đã đặt, hoặc xem/xuất hóa đơn",
@@ -40,45 +35,6 @@
         "labelKey": "chatbot.options.logout",
         "intent": "Khách muốn đăng xuất khỏi tài khoản"
       }
-    ]
-  },
-  "modify_dish": {
-    "intentSummary": "Mở đầu rằng tui sẽ hướng dẫn khách mở Chi tiết món từ Thực đơn và mời khách làm theo các bước bên dưới.",
-    "afterNoteKey": "chatbot.script.afterOpenDish",
-    "options": [
-      {
-        "id": "modify_dish.goto_menu",
-        "labelKey": "chatbot.options.gotoMenuTry",
-        "intent": "Khách muốn qua trang menu để bắt đầu tạo công thức riêng",
-        "action": {
-          "type": "navigate",
-          "path": "/menu"
-        }
-      },
-      {
-        "id": "root",
-        "labelKey": "chatbot.options.backToRoot",
-        "intent": "Khách muốn quay lại danh sách chức năng chính"
-      }
-    ],
-    "stepsKeys": [
-      "chatbot.script.stepOpenMenu",
-      "chatbot.script.stepOpenDish"
-    ]
-  },
-  "modify_dish.goto_menu": {
-    "intentSummary": "Mở đầu rằng tui sẽ hướng dẫn khách mở Chi tiết món từ Thực đơn và mời khách làm theo các bước bên dưới.",
-    "afterNoteKey": "chatbot.script.afterOpenDish",
-    "options": [
-      {
-        "id": "root",
-        "labelKey": "chatbot.options.backToRoot",
-        "intent": "Khách muốn quay lại danh sách chức năng chính"
-      }
-    ],
-    "stepsKeys": [
-      "chatbot.script.stepOpenMenu",
-      "chatbot.script.stepOpenDish"
     ]
   },
   "order_food": {
@@ -309,7 +265,7 @@
     ]
   },
   "cancel_order.booking": {
-    "intentSummary": "Ở Đặt bàn, bạn tìm đơn và chọn Hủy nếu còn đủ điều kiện: còn hơn 60 phút đến giờ đã đặt và còn lượt hủy. Chỉ xác nhận hủy sau khi đọc thông tin hoàn tiền hoặc điểm trên màn hình.",
+    "intentSummary": "Ở Đặt bàn, bạn tìm đơn và chọn Hủy nếu còn trước giờ bắt đầu chuẩn bị dự tính theo lịch cũ (giờ đến trừ thời gian chuẩn bị món đặt trước) và còn lượt hủy. Yêu cầu hủy hợp lệ sẽ vào hàng chờ hoàn VNPay; theo dõi tại Hồ sơ → Yêu cầu hoàn tiền và xác nhận đã nhận sau khi admin ghi nhận đã hoàn.",
     "options": [
       {
         "id": "root",
@@ -319,7 +275,7 @@
     ]
   },
   "cancel_order.delivery": {
-    "intentSummary": "Ở Đặt ship, bạn tìm đơn và chọn Hủy khi chưa đến giờ chuẩn bị và còn lượt hủy. Đơn đã chuẩn bị hoặc đang giao không còn hủy được.",
+    "intentSummary": "Ở Đặt ship, bạn tìm đơn và chọn Hủy khi chưa đến giờ chuẩn bị và còn lượt hủy. Đơn đã chuẩn bị hoặc đang giao không còn hủy được. Yêu cầu VNPay hợp lệ được theo dõi tại Hồ sơ → Yêu cầu hoàn tiền; xác nhận đã nhận sau khi admin ghi nhận đã hoàn.",
     "options": [
       {
         "id": "root",
@@ -329,7 +285,7 @@
     ]
   },
   "view_profile": {
-    "intentSummary": "Ở trang cá nhân, tab Thông tin có ảnh, hạng, điểm, lượt sửa/hủy; bên cạnh là form và nút Thay đổi thông tin cá nhân. Các tab phía trên chuyển Lịch sử giao dịch hoặc Đánh giá món ăn / Rating.",
+    "intentSummary": "Ở trang cá nhân, tab Thông tin có ảnh, lượt sửa/hủy và form/nút Thay đổi thông tin cá nhân. Các tab phía trên chuyển Lịch sử giao dịch hoặc Đánh giá món ăn / Rating.",
     "options": [
       {
         "id": "root",

@@ -19,16 +19,34 @@ export const getCartKey = (type) => `${type}_cart_${getCurrentUserId()}`;
 export const getSessionKey = (type) => `${type}_checkout_session_${getCurrentUserId()}`;
 
 export const hydrateLegacyCartNames = async (cart) => {
-    if (!Array.isArray(cart) || !cart.some((item) => item?.dish_id && !item?.dish_name_en)) return cart;
+    if (!Array.isArray(cart)) return cart;
+    const hasLegacyRecipe = cart.some((item) => item && [
+        'customization_id', 'customization_name', 'ingredients', 'removed_ingredients',
+        'selection', 'template_key', 'replacements', 'removed_ingredient_ids', 'add_on_ingredient_ids',
+    ].some((key) => Object.prototype.hasOwnProperty.call(item, key)));
+    const needsDishLookup = cart.some((item) => item?.dish_id && !item?.dish_name_en);
+    if (!hasLegacyRecipe && !needsDishLookup) return cart;
 
     try {
         const response = await dishAPI.getAll();
         const dishes = response.data?.data || response.data || [];
         const byId = new Map(dishes.map((dish) => [String(dish.dish_id), dish]));
         return cart.map((item) => {
-            if (!item?.dish_id || item.dish_name_en) return item;
+            if (!item?.dish_id) return item;
             const dish = byId.get(String(item.dish_id));
-            return dish?.dish_name_en ? { ...item, dish_name_en: dish.dish_name_en } : item;
+            const { customization_id, customization_name, ingredients, removed_ingredients, selection, template_key,
+                replacements, removed_ingredient_ids, add_on_ingredient_ids, ...cleanItem } = item;
+            if (!dish) return cleanItem;
+            const tier = ['low', 'standard', 'high'].includes(item.price_tier) ? item.price_tier : 'standard';
+            const currentPrice = dish.price_options?.find((option) => option.key === tier)?.price ?? dish.price;
+            return {
+                ...cleanItem,
+                name: dish.dish_name || cleanItem.name,
+                dish_name_en: dish.dish_name_en || cleanItem.dish_name_en || null,
+                price: Number(currentPrice ?? cleanItem.price),
+                has_price_options: Boolean(dish.price_options?.length),
+                price_tier: tier,
+            };
         });
     } catch {
         return cart;

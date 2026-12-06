@@ -22,6 +22,26 @@ body {
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
 }
 
+.customer-updates-page { min-height: 100%; padding: 2rem clamp(1rem, 3vw, 3rem); background: #f8fafc; color: #172033; }
+.customer-updates-container { width: min(100%, 1280px); margin: 0 auto; }
+.customer-updates-container > h1 { margin: 0 0 1.2rem; color: #ed0014; font-size: clamp(1.7rem, 3vw, 2.35rem); font-weight: 750; }
+.updates-section { margin: 0 0 1rem; overflow: hidden; border: 1px solid #e8ebef; border-radius: 1rem; background: #fff; box-shadow: 0 2px 5px #10182812; }
+.updates-section-toggle { display: flex; width: 100%; min-height: 68px; align-items: center; justify-content: space-between; gap: 1rem; padding: .9rem 1.25rem; text-align: left; color: #ed0014; }
+.updates-section-title { display: flex; align-items: center; gap: .8rem; font-size: 1.2rem; font-weight: 650; }.updates-section-title > i { width: 1.5rem; text-align: center; }.updates-chevron { color: #94a3b8; }
+.updates-section-content { border-top: 1px solid #edf0f4; padding: 1.25rem; }.updates-description { margin: 0 0 1rem; color: #586579; }
+.availability-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .8rem; }.availability-controls label { display: grid; gap: .35rem; color: #475569; font-size: .875rem; font-weight: 600; }.availability-controls input { min-height: 44px; border: 1px solid #cbd5e1; border-radius: .5rem; background: #fff; padding: .5rem .65rem; color: #172033; }
+.updates-refresh { min-height: 44px; border-radius: .5rem; background: #ed0014; padding: .55rem 1rem; color: white; font-weight: 650; }.updates-refresh:disabled { opacity: .55; }.updates-note { margin: .85rem 0; color: #64748b; font-size: .875rem; }
+.table-legend { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1rem 0; color: #475569; font-size: .9rem; }.table-legend > span { display: inline-flex; align-items: center; gap: .45rem; }.table-dot { width: .75rem; height: .75rem; border-radius: 50%; }.table-dot.available { background: #16a34a; }.table-dot.occupied { background: #94a3b8; }
+.floor-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin: 0 0 1rem; color: #475569; font-size: .9rem; font-weight: 600; }.floor-filter-row select { min-height: 42px; max-width: 100%; border: 1px solid #cbd5e1; border-radius: .5rem; background: #fff; padding: .45rem .75rem; color: #172033; }
+.updates-error { color: #b42318; }.updates-muted { color: #64748b; }.updates-empty { padding: 1.5rem; text-align: center; color: #64748b; }
+.floor-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr)); gap: 1rem; }.floor-card { min-width: 0; border: 1px solid #e6eaf0; border-radius: .8rem; padding: 1rem; background: #fbfcfe; }.floor-card h3 { margin: 0 0 .8rem; color: #243047; font-size: 1.05rem; font-weight: 700; }.table-zone + .table-zone { margin-top: 1rem; border-top: 1px solid #e5eaf0; padding-top: .8rem; }.table-zone h4 { margin: 0 0 .6rem; color: #64748b; font-size: .875rem; font-weight: 650; }
+.table-map-scroll { overflow-x: auto; }.table-map { display: grid; min-width: 100%; gap: .6rem; }.map-table { display: flex; min-width: 0; min-height: 78px; align-items: center; justify-content: center; border: 1px solid; border-radius: .65rem; padding: .4rem; text-align: center; }.map-table-shape { display: flex; max-width: 100%; flex-direction: column; align-items: center; justify-content: center; gap: .2rem; border: 0; border-radius: .7rem; background: transparent; padding: .35rem .25rem; color: inherit; line-height: 1.2; }.map-table-shape strong { font-size: clamp(.78rem, 1.1vw, .95rem); font-weight: 700; white-space: normal; overflow-wrap: anywhere; }.map-table-shape span, .map-table-shape small { display: block; font-size: clamp(.68rem, .95vw, .78rem); line-height: 1.25; white-space: normal; overflow-wrap: anywhere; }.map-table-shape small { color: inherit; opacity: .85; }.map-table.is-available { border-color: #86efac; background: #f0fdf4; color: #166534; }.map-table.is-occupied { border-color: #cbd5e1; background: #eef1f5; color: #64748b; }.map-table.is-pending { border-color: #cbd5e1; background: #f8fafc; color: #64748b; }
+.event-filters { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; }.event-filters button { min-height: 42px; border: 1px solid #cbd5e1; border-radius: .5rem; padding: .5rem .85rem; color: #334155; font-weight: 600; }.event-filters button.is-active { border-color: #ed0014; background: #ed0014; color: #fff; }
+.customer-event-list { display: grid; gap: .7rem; }.customer-event { display: flex; align-items: center; justify-content: space-between; gap: 1rem; border: 1px solid #e7eaf0; border-left: 5px solid #3b82f6; border-radius: .8rem; padding: .85rem 1rem; background: #fff; box-shadow: 0 1px 3px #1018280d; }.customer-event.status-ongoing { border-left-color: #22c55e; }.customer-event.status-ended { border-left-color: #9ca3af; }.customer-event-main { min-width: 0; flex: 1; }.customer-event-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }.customer-event-heading h3 { margin: 0; color: #1e293b; font-size: 1.05rem; font-weight: 700; overflow-wrap: anywhere; }.customer-event-main p { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin: .35rem 0 0; color: #64748b; font-size: .875rem; }
+.event-status { border-radius: 999px; padding: .2rem .6rem; font-size: .75rem; font-weight: 700; }.status-pill-ongoing { background: #dcfce7; color: #15803d; }.status-pill-upcoming { background: #dbeafe; color: #1d4ed8; }.status-pill-ended { background: #e5e7eb; color: #4b5563; }.customer-event-discount { flex: 0 0 auto; border: 1px solid #fee2e2; border-radius: .6rem; background: #fff5f5; padding: .4rem .8rem; text-align: center; color: #64748b; font-size: .75rem; }.customer-event-discount strong { display: block; color: #dc2626; font-size: 1.35rem; line-height: 1.2; }
+html[data-theme='dark'] .customer-updates-page { background: #111318; color: #e5e7eb; } html[data-theme='dark'] .updates-section, html[data-theme='dark'] .customer-event { border-color: #383d47; background: #1f2229; } html[data-theme='dark'] .updates-section-content { border-color: #383d47; } html[data-theme='dark'] .updates-description, html[data-theme='dark'] .availability-controls label, html[data-theme='dark'] .table-legend { color: #cbd5e1; } html[data-theme='dark'] .availability-controls input { border-color: #525866; background: #292d35; color: #e5e7eb; } html[data-theme='dark'] .floor-card { border-color: #383d47; background: #252932; } html[data-theme='dark'] .floor-card h3, html[data-theme='dark'] .customer-event-heading h3 { color: #f3f4f6; } html[data-theme='dark'] .table-zone + .table-zone { border-color: #383d47; } html[data-theme='dark'] .event-filters button { border-color: #525866; color: #e5e7eb; } html[data-theme='dark'] .customer-event-discount { border-color: #633333; background: #302326; } html[data-theme='dark'] .updates-muted, html[data-theme='dark'] .updates-empty, html[data-theme='dark'] .updates-note, html[data-theme='dark'] .customer-event-main p { color: #aab4c3; }
+@media (max-width: 640px) { .customer-updates-page { padding: 1.2rem .85rem; }.updates-section-content { padding: 1rem; }.updates-section-toggle { min-height: 60px; padding: .8rem 1rem; }.updates-section-title { font-size: 1.05rem; }.availability-controls label { flex: 1 1 42%; }.availability-controls label:first-child { flex-basis: 100%; }.availability-controls input { width: 100%; }.updates-refresh { flex: 1 1 100%; }.customer-event { align-items: flex-start; padding: .75rem; }.customer-event-discount { padding: .35rem .55rem; }.customer-event-main p { font-size: .8rem; } }
+
 html[data-theme='dark'] {
     color-scheme: dark;
     background: #111318;
@@ -60,6 +80,48 @@ html[data-theme='dark'] .profile-wrap h3 {
 html[data-theme='dark'] .profile-wrap .profile-main h2 {
     border-color: #383d47 !important;
 }
+
+.refund-admin-page { color: #1f2937; }
+.refund-empty { background: #f9fafb; color: #6b7280; }
+.refund-error { border: 1px solid #fecaca; background: #fef2f2; color: #991b1b; }
+.refund-error-text { color: #b91c1c; }
+.refund-admin-panel, .refund-admin-row { background: #fff; border-color: #e5e7eb; }
+.refund-admin-note, .refund-admin-reference { border-color: #fecaca; background: #fef2f2; color: #7f1d1d; }
+.refund-admin-muted { color: #6b7280; }
+.refund-admin-control { border-color: #d1d5db; background: #fff; color: #1f2937; }
+.refund-admin-action { border: 1px solid #dc2626; background: #dc2626; color: #fff; transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
+.refund-admin-action:hover:not(:disabled) { border-color: #b91c1c; background: #b91c1c; }
+.refund-admin-action:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(220, 38, 38, .28); }
+.refund-admin-action:disabled { cursor: not-allowed; opacity: .58; }
+.refund-admin-action-secondary { background: transparent; color: #dc2626; }
+.refund-admin-action-secondary:hover:not(:disabled) { background: #fef2f2; color: #b91c1c; }
+.refund-admin-control:focus-visible { outline: none; border-color: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, .2); }
+.refund-success { border: 1px solid #a7f3d0; background: #ecfdf5; color: #065f46; }
+html[data-theme='dark'] .refund-admin-page { color: #f3f4f6; }
+html[data-theme='dark'] .refund-empty { background: #252932; color: #cbd5e1; }
+html[data-theme='dark'] .refund-error { background: #302326; border-color: #633333; color: #fecaca; }
+html[data-theme='dark'] .refund-error-text { color: #fca5a5; }
+html[data-theme='dark'] .refund-admin-panel, html[data-theme='dark'] .refund-admin-row { background: #1f2229; border-color: #383d47; }
+html[data-theme='dark'] .refund-admin-note, html[data-theme='dark'] .refund-admin-reference { border-color: #71343b; background: #302326; color: #fecaca; }
+html[data-theme='dark'] .refund-admin-muted { color: #aab4c3; }
+html[data-theme='dark'] .refund-admin-control { border-color: #525866; background: #292d35; color: #f3f4f6; color-scheme: dark; }
+html[data-theme='dark'] .refund-admin-action-secondary:hover:not(:disabled) { background: #3a272b; }
+html[data-theme='dark'] .refund-success { border-color: #166534; background: #143125; color: #a7f3d0; }
+
+html[data-theme='dark'] .inventory-stock-page .bg-white,
+html[data-theme='dark'] .inventory-stock-page.bg-white { background-color: #1f2229; border-color: #383d47; }
+html[data-theme='dark'] .inventory-stock-page .text-gray-900,
+html[data-theme='dark'] .inventory-stock-page .text-gray-800 { color: #f3f4f6; }
+html[data-theme='dark'] .inventory-stock-page .text-gray-700,
+html[data-theme='dark'] .inventory-stock-page .text-gray-600,
+html[data-theme='dark'] .inventory-stock-page .text-gray-500 { color: #cbd5e1; }
+html[data-theme='dark'] .inventory-stock-page .border-gray-200,
+html[data-theme='dark'] .inventory-stock-page .border-gray-300 { border-color: #525866; }
+html[data-theme='dark'] .inventory-stock-page .border-gray-100 { border-color: #383d47; }
+html[data-theme='dark'] .inventory-stock-table-row:hover { background-color: #292d35; }
+html[data-theme='dark'] .inventory-stock-secondary { background-color: #1f2229; color: #fca5a5; }
+html[data-theme='dark'] .inventory-stock-secondary:hover { background-color: #302326; }
+html[data-theme='dark'] .inventory-stock-control { background-color: #292d35; border-color: #525866; color: #f3f4f6; color-scheme: dark; }
 
 html[data-theme='dark'] .profile-wrap p,
 html[data-theme='dark'] .profile-wrap strong,
@@ -309,3 +371,106 @@ html[data-theme='dark'] .recharts-cartesian-grid line {
 @media (prefers-reduced-motion: reduce) {
     .page-modal-backdrop { transition: none; }
 }
+
+/* Restaurant gallery uses the same theme switch as the rest of the app. */
+.restaurant-gallery { min-width: 0; overflow-wrap: anywhere; }
+.restaurant-gallery button, .restaurant-gallery input, .restaurant-gallery select { min-height: 44px; }
+html[data-theme='dark'] .restaurant-gallery { color: #f3f4f6; }
+html[data-theme='dark'] .restaurant-gallery .bg-white,
+html[data-theme='dark'] .restaurant-gallery.bg-white { background-color: #1f2229; }
+html[data-theme='dark'] .restaurant-gallery .bg-gray-50 { background-color: #252a33; }
+html[data-theme='dark'] .restaurant-gallery .bg-red-50 { background-color: #3b2024; }
+html[data-theme='dark'] .restaurant-gallery .bg-red-200 { background-color: #7f1d1d; }
+html[data-theme='dark'] .restaurant-gallery .text-gray-800 { color: #f3f4f6; }
+html[data-theme='dark'] .restaurant-gallery .text-gray-600,
+html[data-theme='dark'] .restaurant-gallery .text-gray-500 { color: #cbd5e1; }
+html[data-theme='dark'] .restaurant-photo-empty { background-color: #303641; color: #cbd5e1; }
+html[data-theme='dark'] .restaurant-gallery .border-gray-200,
+html[data-theme='dark'] .restaurant-gallery .border-gray-300,
+html[data-theme='dark'] .restaurant-gallery.border-gray-200 { border-color: #64748b; }
+
+/* Seating selection keeps its header and actions visible while the body scrolls. */
+.page-modal-panel.seating-picker-dialog { height: min(90dvh, 56rem); min-width: 0; }
+.seating-picker-dialog > .mb-6 { overscroll-behavior: contain; }
+.seating-picker-dialog > div:last-child { border-top: 1px solid #d1d5db; padding-top: 1rem; }
+html[data-theme='dark'] .seating-picker-dialog > div:last-child { border-color: #64748b; }
+@media (max-width: 639px) {
+    .page-modal-panel.seating-picker-dialog { width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; padding: 1rem; border-radius: 0; }
+    .seating-picker-dialog > h2 { margin: -1rem -1rem 1rem; padding: 1rem; border-radius: 0; }
+    .seating-picker-dialog > div:last-child > div:first-child { width: 100%; }
+}
+
+.seating-picker-dialog > div:last-child > button:first-of-type { background: transparent; color: inherit; border: 1px solid #9ca3af; }
+html[data-theme='dark'] .seating-picker-dialog > div:last-child > button:first-of-type { border-color: #64748b; }
+
+/* Order workflow statistics: labels wrap fully and follow the app theme. */
+.order-workflow-stat { background: #fff; border-color: #e5e7eb; color: #1f2937; }
+.order-workflow-stat-label { color: #4b5563; }
+.order-workflow-stat-value { color: #1f2937; }
+.order-workflow-stat-icon { background: #f3f4f6; color: #4b5563; }
+.order-workflow-stat[data-tone='red'] { background: #fef2f2; border-color: #fee2e2; }
+.order-workflow-stat[data-tone='red'] .order-workflow-stat-icon { background: #fee2e2; color: #dc2626; }
+.order-workflow-stat[data-tone='red'] .order-workflow-stat-value { color: #b91c1c; }
+.order-workflow-stat[data-tone='blue'] { background: #eff6ff; border-color: #dbeafe; }
+.order-workflow-stat[data-tone='blue'] .order-workflow-stat-icon { background: #dbeafe; color: #2563eb; }
+.order-workflow-stat[data-tone='blue'] .order-workflow-stat-value { color: #1d4ed8; }
+.order-workflow-stat[data-tone='orange'] { background: #fff7ed; border-color: #fed7aa; }
+.order-workflow-stat[data-tone='orange'] .order-workflow-stat-icon { background: #ffedd5; color: #ea580c; }
+.order-workflow-stat[data-tone='orange'] .order-workflow-stat-value { color: #c2410c; }
+.order-workflow-stat[data-tone='purple'] { background: #faf5ff; border-color: #e9d5ff; }
+.order-workflow-stat[data-tone='purple'] .order-workflow-stat-icon { background: #f3e8ff; color: #9333ea; }
+.order-workflow-stat[data-tone='purple'] .order-workflow-stat-value { color: #7e22ce; }
+.order-workflow-stat[data-tone='green'] { background: #f0fdf4; border-color: #bbf7d0; }
+.order-workflow-stat[data-tone='green'] .order-workflow-stat-icon { background: #dcfce7; color: #16a34a; }
+.order-workflow-stat[data-tone='green'] .order-workflow-stat-value { color: #15803d; }
+html[data-theme='dark'] .order-workflow-stat { background: #1f2229; border-color: #383d47; color: #f3f4f6; }
+html[data-theme='dark'] .order-workflow-stat-label { color: #cbd5e1; }
+html[data-theme='dark'] .order-workflow-stat-value { color: #f3f4f6; }
+html[data-theme='dark'] .order-workflow-stat-icon { background: #2d323c; color: #cbd5e1; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='red'] { background: #302326; border-color: #633333; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='red'] .order-workflow-stat-icon,
+html[data-theme='dark'] .order-workflow-stat[data-tone='red'] .order-workflow-stat-value { background: #3b2024; color: #fecaca; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='red'] .order-workflow-stat-value { background: transparent; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='blue'] { background: #1e293b; border-color: #334c70; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='blue'] .order-workflow-stat-icon,
+html[data-theme='dark'] .order-workflow-stat[data-tone='blue'] .order-workflow-stat-value { color: #dbeafe; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='blue'] .order-workflow-stat-icon { background: #1e3a5f; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='orange'] { background: #302b1e; border-color: #76612c; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='orange'] .order-workflow-stat-icon { background: #3b321c; color: #f8e7ad; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='orange'] .order-workflow-stat-value { color: #f8e7ad; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='purple'] { background: #2b2339; border-color: #54436b; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='purple'] .order-workflow-stat-icon { background: #3b2e50; color: #ddd6fe; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='purple'] .order-workflow-stat-value { color: #ddd6fe; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='green'] { background: #143125; border-color: #166534; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='green'] .order-workflow-stat-icon { background: #1d4a36; color: #a7f3d0; }
+html[data-theme='dark'] .order-workflow-stat[data-tone='green'] .order-workflow-stat-value { color: #a7f3d0; }
+
+.admin-table-free { border-color: #86efac !important; background: #f0fdf4 !important; color: #166534 !important; }
+.admin-table-free .text-gray-600 { color: #166534 !important; }
+.admin-table-booked { border-color: #cbd5e1 !important; background: #eef1f5 !important; color: #64748b !important; }
+.admin-table-booked .text-gray-600 { color: #64748b !important; }
+.admin-table-locked-card { border-color: #f59e0b; background: #fffbeb; }
+html[data-theme='dark'] .admin-table-free { border-color: #166534 !important; background: #143125 !important; color: #a7f3d0 !important; }
+html[data-theme='dark'] .admin-table-free .text-gray-600 { color: #a7f3d0 !important; }
+html[data-theme='dark'] .admin-table-booked { border-color: #525866 !important; background: #292d35 !important; color: #cbd5e1 !important; }
+html[data-theme='dark'] .admin-table-booked .text-gray-600 { color: #cbd5e1 !important; }
+html[data-theme='dark'] .admin-table-locked-card { border-color: #854d0e; background: #302719; color: #fef3c7; }
+
+.restaurant-availability-view .updates-description { color: #586579; }
+html[data-theme='dark'] .restaurant-availability-view { border-color: #383d47; background: #1f2229; color: #e5e7eb; }
+html[data-theme='dark'] .restaurant-availability-view .updates-description,
+html[data-theme='dark'] .restaurant-availability-view .availability-controls label,
+html[data-theme='dark'] .restaurant-availability-view .table-legend,
+html[data-theme='dark'] .restaurant-availability-view .floor-filter-row { color: #cbd5e1; }
+html[data-theme='dark'] .restaurant-availability-view .availability-controls input,
+html[data-theme='dark'] .restaurant-availability-view .floor-filter-row select { border-color: #525866; background: #292d35; color: #e5e7eb; color-scheme: dark; }
+html[data-theme='dark'] .restaurant-availability-view .updates-note,
+html[data-theme='dark'] .restaurant-availability-view .updates-muted,
+html[data-theme='dark'] .restaurant-availability-view .updates-empty { color: #aab4c3; }
+html[data-theme='dark'] .restaurant-availability-view .floor-card { border-color: #383d47; background: #252932; }
+html[data-theme='dark'] .restaurant-availability-view .floor-card h3 { color: #f3f4f6; }
+html[data-theme='dark'] .restaurant-availability-view .table-zone + .table-zone { border-color: #383d47; }
+html[data-theme='dark'] .restaurant-availability-view .table-zone h4 { color: #aab4c3; }
+html[data-theme='dark'] .restaurant-availability-view .map-table.is-available { border-color: #166534; background: #143125; color: #a7f3d0; }
+html[data-theme='dark'] .restaurant-availability-view .map-table.is-occupied,
+html[data-theme='dark'] .restaurant-availability-view .map-table.is-pending { border-color: #525866; background: #292d35; color: #cbd5e1; }

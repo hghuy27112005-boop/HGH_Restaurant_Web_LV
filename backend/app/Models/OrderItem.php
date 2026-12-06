@@ -14,10 +14,6 @@ class OrderItem extends Model
     protected $fillable = [
         'order_id',
         'dish_id',
-        'customization_id',
-        'customization_name',
-        'ingredients',
-        'removed_ingredients',
         'quantity',
         'unit_price',
         'price_tier',
@@ -27,7 +23,6 @@ class OrderItem extends Model
     protected $casts = [
         'quantity' => 'integer',
         'unit_price' => 'decimal:2',
-        'removed_ingredients' => 'array',
         'ingredient_quantities_snapshot' => 'array',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
@@ -49,13 +44,23 @@ class OrderItem extends Model
         return $this->belongsTo(Dish::class, 'dish_id', 'dish_id');
     }
 
-    public function customization()
-    {
-        return $this->belongsTo(DishCustomization::class, 'customization_id', 'dish_customization_id');
-    }
-
     public function review()
     {
         return $this->hasOne(Rating::class, 'order_item_id', 'order_item_id');
+    }
+
+    /** Internal-only inventory cost snapshot; the ingredient recipe snapshot remains hidden from customer APIs. */
+    public function ingredientCostSnapshot(): array
+    {
+        if (!$this->exists || !$this->order_item_id) {
+            return [
+                'order_item_id' => null, 'total_cost' => null, 'known_cost_total' => 0.0,
+                'cost_complete' => false, 'consumed_total_cost' => null,
+                'consumed_cost_complete' => false, 'allocations' => [],
+            ];
+        }
+
+        return app(\App\Services\InventoryLedgerService::class)
+            ->orderItemCostSnapshot((int) $this->order_item_id);
     }
 }

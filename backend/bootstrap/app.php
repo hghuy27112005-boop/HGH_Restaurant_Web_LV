@@ -14,7 +14,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->trimStrings(except: ['new_password', 'new_password_confirmation']);
         $middleware->trustProxies(at: '*');
-        $middleware->trustHosts(at: ['^.+\.ngrok-free\.dev$', '^.+\.trycloudflare\.com$']);
+        $middleware->trustHosts(at: ['^localhost$', '^127\.0\.0\.1$', '^.+\.ngrok-free\.dev$', '^.+\.trycloudflare\.com$']);
         // Bỏ qua CSRF cho tất cả API routes (React dùng Bearer Token, không cần CSRF)
         $middleware->validateCsrfTokens(except: [
             'api/*',
@@ -37,6 +37,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'locked' => \App\Http\Middleware\EnsureAccountNotLocked::class,
             'cors' => \App\Http\Middleware\CorsMiddleware::class,
             'rate-limit' => \App\Http\Middleware\RateLimitMiddleware::class,
+            'stock.permission' => \App\Http\Middleware\StockPermissionMiddleware::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

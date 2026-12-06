@@ -2,13 +2,13 @@ import { formatCurrency } from '../../utils/formatCurrency.js';
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { dishAPI, dishCustomizationAPI, cartAPI } from '../../services/api';
+import { dishAPI, cartAPI, ratingAPI } from '../../services/api';
 import { Loading, ErrorMessage, EmptyState, Modal } from '../../components/Shared';
 import { useAuthContext } from '../../context/AuthContext';
 import IngredientLimitModal from '../../components/IngredientLimitModal';
 import { translateIngredients } from './DishDetailPage';
 import { getCartKey } from '../../utils/cartStorage';
-import { translateDishName, translateRecipeName, matchesDishSearch } from '../../dishTranslations';
+import { translateDishName, matchesDishSearch } from '../../dishTranslations';
 import i18n from '../../i18n';
 import FavoriteRecommendations from './FavoriteRecommendations';
 import DishTypeFilter from '../../components/DishTypeFilter';
@@ -30,6 +30,8 @@ const MenuPage = () => {
     const [submittedSearch, setSubmittedSearch] = useState('');
 
     const [selectedType, setSelectedType] = useState('');
+    const [monthlyOnly, setMonthlyOnly] = useState(false);
+    const [monthlyDishIds, setMonthlyDishIds] = useState(null);
     const [types, setTypes] = useState([]);
 
     const [suggestions, setSuggestions] = useState([]);
@@ -46,13 +48,27 @@ const MenuPage = () => {
     const [quantityError, setQuantityError] = useState(false);
 
     const [orderType, setOrderType] = useState('mang-ve');
-    const [selectedRecipeOptions, setSelectedRecipeOptions] = useState([]);
-    const [selectedCustomization, setSelectedCustomization] = useState(null);
 
     useEffect(() => {
         fetchDishes();
         fetchTypes();
     }, []);
+
+    useEffect(() => {
+        let active = true;
+        if (!isAuthenticated || selectedType === 'recommended') {
+            setMonthlyDishIds(new Set());
+            return () => { active = false; };
+        }
+        setMonthlyDishIds(null);
+        ratingAPI.getMonthlyDishes()
+            .then(({ data }) => {
+                if (!active) return;
+                setMonthlyDishIds(new Set((data.data || []).map(item => Number(item.dish_id))));
+            })
+            .catch(() => { if (active) setMonthlyDishIds(null); });
+        return () => { active = false; };
+    }, [isAuthenticated, selectedType]);
 
     useEffect(() => {
         // Đến từ chatbot (điều hướng kèm state.filter) -> tự chọn filter Đề xuất.
@@ -66,7 +82,7 @@ const MenuPage = () => {
 
     useEffect(() => {
         filterDishes();
-    }, [submittedSearch, selectedType, dishes]);
+    }, [submittedSearch, selectedType, dishes, monthlyOnly, monthlyDishIds]);
 
     const fetchDishes = async () => {
         try {
@@ -109,6 +125,10 @@ const MenuPage = () => {
             );
         }
 
+        if (monthlyOnly && monthlyDishIds) {
+            filtered = filtered.filter(dish => monthlyDishIds.has(Number(dish.dish_id)));
+        }
+
         setFilteredDishes(filtered);
     };
 
@@ -139,23 +159,15 @@ const MenuPage = () => {
     };
 
     const handleAddToCart = (dish, type) => {
+        if (dish?.can_order === false) return;
         if (!isAuthenticated) {
             navigate('/login?tab=register');
             return;
         }
         setSelectedDish(dish);
         setSelectedPriceTier('standard');
-        setSelectedCustomization(null);
         setQuantity(1);
         setOrderType(type);
-        setSelectedRecipeOptions([]);
-        if (dish?.dish_id) {
-            dishCustomizationAPI.getByDish(dish.dish_id)
-                .then((response) => {
-                    setSelectedRecipeOptions(response.data?.custom_recipes || []);
-                })
-                .catch(() => setSelectedRecipeOptions([]));
-        }
         setIsModalOpen(true);
     };
 
@@ -187,14 +199,9 @@ const MenuPage = () => {
         const cartKey = getCartKey(orderType === 'mang-ve' ? 'delivery' : 'booking');
         const currentCart = JSON.parse(localStorage.getItem(cartKey)) || [];
 
-        const selectedRecipeId = selectedCustomization?.dish_customization_id ?? null;
-        if (selectedCustomization && selectedCustomization.pricing_available === false) {
-            setErrorMessage(t('pricing.priceUnavailable'));
-            return;
-        }
         const baseUnitPrice = Number(selectedDish.price_options?.find((option) => option.key === selectedPriceTier)?.price ?? selectedDish.price);
-        const unitPrice = baseUnitPrice + Number(selectedCustomization?.price_adjustment || 0);
-        const existingItemIndex = currentCart.findIndex(item => item.dish_id === selectedDish.dish_id && (item.customization_id ?? null) === selectedRecipeId && (item.price_tier ?? 'standard') === selectedPriceTier);
+        const unitPrice = baseUnitPrice;
+        const existingItemIndex = currentCart.findIndex(item => item.dish_id === selectedDish.dish_id && (item.price_tier ?? 'standard') === selectedPriceTier);
 
         if (Number(currentCart[existingItemIndex]?.quantity ?? 0) + qty > MAX_ORDER_QTY) {
             setQuantityError('inputValidation.cartLineLimit');
@@ -207,17 +214,13 @@ const MenuPage = () => {
         } else {
             currentCart.push({
                 dish_id: selectedDish.dish_id,
-                name: selectedCustomization ? `${selectedDish.dish_name} (${selectedCustomization.recipe_name})` : selectedDish.dish_name,
+                name: selectedDish.dish_name,
                 price: unitPrice,
                 price_tier: selectedPriceTier,
                 has_price_options: Boolean(selectedDish.price_options?.length),
                 quantity: qty,
                 image_url: selectedDish.image_url,
                 dish_name_en: selectedDish.dish_name_en ?? null,
-                customization_id: selectedCustomization?.dish_customization_id ?? null,
-                customization_name: selectedCustomization?.recipe_name ?? null,
-                ingredients: selectedCustomization?.ingredients ?? null,
-                removed_ingredients: selectedCustomization?.removed_ingredients ?? [],
             });
         }
 
@@ -225,9 +228,7 @@ const MenuPage = () => {
         try {
             await cartAPI.checkIngredients(currentCart.map(item => ({
                 dish_id: item.dish_id,
-                customization_id: item.customization_id ?? null,
                 price_tier: item.price_tier ?? 'standard',
-                ingredients: item.ingredients ?? null,
                 quantity: item.quantity,
             })));
         } catch (err) {
@@ -269,7 +270,7 @@ const MenuPage = () => {
                 {error && <ErrorMessage message={error} />}
 
                 {/* Filters */}
-                <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 sm:p-6 mb-6 sm:mb-8">
+                <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-sm p-4 sm:p-6 mb-6 sm:mb-8 text-gray-800 dark:text-gray-100">
                     <div className="grid md:grid-cols-2 gap-4">
                         <div>
                             <label className="block text-sm font-semibold mb-2">{i18n.t("Tìm kiếm", { ns: 'legacy', keySeparator: false })}</label>
@@ -333,6 +334,11 @@ const MenuPage = () => {
                             />
                         </div>
                     </div>
+                    {isAuthenticated && selectedType !== 'recommended' && <label className="mt-4 flex min-h-11 items-center gap-3 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium dark:border-gray-700">
+                        <input type="checkbox" checked={monthlyOnly} onChange={event => setMonthlyOnly(event.target.checked)} disabled={!monthlyDishIds} className="h-5 w-5 accent-red-600" />
+                        <span>{t('dishCommunity.menuEatenFilter')}</span>
+                        {monthlyDishIds === null && <span className="text-xs text-gray-500">{t('dishCommunity.loading')}</span>}
+                    </label>}
                 </div>
 
                 {/* Dishes Grid */}
@@ -358,6 +364,9 @@ const MenuPage = () => {
                                     <h3 className="font-semibold text-lg text-gray-800 mb-1">{translateDishName(dish)}</h3>
                                     <p className="text-red-600 font-bold text-xl mb-3">
                                         {formatCurrency(Number(dish.price))}</p>
+                                    {dish.can_order === false && <p role="status" className="mb-3 inline-flex w-fit rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                                        {i18n.t("Hết hàng", { ns: 'legacy', keySeparator: false })}
+                                    </p>}
                                     <div className="mb-3 flex items-center justify-between gap-3">
                                         <div className="min-w-0 flex flex-1 flex-col items-start gap-2">
                                             {dish.is_bestseller && (
@@ -369,11 +378,13 @@ const MenuPage = () => {
                                     <div className="mt-auto grid grid-cols-2 gap-2">
                                         <button
                                             onClick={() => handleAddToCart(dish, 'mang-ve')}
-                                            className="w-full py-2 px-2 rounded border border-red-600 text-red-600 font-semibold bg-white hover:bg-red-600 hover:text-white transition-colors duration-300 text-sm"
+                                            disabled={dish.can_order === false}
+                                            className="w-full py-2 px-2 rounded border border-red-600 text-red-600 font-semibold bg-white hover:bg-red-600 hover:text-white transition-colors duration-300 text-sm disabled:cursor-not-allowed disabled:border-gray-300 disabled:bg-gray-100 disabled:text-gray-500 disabled:hover:bg-gray-100 dark:disabled:border-gray-700 dark:disabled:bg-gray-800 dark:disabled:text-gray-400"
                                         >{i18n.t("Đặt Ship", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                         <button
                                             onClick={() => handleAddToCart(dish, 'dat-ban')}
-                                            className="w-full py-2 px-2 rounded border border-red-600 text-red-600 font-semibold bg-white hover:bg-red-600 hover:text-white transition-colors duration-300 text-sm"
+                                            disabled={dish.can_order === false}
+                                            className="w-full py-2 px-2 rounded border border-red-600 text-red-600 font-semibold bg-white hover:bg-red-600 hover:text-white transition-colors duration-300 text-sm disabled:cursor-not-allowed disabled:border-gray-300 disabled:bg-gray-100 disabled:text-gray-500 disabled:hover:bg-gray-100 dark:disabled:border-gray-700 dark:disabled:bg-gray-800 dark:disabled:text-gray-400"
                                         >{i18n.t("Đặt Bàn", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                     </div>
                                 </div>
@@ -395,40 +406,14 @@ const MenuPage = () => {
                     {selectedDish?.supports_tiered_portions !== false && selectedDish?.price_options?.length > 0 && <div>
                         <label className="mb-2 block font-semibold text-gray-700 dark:text-gray-200">{t('pricing.portionSizes')}</label>
                         <div className="grid grid-cols-3 gap-2">{selectedDish.price_options.map((option) => {
-                            const total = Number(option.price) + Number(selectedCustomization?.price_adjustment || 0);
+                            const total = Number(option.price);
                             return <button key={option.key} type="button" onClick={() => setSelectedPriceTier(option.key)} className={`rounded border px-3 py-2 font-semibold ${selectedPriceTier === option.key ? 'border-red-600 bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-200' : 'border-gray-300 bg-white text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200'}`}>
                                 {t(`pricing.portion${option.key === 'low' ? 'Low' : option.key === 'high' ? 'High' : 'Standard'}`)}<br />{formatCurrency(total)}
                             </button>;
                         })}</div>
-                        {Number(selectedCustomization?.price_adjustment || 0) > 0 && <p className="text-sm text-gray-600 dark:text-gray-300">{t('pricing.surcharge', { amount: formatCurrency(Number(selectedCustomization.price_adjustment)) })}</p>}
                     </div>}
                     <div>
                     </div>
-
-                    {selectedDish?.allows_customer_recipe_customization !== false && <div>
-                        <label className="block font-semibold mb-2 text-gray-700 dark:text-gray-200">{i18n.t("Chọn công thức thay thế", { ns: 'legacy', keySeparator: false })}</label>
-                        <div className="flex flex-col items-start gap-2">
-                            <button
-                                type="button"
-                                onClick={() => setSelectedCustomization(null)}
-                                    className={`rounded border px-3 py-2 text-left ${!selectedCustomization ? 'border-red-600 bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-200' : 'border-gray-300 bg-white text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200'}`}
-                            >{i18n.t("Món gốc", { ns: 'legacy', keySeparator: false }) + " "}</button>
-
-                            {selectedRecipeOptions.length === 0 ? (
-                                <p className="text-sm text-gray-500">{i18n.t("Bạn chưa lưu công thức thay thế nào cho món này.", { ns: 'legacy', keySeparator: false })}</p>
-                            ) : selectedRecipeOptions.map((recipe) => (
-                                <button
-                                    key={recipe.dish_customization_id}
-                                    type="button"
-                                    onClick={() => setSelectedCustomization(recipe)}
-                                    disabled={recipe.pricing_available === false}
-                                    className={`rounded border px-3 py-2 text-left ${selectedCustomization?.dish_customization_id === recipe.dish_customization_id ? 'border-red-600 bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-200' : 'border-gray-300 bg-white text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200'} disabled:cursor-not-allowed disabled:opacity-50`}
-                                >
-                                    {translateRecipeName(recipe)}{Number(recipe.price_adjustment || 0) > 0 ? ` (+${formatCurrency(Number(recipe.price_adjustment))})` : ''}
-                                </button>
-                            ))}
-                        </div>
-                    </div>}
 
                     <div>
                         <label className="block font-semibold mb-1 text-gray-700 dark:text-gray-200">{i18n.t("Nhập số lượng", { ns: 'legacy', keySeparator: false })}</label>

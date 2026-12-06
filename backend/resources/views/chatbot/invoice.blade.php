@@ -27,9 +27,8 @@
             };
             $names = [...$names, ...$wrap(($en ? 'Portion: ' : 'Khẩu phần: ') . $portion)];
         }
-        $custom = $item->customization_name ? $wrap(($en ? 'Alternative recipe: ' : 'Công thức thay thế: ') . $item->customization_name) : [];
-        $height = max(70, 24 + count($names) * 29 + count($custom) * 25 + ($custom ? 8 : 0));
-        $rows[] = compact('item', 'names', 'custom', 'height', 'y');
+        $height = max(70, 24 + count($names) * 29);
+        $rows[] = compact('item', 'names', 'height', 'y');
         $y += $height;
     }
     $totals = [[$en ? 'Total:' : 'Tổng cộng:', $money($bill->order->subtotal_price), '#111111']];
@@ -37,9 +36,6 @@
         $totals[] = [$en ? 'Event discount:' : 'Giảm giá sự kiện:', (float) $bill->sale_off_percentage . '%', '#f97316'];
     } elseif ($bill->payment_method === 'vnpay' && $bill->order->subtotal_price > $bill->total_price) {
         $totals[] = [$en ? 'VNPay discount:' : 'Giảm giá VNPay:', '-' . $money($bill->order->subtotal_price - $bill->total_price), '#f97316'];
-    }
-    if ($bill->payment_method === 'Points') {
-        $totals[] = [$en ? 'Paid with points:' : 'Đã thanh toán bằng điểm:', '-' . number_format(floor(($bill->sale_off_total_price ?? $bill->order->subtotal_price) / 100), 0, ',', '.') . ($en ? ' points' : ' điểm'), '#00a63e'];
     }
     $totals[] = [$bill->payment_method === 'vnpay' ? ($en ? 'Amount paid:' : 'Số tiền đã trả:') : ($en ? 'Amount due:' : 'Số tiền cần trả:'), $money($bill->total_price), '#ed0009'];
     $height = $y + count($totals) * 70 + 28;
@@ -65,7 +61,7 @@
     @foreach($row['names'] as $line)
     <text x="52" y="{{ $row['y'] + 34 + $loop->index * 29 }}">{{ $line }}</text>
     @endforeach
-    @foreach($row['custom'] as $line)
+    @foreach($row['custom'] ?? [] as $line)
     <text x="52" y="{{ $row['y'] + 34 + count($row['names']) * 29 + $loop->index * 25 }}" font-size="21" fill="#6b7280">{{ $line }}</text>
     @endforeach
     <text x="689" y="{{ $row['y'] + $row['height'] / 2 + 9 }}" text-anchor="middle">{{ $row['item']->quantity }}</text>

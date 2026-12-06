@@ -73,7 +73,7 @@
                     <strong>{{ $isEnglish ? 'Order date:' : 'Ngày đặt:' }}</strong> {{ \Carbon\Carbon::parse($bill->created_at)->format($isEnglish ? 'm/d/Y H:i' : 'd/m/Y H:i') }}<br>
                     <strong>{{ $isEnglish ? 'Payment:' : 'Thanh toán:' }}</strong>
                     @if($isPaid)
-                        <span class="status-paid">{{ $isEnglish ? 'Paid' : 'Đã thanh toán' }} ({{ $bill->payment_method === 'Points' ? ($isEnglish ? 'Points' : 'Điểm') : $bill->payment_method }})</span>
+                        <span class="status-paid">{{ $isEnglish ? 'Paid' : 'Đã thanh toán' }} ({{ $bill->payment_method }})</span>
                     @else
                         <span class="status-pending">{{ $isEnglish ? 'Unpaid' : 'Chưa thanh toán' }}</span>
                     @endif
@@ -123,9 +123,6 @@
                             @endphp
                             <div style="font-size: 11px; color: #666; margin-top: 3px;">{{ $isEnglish ? 'Portion:' : 'Khẩu phần:' }} {{ $portionLabel }}</div>
                         @endif
-                        @if($item->customization_name)
-                            <div style="font-size: 11px; color: #666; margin-top: 3px;">{{ $isEnglish ? 'Custom recipe:' : 'Công thức thay thế:' }} {{ $item->customization_name }}</div>
-                        @endif
                     </td>
                     <td style="text-align: center;">{{ $item->quantity }}</td>
                     <td style="text-align: right;">{{ $formatAmount($item->unit_price) }}</td>
@@ -141,41 +138,6 @@
                 $total = $bill->total_price;
                 $discount = $subtotal - $total;
 
-                $user = $order->user ?? null;
-                // basePoints tính trực tiếp từ subtotal — công thức không đổi theo thời
-                // gian nên luôn chính xác dù xuất hóa đơn vào lúc nào.
-                $basePoints = $bill->payment_method === 'vnpay' ? floor($subtotal / 1000) : 0;
-
-                // KHÔNG tính lại bonusPoints theo membership HIỆN TẠI của user, vì bậc
-                // thành viên có thể đã thay đổi kể từ lúc thanh toán (do chính đơn này
-                // hoặc các đơn khác), khiến hóa đơn cũ hiển thị sai điểm khi xuất lại.
-                // Thay vào đó, lấy đúng số điểm đã thực sự ghi nhận vào bảng points tại
-                // thời điểm thanh toán — đây là bản ghi gốc (sớm nhất) ứng với hóa đơn
-                // này, không lấy bản ghi hoàn điểm phát sinh sau đó (nếu có hủy đơn).
-                $pointsRecord = \App\Models\Points::where('bill_id', $bill->bill_id)
-                    ->orderBy('created_at')
-                    ->first();
-
-                if ($pointsRecord) {
-                    $totalPoints = (int) $pointsRecord->points_earned;
-                    $bonusPoints = max(0, $totalPoints - $basePoints);
-                } else {
-                    // Fallback an toàn nếu không tìm thấy bản ghi points (không nên xảy
-                    // ra trong luồng bình thường)
-                    $bonusPoints = 0;
-                    if ($user && $subtotal >= 100000 && $user->role !== 'admin' && $user->membership !== 'administrator') {
-                        $bonusMap = [
-                            'bronze' => 10,
-                            'silver' => 20,
-                            'gold' => 30,
-                            'platinum' => 40,
-                            'diamond' => 50,
-                        ];
-                        $bonusPoints = $bonusMap[$user->membership] ?? 0;
-                    }
-                    $totalPoints = $basePoints + $bonusPoints;
-                }
-
                 // Phí ship chỉ áp dụng cho đơn giao hàng, thu riêng khi nhận hàng,
                 // không cộng vào tổng tiền hóa đơn.
                 $shippingFee = !$isBooking ? ($order->delivery->shipping_fee ?? null) : null;
@@ -185,18 +147,7 @@
                 {{-- Hóa đơn có áp dụng giảm giá sự kiện --}}
                 <p style="font-size: 16px; margin-bottom: 5px;">{{ $isEnglish ? 'Subtotal:' : 'Số tiền phải trả:' }} {{ $formatAmount($subtotal) }}</p>
                 <p style="font-size: 14px; color: #E67E22; margin-bottom: 5px;">{{ $isEnglish ? 'Promotion discount:' : 'Giảm giá sự kiện:' }} {{ number_format($bill->sale_off_percentage, 0, ',', '.') }}%</p>
-                @if($bill->payment_method === 'Points')
-                    <p style="font-size: 14px; color: #27AE60; margin-bottom: 5px;">{{ $isEnglish ? 'Paid with points:' : 'Đã thanh toán bằng điểm:' }} -{{ number_format(floor($bill->sale_off_total_price / 100), 0, ',', '.') }} {{ $isEnglish ? 'points' : 'điểm' }}</p>
-                    <p class="total-amount">{{ $isEnglish ? 'Amount paid:' : 'Số tiền đã trả:' }} {{ $formatAmount($total) }}</p>
-                @else
-                    <p class="total-amount">{{ $isEnglish ? 'Amount paid:' : 'Số tiền đã trả:' }} {{ $formatAmount($total) }}</p>
-                @endif
-            @elseif($bill->payment_method === 'Points')
-                <p style="font-size: 16px; margin-bottom: 5px;">{{ $isEnglish ? 'Subtotal:' : 'Số tiền phải trả:' }} {{ $formatAmount($subtotal) }}</p>
-                <p style="font-size: 14px; color: #27AE60; margin-bottom: 5px;">{{ $isEnglish ? 'Paid with points:' : 'Đã thanh toán bằng điểm:' }} -{{ number_format(floor($subtotal / 100), 0, ',', '.') }} {{ $isEnglish ? 'points' : 'điểm' }}</p>
-                @if($shippingFee !== null)
-                <p style="font-size: 16px; margin-bottom: 5px;">{{ $isEnglish ? 'Delivery fee (paid separately):' : 'Phí ship trả riêng:' }} {{ $formatAmount($shippingFee) }}</p>
-                @endif
+                <p class="total-amount">{{ $isEnglish ? 'Amount paid:' : 'Số tiền đã trả:' }} {{ $formatAmount($total) }}</p>
             @elseif($discount > 0 && $bill->payment_method === 'vnpay')
                 <p style="font-size: 16px; margin-bottom: 5px;">{{ $isEnglish ? 'Subtotal:' : 'Số tiền phải trả:' }} {{ $formatAmount($subtotal) }}</p>
                 <p style="font-size: 14px; color: #E67E22; margin-bottom: 5px;">{{ $isEnglish ? 'VNPay discount:' : 'Hóa đơn đã áp mã giảm giá VNPay. Giảm:' }} {{ $formatAmount($discount) }}</p>
@@ -213,10 +164,6 @@
             @endif
         </div>
         
-        <div style="margin-top: 20px; text-align: right; font-size: 13px; font-weight: bold; color: #333;">
-            <p>{{ $isEnglish ? 'Points earned on this order:' : 'Số điểm quý khách tích lũy được từ đơn hàng:' }} {{ $basePoints }} + {{ $bonusPoints }} = {{ $totalPoints }}</p>
-        </div>
-
         <div class="footer">
             <p>{{ $isEnglish ? 'Thank you for choosing HGH Restaurant!' : 'Cảm ơn quý khách đã ủng hộ HGH Restaurant!' }}</p>
             <p>{{ $isEnglish ? 'This invoice confirms your transaction with the restaurant.' : 'Hóa đơn này có giá trị xác nhận giao dịch tại nhà hàng.' }}</p>

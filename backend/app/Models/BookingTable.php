@@ -19,20 +19,27 @@ class BookingTable extends Model
         'booking_stt',
         'order_id',
         'table_number',
+        'restaurant_table_id',
         'booking_date',
         'start_time',
         'end_time',
         'B_payment_status',
         'booking_status',
+        'preparation_estimated_at', 'preparation_started_at', 'prep_confirmed_at', 'ready_at',
+        'guest_arrived_at', 'customer_arrival_reported_at', 'customer_leave_reported_at', 'transfer_requested_at', 'no_show_at', 'served_at', 'guest_left_at', 'table_ready_at', 'reviewed_at',
     ];
 
     protected $casts = [
         'table_number' => 'integer',
+        'restaurant_table_id' => 'integer',
         'booking_date' => 'date',
         'start_time'   => 'string',
         'end_time'     => 'string',
         'created_at'   => 'datetime',
         'updated_at'   => 'datetime',
+        'preparation_estimated_at' => 'datetime', 'preparation_started_at' => 'datetime',
+        'ready_at' => 'datetime', 'prep_confirmed_at' => 'datetime', 'guest_arrived_at' => 'datetime', 'customer_arrival_reported_at' => 'datetime', 'customer_leave_reported_at' => 'datetime', 'transfer_requested_at' => 'datetime', 'no_show_at' => 'datetime', 'served_at' => 'datetime',
+        'guest_left_at' => 'datetime', 'table_ready_at' => 'datetime', 'reviewed_at' => 'datetime',
     ];
 
     /*
@@ -48,7 +55,7 @@ class BookingTable extends Model
 
     public function restaurantTable()
     {
-        return $this->belongsTo(RestaurantTable::class, 'table_number', 'table_number');
+        return $this->belongsTo(RestaurantTable::class, 'restaurant_table_id', 'restaurant_table_id');
     }
 
     // ============================================
@@ -56,8 +63,8 @@ class BookingTable extends Model
     // scheduled (đã thanh toán) -> preparing (60' trước giờ đến) -> completed (tới giờ đến)
     // ============================================
 
-    /** Đặt bàn phải cách giờ đến ít nhất bấy nhiêu phút; cũng là mốc không còn hủy được và bắt đầu chuẩn bị. */
-    public const LEAD_MINUTES = 60;
+    /** Informational visit reminder before the booking; kitchen timing uses the per-order estimate. */
+    public const VISIT_REMINDER_MINUTES = 60;
 
     public function startsAt(): \Carbon\Carbon
     {
@@ -67,13 +74,7 @@ class BookingTable extends Model
     /** preparing -> completed khi tới giờ đến (đổi start_time thành end_time nếu muốn tới giờ về). Gọi nhiều lần vẫn an toàn. */
     public static function autoCompleteStarted(): void
     {
-        $completed = static::where('booking_status', 'preparing')
-            ->where('B_payment_status', 'paid')
-            ->whereRaw('(booking_date + start_time) <= ?', [now()->format('Y-m-d H:i:s')])
-            ->update(['booking_status' => 'completed']);
-
-        if ($completed > 0) {
-            app(\App\Services\DishRankingService::class)->recompute();
-        }
+        // Kept as a compatibility no-op: physical booking progress is staff-confirmed.
     }
+
 }

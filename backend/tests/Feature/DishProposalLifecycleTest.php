@@ -40,7 +40,7 @@ class DishProposalLifecycleTest extends TestCase
                 DB::table('dish_types')->insert(['type_id' => $typeId, 'type_name' => "Type {$typeId}"]);
             }
             $names = array_map(fn ($id) => sprintf('user%03d', $id), range(1, 100));
-            $names = [...$names, 'Bronze', 'Silver', 'Gold', 'Platinum'];
+            $names = [...$names, 'DemoVoter01', 'DemoVoter02', 'DemoVoter03', 'DemoVoter04'];
             foreach ($names as $index => $name) {
                 DB::table('users')->insert([
                     'user_id' => $index < 100 ? $index + 1 : $index + 902,
@@ -94,7 +94,7 @@ class DishProposalLifecycleTest extends TestCase
         }
     }
 
-    public function test_customer_proposal_becomes_a_public_dish_ordered_in_all_three_portions(): void
+    public function test_customer_proposal_uses_recipe_draft_publish_flow_and_is_orderable_in_all_three_portions(): void
     {
         $this->travelTo(now()->setDate(2026, 12, 15)->setTime(12, 0));
         $originalPublic = public_path();
@@ -103,9 +103,8 @@ class DishProposalLifecycleTest extends TestCase
             $type = DB::table('dish_types')->insertGetId(['type_name' => 'Lifecycle menu'], 'type_id');
             $customer = User::create([
                 'username' => 'lifecycle-customer', 'email' => 'lifecycle-customer@example.test',
-                'tele_number' => '0901001001', 'points' => 9990, 'membership' => 'platinum',
+                'tele_number' => '0901001001',
             ]);
-            $observer = User::create(['username' => 'lifecycle-observer', 'email' => 'lifecycle-observer@example.test']);
             $admin = User::create(['username' => 'lifecycle-admin', 'email' => 'lifecycle-admin@example.test', 'role' => 'admin']);
             $chicken = $this->protein('Thịt gà', 'Chicken', 100);
             $chicken->update(['quantity_step' => 50]);
@@ -122,34 +121,18 @@ class DishProposalLifecycleTest extends TestCase
             $this->mock(GeminiChatbotService::class, function ($mock) use ($chickenId, $name, $completedName, $instructions, $ingredients): void {
                 $mock->shouldReceive('analyzeDishIngredients')->once()->andReturn(['valid' => true, 'ingredients' => $ingredients]);
                 $mock->shouldReceive('generateRecipe')->once()->with($name, ['Thịt gà'], 'vi')->andReturn($instructions);
-                $mock->shouldReceive('generateTieredDishRecipe')->once()->andReturn([
+                $mock->shouldReceive('generateRecipeDraftWithQuantities')->once()->andReturn([
                     'recipe_instructions' => 'Hấp thịt gà theo định lượng đã chọn.',
-                    'quantities' => [['ingredient_id' => $chickenId, 'low' => 100, 'standard' => 150, 'high' => 200]],
+                    'quantity_suggestions' => [['ingredient_id' => $chickenId, 'unit' => 'g', 'low' => 100, 'standard' => 150, 'high' => 200]],
                 ]);
                 $mock->shouldReceive('validateDishContentLanguage')->once()->with([
                     'recipe_instructions' => ['kind' => 'recipe', 'text' => $instructions],
                 ], 'vi')->andReturn([true]);
                 $mock->shouldReceive('validateRecipeQuality')->with($instructions)->once()
                     ->andReturn(['appropriate' => true, 'meaningful' => true]);
-                $mock->shouldReceive('validateRecipeQuality')->with('Hấp thịt gà theo định lượng đã chọn.')->once()
-                    ->andReturn(['appropriate' => true, 'meaningful' => true]);
-                $mock->shouldReceive('detectsInappropriateName')->with('Thay thịt heo')->once()->andReturn(false);
-                $mock->shouldReceive('detectsInappropriateName')->with($completedName)->twice()->andReturn(false);
-                $mock->shouldReceive('validateDishContentLanguage')->once()->with([
-                    'recipe_instructions' => ['kind' => 'recipe', 'text' => 'Steam the chicken.'],
-                ], 'vi')->andReturn([false]);
-                $mock->shouldReceive('validateDishContentLanguage')->once()->with([
-                    'recipe_instructions' => ['kind' => 'recipe', 'text' => 'Hấp thịt gà theo định lượng đã chọn.'],
-                ], 'vi')->andReturn([true]);
-                $mock->shouldReceive('translateDishContent')->once()->with($completedName, 'Thịt gà', 'Hấp thịt gà theo định lượng đã chọn.', 'vi')->andReturn([
-                    'dish_name' => 'Steamed Chicken', 'ingredients' => 'Chicken', 'recipe_instructions' => 'Steam chicken according to the selected portion.',
-                ]);
-                $mock->shouldReceive('generateRecipeForFinalIngredients')->once()->andReturn([
-                    'vi' => 'Hấp thịt heo đến khi chín.', 'en' => 'Steam pork until cooked.',
-                ]);
             });
             $this->mock(DeliveryDistanceService::class, function ($mock): void {
-                $mock->shouldReceive('calculateForAddress')->twice()->andReturn([
+                $mock->shouldReceive('calculateForAddress')->once()->andReturn([
                     'distance_km' => 2, 'duration_minutes' => 10, 'shipping_fee' => 15000, 'lat' => 10.77, 'lng' => 106.69,
                 ]);
             });
@@ -193,9 +176,6 @@ class DishProposalLifecycleTest extends TestCase
             Sanctum::actingAs($admin);
             $suggestionId = $this->postJson(self::CLOSE_BALLOT)->assertOk()->assertJsonPath('status', 'finalized')
                 ->assertJsonPath('top_results.0.votes', 1)->json('suggestion_id');
-            $this->assertSame(12990, $customer->fresh()->points);
-            $this->assertSame('diamond', $customer->fresh()->membership);
-            $this->assertDatabaseHas('user_notifications', ['user_id' => $observer->user_id, 'type' => 'monthly_dish_winner']);
             $this->getJson('/api/admin/dish-suggestions')->assertOk()->assertJsonPath('data.0.id', $suggestionId)
                 ->assertJsonPath('data.0.dish_id', null)
                 ->assertJsonPath('data.0.ingredient_drafts.0.ingredient_id', $chickenId)
@@ -208,90 +188,49 @@ class DishProposalLifecycleTest extends TestCase
             $this->getJson('/api/admin/dishes')->assertOk()->assertJsonCount(0);
             $this->getJson('/api/dishes')->assertOk()->assertJsonCount(0);
 
-            $confirmation = [
-                'language' => 'vi', 'fixed_cost_per_serving' => 0,
-                'ingredients' => [[
-                    ...$ingredients[0], 'quantity_category' => 'protein', 'cost_per_unit' => 100,
-                    'quantity_step' => 50, 'minimum_quantity' => 0, 'maximum_quantity' => 200,
-                ]],
-            ];
-            $this->postJson('/api/admin/dishes/confirm-ingredients', [
-                ...$confirmation,
-                'ingredients' => [[...$confirmation['ingredients'][0], 'cost_per_unit' => '100 VND']],
-            ])->assertUnprocessable()->assertJsonValidationErrors('ingredients.0.cost_per_unit');
+            $confirmation = ['language' => 'vi', 'ingredients' => [[...$ingredients[0], 'quantity_category' => 'protein']]];
             $confirmed = $this->postJson('/api/admin/dishes/confirm-ingredients', $confirmation)->assertOk()
-                ->assertJsonPath('ingredients.0.stock_settings_locked', true)
-                ->assertJsonPath('ingredients.0.quantity_step', '50.00')->json('ingredients');
-            $tiered = [
-                'price_group' => 'medium', 'prices' => $prices, 'minimum_gross_margin_percent' => 10,
-                'tax_percent_included' => 0, 'fixed_cost_per_serving' => 0,
-                'quantities' => [[
-                    'ingredient_id' => $chickenId, 'category' => 'protein', 'unit' => 'g',
-                    'cost_per_unit' => 100, 'step' => 50, 'minimum_quantity' => 0, 'maximum_quantity' => 200,
-                ]],
-            ];
+                ->assertJsonPath('ingredients.0.stock_settings_locked', true)->json('ingredients');
             $adminIngredients = [[...$confirmed[0], 'name' => 'Thịt gà']];
-            $fixedIngredientPayload = [
-                'language' => 'vi',
-                'ingredients' => [[...$ingredients[0], 'quantity_category' => 'fixed', 'maximum_quantity' => 200]],
-            ];
-            foreach ([999, 10001] as $invalidCost) {
-                $this->postJson('/api/admin/dishes/confirm-ingredients', [
-                    ...$fixedIngredientPayload, 'fixed_cost_per_serving' => $invalidCost,
-                ])->assertUnprocessable()->assertJsonValidationErrors('fixed_cost_per_serving');
-            }
-            foreach ([1000, 10000] as $validCost) {
-                $this->postJson('/api/admin/dishes/confirm-ingredients', [
-                    ...$fixedIngredientPayload, 'fixed_cost_per_serving' => $validCost,
-                ])->assertOk();
-            }
-            $this->postJson('/api/admin/dishes/preview-tiered-recipe', [
-                ...$tiered, 'tax_percent_included' => '1e999',
-                'dish_name' => $completedName, 'language' => 'vi', 'ingredients' => $adminIngredients,
-            ])->assertUnprocessable();
             $preview = $this->postJson('/api/admin/dishes/preview-tiered-recipe', [
-                ...$tiered, 'dish_name' => $completedName, 'language' => 'vi', 'ingredients' => $adminIngredients,
-            ])->assertOk();
-            $save = [
-                'suggestion_id' => $suggestionId, 'dish_name' => $completedName, 'type_id' => $type, 'price' => 30000, 'language' => 'vi',
-                'ingredients' => $adminIngredients, 'recipe_instructions' => $preview->json('recipe_instructions'),
-                'tiered_recipe' => json_encode([...$tiered, 'measurements' => [$chickenId => $measurements], 'preview_token' => $preview->json('preview_token')], JSON_THROW_ON_ERROR),
-            ];
+                'dish_name' => $completedName, 'language' => 'vi', 'ingredients' => $adminIngredients,
+            ])->assertOk()->assertJsonPath('quantity_suggestions_are_draft', true);
             $jpeg = File::get($originalPublic . '/dish_proposals_seed/001.jpg');
-            $this->post('/api/admin/dishes', [
-                ...$save, 'tiered_recipe' => '{}', 'image' => UploadedFile::fake()->createWithContent('dish.jpg', $jpeg),
-            ], ['Accept' => 'application/json'])->assertUnprocessable();
-            $this->post('/api/admin/dishes', [
-                ...$save, 'tiered_recipe' => json_encode([
-                    ...$tiered, 'measurements' => [$chickenId => [...$measurements, 'standard' => 200]],
-                    'preview_token' => $preview->json('preview_token'),
-                ], JSON_THROW_ON_ERROR), 'image' => UploadedFile::fake()->createWithContent('dish.jpg', $jpeg),
-            ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('tiered_recipe');
-            $this->post('/api/admin/dishes', [
-                ...$save, 'recipe_instructions' => 'Steam the chicken.',
-                'image' => UploadedFile::fake()->createWithContent('dish.jpg', $jpeg),
-            ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('recipe_instructions');
-            $this->assertDatabaseHas('admin_dish_suggestions', ['id' => $suggestionId, 'status' => 'pending']);
-            $dishId = $this->post('/api/admin/dishes', [
-                ...$save, 'image' => UploadedFile::fake()->createWithContent('dish.jpg', $jpeg),
-            ], ['Accept' => 'application/json'])->assertOk()->assertJsonPath('data.dish_name_en', 'Steamed Chicken')
-                ->assertJsonPath('data.is_active', false)->json('data.dish_id');
-            $this->assertDatabaseCount('dishes', 1);
-            $imageName = DB::table('dishes')->where('dish_id', $dishId)->value('image_url');
-            $this->assertFileExists(public_path('dishes/' . $imageName));
+            $chicken->update(['preparation_basis' => 'input_weight', 'purchase_unit' => 'kg', 'purchase_to_stock_factor' => 1000]);
+            app(\App\Services\InventoryLedgerService::class)->receivePurchase($chickenId, 2, 'kg', 200000, $admin->user_id, 'proposal-acceptance-test');
+            $snapshot = [
+                'dish_name' => $completedName, 'dish_name_en' => 'Steamed Chicken',
+                'language' => 'vi', 'type_id' => $type, 'price' => 30000,
+                'ingredients_text' => 'Thịt gà', 'ingredients_text_en' => 'Chicken',
+                'instructions' => $preview->json('recipe_instructions'),
+                'instructions_en' => 'Steam chicken according to the confirmed serving amounts.',
+                'ingredients' => [[
+                    'ingredient_id' => $chickenId, 'role' => 'required_replaceable',
+                    'name_vi' => 'Thịt gà', 'name_en' => 'Chicken', 'approval_status' => 'approved',
+                    'quantities' => ['unit' => 'g', 'is_variable' => true, ...$measurements],
+                ]],
+                'price_profile' => ['price_group' => 'medium', 'prices' => $prices],
+            ];
+            $draftForm = ['suggestion_id' => $suggestionId, 'snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR),
+                'image' => UploadedFile::fake()->createWithContent('dish.jpg', $jpeg)];
+            $draftResponse = $this->post('/api/admin/dish-recipe-drafts', $draftForm, ['Accept' => 'application/json'])
+                ->assertCreated()->assertJsonPath('status', 'draft');
+            $dishId = $draftResponse->json('dish_id');
+            $version = $draftResponse->json('version');
+            $this->assertDatabaseHas('admin_dish_suggestions', ['id' => $suggestionId, 'dish_id' => $dishId, 'status' => 'approved']);
+            $this->assertDatabaseHas('dish_recipe_versions', ['dish_id' => $dishId, 'version' => $version, 'status' => 'draft']);
+            $this->assertDatabaseHas('dishes', ['dish_id' => $dishId, 'is_active' => false]);
             $this->getJson('/api/admin/dish-suggestions')->assertOk()->assertJsonCount(0, 'data');
             $this->post('/api/admin/dishes', [
-                ...$save, 'image' => UploadedFile::fake()->createWithContent('dish.jpg', $jpeg),
-            ], ['Accept' => 'application/json'])->assertConflict();
-            $this->postJson("/api/admin/dishes/{$dishId}", [...$save, 'dish_name' => 'Another name'])->assertUnprocessable();
-            $this->postJson("/api/admin/dishes/{$dishId}", [
-                ...$save, 'tiered_recipe' => json_encode([
-                    ...$tiered, 'measurements' => [$chickenId => [...$measurements, 'standard' => 200]],
-                ], JSON_THROW_ON_ERROR),
-            ])->assertUnprocessable()->assertJsonValidationErrors('tiered_recipe');
-            $this->getJson("/api/dishes/{$dishId}")->assertNotFound();
-            $this->postJson("/api/admin/dishes/{$dishId}/toggle-status")->assertOk()->assertJsonPath('is_active', true);
-            $this->assertDatabaseHas('admin_dish_suggestions', ['dish_id' => $dishId, 'status' => 'approved']);
+                'suggestion_id' => $suggestionId, 'dish_name' => $completedName, 'type_id' => $type,
+                'price' => 30000, 'language' => 'vi', 'ingredients' => $adminIngredients,
+                'recipe_instructions' => $preview->json('recipe_instructions'), 'tiered_recipe' => '{}',
+                'image' => UploadedFile::fake()->createWithContent('dish.jpg', $jpeg),
+            ], ['Accept' => 'application/json'])->assertConflict()->assertJsonPath('code', 'suggestion_requires_recipe_draft');
+            $this->postJson("/api/admin/dishes/{$dishId}/recipe-drafts/{$version}/publish")->assertOk()
+                ->assertJsonPath('is_active', true);
+            $this->assertDatabaseHas('dish_recipe_versions', ['dish_id' => $dishId, 'version' => $version, 'status' => 'published']);
+            $this->getJson('/api/dishes')->assertOk()->assertJsonPath('0.dish_id', $dishId);
 
             $this->travelTo(now()->addHours(14));
             Sanctum::actingAs($customer);
@@ -305,54 +244,6 @@ class DishProposalLifecycleTest extends TestCase
                 $this->assertSame($measurements[$tier], $item->ingredient_quantities_snapshot[0]['quantity']);
             }
 
-            $url = "/api/dish-customizations/{$dishId}";
-            $options = $this->getJson("{$url}/options")->assertOk()->json('options');
-            $this->assertContains($porkId, array_column($options['required'][0]['alternatives'], 'ingredient_id'));
-            $selection = ['replacements' => [[
-                'slot_key' => $options['required'][0]['slot_key'], 'from_ingredient_id' => $chickenId, 'to_ingredient_id' => $porkId,
-            ]]];
-            $previewToken = $this->postJson("{$url}/preview", ['selection' => $selection, 'language' => 'vi'])
-                ->assertOk()->assertJsonPath('ingredients_structured.0.ingredient_id', $porkId)->json('preview_token');
-            $saveVariant = ['recipe_name' => 'Thay thịt heo', 'selection' => $selection, 'preview_token' => $previewToken];
-            Sanctum::actingAs($observer);
-            $this->putJson($url, $saveVariant)->assertUnprocessable();
-            Sanctum::actingAs($customer);
-            $variant = $this->putJson($url, $saveVariant)
-                ->assertOk()->json('custom_recipe');
-            $customOrder = $this->orderPortions($dishId, $variant['dish_customization_id']);
-            $replacementGrams = ['low' => 120, 'standard' => 180, 'high' => 240];
-            foreach ($customOrder as $tier => $item) {
-                $this->assertSame((float) $prices[$tier], (float) $item->unit_price);
-                $this->assertSame($porkId, $item->ingredient_quantities_snapshot[0]['ingredient_id']);
-                $this->assertSame($replacementGrams[$tier], $item->ingredient_quantities_snapshot[0]['quantity']);
-            }
-
-            $orderId = $customOrder->first()->order_id;
-            $this->postJson("/api/orders/{$orderId}/pay-with-points")->assertOk()
-                ->assertJsonPath('data.points_used', 950);
-            Sanctum::actingAs($admin);
-            $stockDate = now()->toDateString();
-            $this->getJson('/api/admin/stocks/ingredients/by-date?date=' . $stockDate)
-                ->assertOk()->assertJsonCount(1, 'data')
-                ->assertJsonPath('data.0.ingredient_id', $chickenId)
-                ->assertJsonPath('data.0.quantity_left', 1000);
-            $this->assertDatabaseHas('ingredient_stocks', [
-                'ingredient_id' => $porkId, 'stock_date' => $stockDate, 'unit_code' => 'g', 'quantity_left' => 460,
-            ]);
-            $this->getJson('/api/admin/stocks/ingredients/history?date=' . $stockDate)
-                ->assertOk()->assertJsonFragment(['ingredient_name_vi' => 'Thịt heo', 'unit_code' => 'g']);
-
-            $legacyDish = Dish::create(['dish_name' => 'Legacy chicken dish', 'image_url' => '00.jpg', 'type_id' => $type, 'is_active' => true]);
-            $legacyDish->ingredientRules()->create(['ingredient_id' => $chickenId, 'role' => 'required_fixed']);
-            $hiddenDish = Dish::create(['dish_name' => 'Hidden chicken dish', 'image_url' => '00.jpg', 'type_id' => $type, 'is_active' => false]);
-            $hiddenDish->ingredientRules()->create(['ingredient_id' => $chickenId, 'role' => 'required_fixed']);
-            $this->getJson('/api/admin/stocks/ingredients/by-date?date=' . $stockDate)
-                ->assertOk()->assertJsonCount(2, 'data')
-                ->assertJsonPath('data.0.ingredient_id', $chickenId)->assertJsonPath('data.0.unit_code', 'g')
-                ->assertJsonPath('data.1.ingredient_id', $chickenId)->assertJsonPath('data.1.unit_code', 'portion')
-                ->assertJsonPath("stock_keys_by_dish.{$dishId}", ["{$chickenId}|g"])
-                ->assertJsonPath("stock_keys_by_dish.{$legacyDish->dish_id}", ["{$chickenId}|portion"])
-                ->assertJsonMissingPath("stock_keys_by_dish.{$hiddenDish->dish_id}");
         } finally {
             $this->restorePublicPath($originalPublic, $isolatedPublic);
         }
@@ -362,15 +253,16 @@ class DishProposalLifecycleTest extends TestCase
     {
         return Ingredient::create([
             'ingredient_key' => strtolower($en), 'ingredient_name' => $en, 'ingredient_name_vi' => $vi,
+            'approval_status' => 'approved', 'stock_kind' => 'solid',
             'quantity_category' => 'protein', 'quantity_unit' => 'g', 'cost_per_unit' => $cost,
             'quantity_step' => 10, 'is_active' => true,
         ]);
     }
 
-    private function orderPortions(int $dishId, ?int $customizationId = null): Collection
+    private function orderPortions(int $dishId): Collection
     {
         $items = array_map(fn ($tier) => [
-            'dish_id' => $dishId, 'quantity' => 1, 'price_tier' => $tier, 'customization_id' => $customizationId,
+            'dish_id' => $dishId, 'quantity' => 1, 'price_tier' => $tier,
         ], ['low', 'standard', 'high']);
         $this->postJson('/api/cart/check-ingredients', ['items' => $items])->assertOk();
         $orderId = $this->postJson('/api/orders', [
@@ -396,12 +288,6 @@ class DishProposalLifecycleTest extends TestCase
     private function restorePublicPath(string $original, string $isolated): void
     {
         $this->app->usePublicPath($original);
-        foreach (File::directories($isolated) as $directory) {
-            foreach (File::allFiles($directory) as $file) {
-                File::delete($file->getPathname());
-            }
-            rmdir($directory);
-        }
-        rmdir($isolated);
+        File::deleteDirectory($isolated);
     }
 }

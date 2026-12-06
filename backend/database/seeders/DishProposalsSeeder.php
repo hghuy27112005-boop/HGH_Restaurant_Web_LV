@@ -18,10 +18,10 @@ class DishProposalsSeeder extends Seeder
 
         $users = DB::table('users')->where('role', 'user')->where(function ($query): void {
             $query->whereBetween('user_id', [1, 100])
-                ->orWhereIn('username', ['Bronze', 'Silver', 'Gold', 'Platinum']);
+                ->orWhereIn('username', ['DemoVoter01', 'DemoVoter02', 'DemoVoter03', 'DemoVoter04']);
         })->orderBy('user_id')->get(['user_id'])->all();
         if (count($users) !== 104) {
-            throw new RuntimeException('The proposal seed requires user001-user100 plus Bronze, Silver, Gold, and Platinum.');
+            throw new RuntimeException('The proposal seed requires user001-user100 plus four demo proposal accounts.');
         }
 
         $sourceDirectory = public_path('dish_proposals_seed');

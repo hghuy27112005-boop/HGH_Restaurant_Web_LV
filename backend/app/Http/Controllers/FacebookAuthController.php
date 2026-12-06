@@ -55,7 +55,6 @@ class FacebookAuthController extends Controller
                 'provider'      => 'facebook',
                 'provider_id'   => $facebookUser->getId(),
                 'role'          => 'user',
-                'membership'    => 'bronze',
             ]);
         }
 
@@ -76,7 +75,6 @@ class FacebookAuthController extends Controller
             'username'   => $user->username,
             'email'      => $user->email,
             'role'       => $user->role,
-            'membership' => $user->membership,
             'avatar_url' => $user->avatar_url,
         ]));
 

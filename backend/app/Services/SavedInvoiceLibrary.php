@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\{Bill, ChatMessage, ChatSession, Points};
+use App\Models\{Bill, ChatMessage, ChatSession};
 
 class SavedInvoiceLibrary
 {
@@ -21,13 +21,10 @@ class SavedInvoiceLibrary
         }
         if ($requestedCode && !isset($references[$requestedCode])) $references[$requestedCode] = null;
         if (!$references) return [];
-        // The first ledger entry is the payment award; later entries may be refunds.
-        $awards = Points::where('user_id', $userId)->whereIn('bill_id', array_keys($references))
-            ->orderBy('point_id')->get()->unique('bill_id')->keyBy('bill_id');
         // The receipt image is an index, never proof of ownership or current status.
         return Bill::whereIn('bill_id', array_keys($references))
             ->whereHas('order', fn ($query) => $query->where('user_id', $userId))
-            ->with('order.items.dish.priceProfile')->orderByDesc('created_at')->limit(60)->get()->map(function ($bill) use ($references, $awards) {
+            ->with('order.items.dish.priceProfile')->orderByDesc('created_at')->limit(60)->get()->map(function ($bill) use ($references) {
                 $image = $references[$bill->bill_id];
                 return [
                     'image_message_id' => $image?->message_id,
@@ -42,15 +39,12 @@ class SavedInvoiceLibrary
                     'paid_amount' => $bill->total_price,
                     'discount_percentage' => $bill->sale_off_percentage,
                     'discounted_total' => $bill->sale_off_total_price,
-                    'points_awarded_at_payment' => isset($awards[$bill->bill_id]) ? (int) $awards[$bill->bill_id]->points_earned : null,
-                    'points_redeemed' => $bill->payment_method === 'Points' ? (int) floor(($bill->sale_off_total_price ?? $bill->order->subtotal_price) / 100) : 0,
                     'items' => $bill->order->items->map(fn ($item) => [
                         'dish' => $item->dish?->dish_name,
                         'dish_en' => $item->dish?->dish_name_en,
                         'quantity' => $item->quantity,
                         'price_tier' => $item->price_tier,
                         'has_price_options' => $item->dish?->priceProfile !== null,
-                        'recipe' => $item->customization_name,
                     ])->all(),
                 ];
             })->all();

@@ -20,6 +20,10 @@ class Bill extends Model
         'user_id',
         'total_price',
         'payment_method',
+        'payment_confirmed_at',
+        'vnp_txn_ref',
+        'vnp_transaction_no',
+        'vnp_paid_at',
         'sale_off_percentage',
         'sale_off_total_price',
         'created_at',
@@ -30,6 +34,8 @@ class Bill extends Model
         'sale_off_percentage' => 'decimal:2',
         'sale_off_total_price' => 'decimal:2',
         'created_at' => 'datetime',
+        'payment_confirmed_at' => 'datetime',
+        'vnp_paid_at' => 'datetime',
     ];
 
     // ============================================

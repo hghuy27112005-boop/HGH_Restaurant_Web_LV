@@ -26,6 +26,8 @@ Route::post('/forgot-password/verify-otp', [\App\Http\Controllers\AuthController
 Route::post('/forgot-password/reset', [\App\Http\Controllers\AuthController::class, 'resetPassword'])->middleware('throttle:10,1');
 
 // Public API - Dishes & Menu
+Route::get('/restaurant-gallery/space', [\App\Http\Controllers\RestaurantGalleryController::class, 'spacePhotos']);
+Route::get('/restaurant-gallery/photos/{photo}/image', [\App\Http\Controllers\RestaurantGalleryController::class, 'image'])->name('restaurant-gallery.image');
 Route::get('/dishes', [\App\Http\Controllers\DishController::class, 'index']);
 Route::get('/dishes/{id}', [\App\Http\Controllers\DishController::class, 'show']);
 Route::get('/dish-types', [\App\Http\Controllers\DishTypeController::class, 'index']);
@@ -36,20 +38,14 @@ Route::post('/deliveries/preview-shipping', [\App\Http\Controllers\DeliveryContr
 Route::post('/deliveries/preview-shipping-by-coordinates', [\App\Http\Controllers\DeliveryController::class, 'previewShippingByCoordinates']);
 Route::post('/deliveries/preview-schedule', [\App\Http\Controllers\DeliveryController::class, 'previewSchedule']);
 
-// Public - Promotions
-Route::get('/sale-off-events', [\App\Http\Controllers\SaleOffEventController::class, 'index']);
-Route::get('/sale-off-events/{id}', [\App\Http\Controllers\SaleOffEventController::class, 'show']);
-
 // Protected Routes (Require Auth)
 Route::middleware(['auth:sanctum', 'locked'])->group(function () {
+    Route::get('/restaurant-gallery', [\App\Http\Controllers\RestaurantGalleryController::class, 'index']);
+    Route::post('/booking-tables/availability', [\App\Http\Controllers\BookingTableController::class, 'getPublicOccupiedTables'])->middleware('throttle:60,1');
+    Route::get('/sale-off-events', [\App\Http\Controllers\SaleOffEventController::class, 'index']);
+    Route::get('/sale-off-events/{id}', [\App\Http\Controllers\SaleOffEventController::class, 'show']);
     // Chi tiết món ăn chỉ dành cho người dùng đã đăng nhập
     Route::get('/dish-details/{id}', [\App\Http\Controllers\DishController::class, 'show']);
-    Route::get('/dish-customizations', [\App\Http\Controllers\DishCustomizationController::class, 'index']);
-    Route::get('/dish-customizations/{dishId}', [\App\Http\Controllers\DishCustomizationController::class, 'show']);
-    Route::get('/dish-customizations/{dishId}/options', [\App\Http\Controllers\DishCustomizationController::class, 'options']);
-    Route::put('/dish-customizations/{dishId}', [\App\Http\Controllers\DishCustomizationController::class, 'store']);
-    Route::post('/dish-customizations/{dishId}/preview', [\App\Http\Controllers\DishCustomizationController::class, 'preview']);
-    Route::delete('/dish-customizations/{dishId}/{customizationId}', [\App\Http\Controllers\DishCustomizationController::class, 'destroy']);
 
     // User Profile
     Route::get('/user', [\App\Http\Controllers\UserController::class, 'profile']);
@@ -59,6 +55,9 @@ Route::middleware(['auth:sanctum', 'locked'])->group(function () {
     Route::get('/notification-preferences', [\App\Http\Controllers\UserNotificationController::class, 'preferences']);
     Route::put('/notification-preferences', [\App\Http\Controllers\UserNotificationController::class, 'updatePreferences']);
     Route::get('/my-bills', [\App\Http\Controllers\OrderController::class, 'myBillsJson']);
+    Route::get('/refunds', [\App\Http\Controllers\RefundController::class, 'mine']);
+    Route::post('/orders/{order}/refund-request', [\App\Http\Controllers\RefundController::class, 'requestCancellation']);
+    Route::post('/refunds/{refund}/received', [\App\Http\Controllers\RefundController::class, 'confirmReceived']);
     Route::put('/user', [\App\Http\Controllers\UserController::class, 'updateProfile']);
     Route::put('/user/language', [\App\Http\Controllers\UserController::class, 'updatePreferredLanguage']);
     Route::post('/user/avatar/review', [\App\Http\Controllers\UserController::class, 'reviewAvatar'])->middleware('throttle:10,1');
@@ -72,22 +71,24 @@ Route::middleware(['auth:sanctum', 'locked'])->group(function () {
     // Orders
     Route::apiResource('orders', \App\Http\Controllers\OrderController::class)->only(['store', 'destroy']);
     Route::post('cart/check-ingredients', [\App\Http\Controllers\OrderController::class, 'checkCartIngredients']);
-    Route::post('orders/{order}/pay-with-points', [\App\Http\Controllers\BillController::class, 'payWithPointsByOrder']);
 
     // Deliveries
-    Route::post('deliveries/{delivery}/cancel-points', [\App\Http\Controllers\DeliveryController::class, 'cancelWithPoints']);
+    Route::post('deliveries/{deliveryId}/report-not-received', [\App\Http\Controllers\DeliveryReceiptController::class, 'reportNotReceived']);
+    Route::post('deliveries/{deliveryId}/confirm-received', [\App\Http\Controllers\DeliveryReceiptController::class, 'confirmReceived']);
+    Route::get('courier/deliveries', [\App\Http\Controllers\DeliveryReceiptController::class, 'assigned']);
     Route::post('deliveries/{delivery}/preview-modify', [\App\Http\Controllers\DeliveryController::class, 'previewModify']);
     Route::post('deliveries/{delivery}/modify', [\App\Http\Controllers\DeliveryController::class, 'modify']);
 
     // Booking Tables
     Route::post('booking-tables/check-overlap', [\App\Http\Controllers\BookingTableController::class, 'checkMultiOverlap']);
+    Route::post('booking-tables/seating/suggestions', [\App\Http\Controllers\SeatingController::class, 'suggestions'])->middleware('throttle:30,1');
+    Route::post('booking-tables/seating/review', [\App\Http\Controllers\SeatingController::class, 'review'])->middleware('throttle:30,1');
     Route::post('booking-tables/occupied', [\App\Http\Controllers\BookingTableController::class, 'getOccupiedTables']);
-    Route::post('booking-tables/cancel-points', [\App\Http\Controllers\BookingTableController::class, 'cancelWithPoints']);
     Route::post('booking-tables/modify', [\App\Http\Controllers\BookingTableController::class, 'modify']);
+    Route::post('booking-tables/{orderId}/presence', [\App\Http\Controllers\BookingTableController::class, 'customerPresence']);
 
-    // VNPay - yêu cầu đăng nhập để tạo link thanh toán/hoàn tiền cho đúng đơn của mình
+    // VNPay checkout requires login. Refunds are handled through the request/admin workflow.
     Route::post('vnpay/create-payment-url', [VnpayController::class, 'createPaymentUrl']);
-    Route::post('vnpay/create-refund-url', [VnpayController::class, 'createRefundUrl']);
 
     //Password
     Route::post('/user/change-password', [\App\Http\Controllers\UserController::class, 'changePassword']);
@@ -104,13 +105,9 @@ Route::middleware(['auth:sanctum', 'locked'])->group(function () {
     Route::delete('/chatbot/messages-by-date', [ChatbotController::class, 'deleteMessagesByDate']);
     Route::get('/chatbot/moderation-status', [ChatbotController::class, 'moderationStatus']);
 
-    // Dish ratings and community recipes
+    // Dish ratings and dish proposals/voting
+    Route::get('/ratings/eligible-dishes', [\App\Http\Controllers\RatingController::class, 'eligibleDishes']);
     Route::get('/ratings/dish/{dishId}', [\App\Http\Controllers\RatingController::class, 'byDish']);
-    Route::get('/community-recipes/{dishId}', [\App\Http\Controllers\CommunityRecipeController::class, 'index']);
-    Route::post('/community-recipes/{dishId}', [\App\Http\Controllers\CommunityRecipeController::class, 'store']);
-    Route::post('/community-recipes/{recipeId}/like', [\App\Http\Controllers\CommunityRecipeController::class, 'like']);
-    Route::post('/community-recipes/{recipeId}/comments', [\App\Http\Controllers\CommunityRecipeController::class, 'comment']);
-    Route::post('/community-recipes/{recipeId}/save', [\App\Http\Controllers\CommunityRecipeController::class, 'save']);
     Route::post('/ratings', [\App\Http\Controllers\RatingController::class, 'store']);
     Route::get('/dish-proposals', [\App\Http\Controllers\DishProposalController::class, 'index']);
     Route::post('/dish-proposals/claim', [\App\Http\Controllers\DishProposalController::class, 'claim']);
@@ -122,12 +119,35 @@ Route::middleware(['auth:sanctum', 'locked'])->group(function () {
     Route::post('/dish-proposals/{proposalId}/vote', [\App\Http\Controllers\DishProposalController::class, 'vote']);
     Route::get('/dish-proposals/{proposalId}', [\App\Http\Controllers\DishProposalController::class, 'proposalDetail']);
 
+    // Staff task actions authorize by per-user kitchen/dispatch/courier permissions.
+    Route::post('admin/bookings/{orderId}/workflow', [\App\Http\Controllers\Admin\OrderWorkflowController::class, 'booking']);
+    Route::get('admin/deliveries/{deliveryId}/receipt-result', [\App\Http\Controllers\Admin\OrderWorkflowController::class, 'deliveryReceiptResult']);
+    Route::post('admin/deliveries/{deliveryId}/workflow', [\App\Http\Controllers\Admin\OrderWorkflowController::class, 'delivery']);
+    Route::post('booking-delivery-transfers', [\App\Http\Controllers\BookingDeliveryTransferController::class, 'request']);
+    Route::post('booking-delivery-transfers/{transferId}/review', [\App\Http\Controllers\BookingDeliveryTransferController::class, 'review']);
+    Route::get('admin/booking-delivery-transfers', [\App\Http\Controllers\BookingDeliveryTransferController::class, 'queue']);
+
 });
 
 // Admin Routes
 Route::middleware(['auth:sanctum', 'locked', 'admin'])->group(function () {
+    Route::post('admin/restaurant/table-types', [\App\Http\Controllers\RestaurantGalleryController::class, 'storeType']);
+    Route::put('admin/restaurant/table-types/{type}', [\App\Http\Controllers\RestaurantGalleryController::class, 'updateType']);
+    Route::delete('admin/restaurant/table-types/{type}', [\App\Http\Controllers\RestaurantGalleryController::class, 'destroyType']);
+    Route::post('admin/restaurant/tables', [\App\Http\Controllers\RestaurantGalleryController::class, 'storeTable']);
+    Route::put('admin/restaurant/table-zones/{floor}/{zone}', [\App\Http\Controllers\RestaurantGalleryController::class, 'updateZone']);
+    Route::delete('admin/restaurant/tables', [\App\Http\Controllers\RestaurantGalleryController::class, 'deactivateTables']);
+    Route::put('admin/restaurant/tables/{table}', [\App\Http\Controllers\RestaurantGalleryController::class, 'updateTable']);
+    Route::post('admin/restaurant/photos', [\App\Http\Controllers\RestaurantGalleryController::class, 'store']);
+    Route::put('admin/restaurant/photos/{photo}', [\App\Http\Controllers\RestaurantGalleryController::class, 'update']);
+    Route::delete('admin/restaurant/photos/{photo}', [\App\Http\Controllers\RestaurantGalleryController::class, 'destroy']);
     // Dashboard
     Route::get('admin/dashboard/summary', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'summary']);
+    Route::get('admin/dashboard/financial-summary', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'financialSummary']);
+    Route::get('admin/refunds', [\App\Http\Controllers\Admin\Admin_RefundController::class, 'index']);
+    Route::post('admin/refunds/{refund}/processing', [\App\Http\Controllers\Admin\Admin_RefundController::class, 'processing']);
+    Route::post('admin/refunds/{refund}/complete', [\App\Http\Controllers\Admin\Admin_RefundController::class, 'complete']);
+    Route::post('admin/refunds/{refund}/fail', [\App\Http\Controllers\Admin\Admin_RefundController::class, 'fail']);
     Route::get('admin/dashboard/daily', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'daily']);
     Route::get('admin/dashboard/monthly', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'monthly']);
     Route::get('admin/dashboard/top-months', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'topMonths']);
@@ -150,10 +170,18 @@ Route::middleware(['auth:sanctum', 'locked', 'admin'])->group(function () {
     // Deliveries Management
     Route::get('admin/deliveries', [\App\Http\Controllers\Admin\Admin_DeliveryController::class, 'index']);
     Route::get('admin/deliveries/stats', [\App\Http\Controllers\Admin\Admin_DeliveryController::class, 'stats']);
+    Route::get('admin/order-task-couriers', [\App\Http\Controllers\Admin\Admin_OrderTaskPermissionController::class, 'couriers']);
+    Route::put('admin/users/{userId}/order-task-permissions', [\App\Http\Controllers\Admin\Admin_OrderTaskPermissionController::class, 'update']);
 
     // Stock Management
-    Route::get('admin/stocks/ingredients/by-date', [\App\Http\Controllers\Admin\Admin_StockController::class, 'ingredientsByDate']);
-    Route::get('admin/stocks/ingredients/history', [\App\Http\Controllers\Admin\Admin_StockController::class, 'ingredientHistory']);
+    Route::get('admin/stocks/ingredients/by-date', [\App\Http\Controllers\Admin\Admin_StockController::class, 'ingredientsByDate'])->middleware('stock.permission:view');
+    Route::get('admin/stocks/ingredients/history', [\App\Http\Controllers\Admin\Admin_StockController::class, 'ingredientHistory'])->middleware('stock.permission:view');
+    Route::post('admin/stocks/ingredients/receive', [\App\Http\Controllers\Admin\Admin_StockController::class, 'receive'])->middleware('stock.permission:receive');
+    Route::post('admin/stocks/ingredients/issue', [\App\Http\Controllers\Admin\Admin_StockController::class, 'issue'])->middleware('stock.permission:issue');
+    Route::post('admin/stocks/ingredients/adjust', [\App\Http\Controllers\Admin\Admin_StockController::class, 'adjust'])->middleware('stock.permission:count');
+    Route::put('admin/stocks/ingredients/{ingredientId}/approve', [\App\Http\Controllers\Admin\Admin_StockController::class, 'approveIngredient'])->middleware('stock.permission:approve_ingredients');
+    Route::post('admin/stocks/transactions/{transactionId}/reverse', [\App\Http\Controllers\Admin\Admin_StockController::class, 'reverseTransaction'])->middleware('stock.permission:count');
+    Route::put('admin/stocks/staff/{userId}/permissions', [\App\Http\Controllers\Admin\Admin_StockController::class, 'updateStaffPermissions']);
 
     // Users Management
     Route::get('admin/users/stats', [\App\Http\Controllers\Admin\Admin_UserController::class, 'stats']);
@@ -170,9 +198,13 @@ Route::middleware(['auth:sanctum', 'locked', 'admin'])->group(function () {
     Route::post('admin/dishes/discard-confirmed-ingredients', [\App\Http\Controllers\DishController::class, 'discardConfirmedIngredients']);
     Route::post('admin/dishes/preview-recipe', [\App\Http\Controllers\DishController::class, 'previewDishRecipe']);
     Route::post('admin/dishes/preview-tiered-recipe', [\App\Http\Controllers\DishController::class, 'previewTieredDishRecipe']);
+    Route::post('admin/dish-recipe-drafts', [\App\Http\Controllers\DishController::class, 'saveRecipeDraft']);
     Route::post('admin/dishes', [\App\Http\Controllers\DishController::class, 'addDish']);
     Route::post('admin/dishes/{id}', [\App\Http\Controllers\DishController::class, 'updateDish']);
     Route::post('admin/dishes/{id}/toggle-status', [\App\Http\Controllers\DishController::class, 'toggleStatus']);
+    Route::post('admin/dishes/{id}/recipe-drafts', [\App\Http\Controllers\DishController::class, 'saveRecipeDraft']);
+    Route::get('admin/dishes/{id}/recipe-drafts/latest', [\App\Http\Controllers\DishController::class, 'latestRecipeDraft']);
+    Route::post('admin/dishes/{id}/recipe-drafts/{version}/publish', [\App\Http\Controllers\DishController::class, 'publishRecipeDraft']);
     Route::delete('admin/dishes/{id}', [\App\Http\Controllers\DishController::class, 'deleteDish']);
 
     // Ratings Management (xem đánh giá của khách theo món)

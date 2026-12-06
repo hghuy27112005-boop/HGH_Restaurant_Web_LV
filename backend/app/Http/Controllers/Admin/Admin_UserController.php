@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Mail\UserLockedMail;
 use App\Mail\UserUnlockedMail;
 use App\Models\User;
+use App\Models\UserOrderTaskPermission;
 use App\Services\UserNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -33,10 +34,6 @@ class Admin_UserController extends Controller
             });
         }
 
-        // Lọc theo bậc thành viên
-        if ($request->filled('membership')) {
-            $query->where('membership', $request->membership);
-        }
 
         // Lọc theo trạng thái khóa: locked | active
         if ($request->status === 'locked') {
@@ -59,6 +56,10 @@ class Admin_UserController extends Controller
                 $user->is_locked = $user->isLocked();
                 return $user;
             });
+            $permissions = UserOrderTaskPermission::whereIn('user_id', $items->pluck('user_id'))->get()->keyBy('user_id');
+            $items->each(function ($user) use ($permissions) {
+                $user->order_task_permissions = $permissions->get($user->user_id)?->permissions ?? ['kitchen'];
+            });
             return $items;
         };
 
@@ -79,18 +80,11 @@ class Admin_UserController extends Controller
     {
         $base = User::where('role', '!=', 'admin');
 
-        $byMembership = (clone $base)
-            ->selectRaw('membership, COUNT(*) as total')
-            ->groupBy('membership')
-            ->pluck('total', 'membership');
 
         $data = [
             'total' => (clone $base)->count(),
             'locked' => (clone $base)->where('locked_until', '>', now())->count(),
         ];
-        foreach (['bronze', 'silver', 'gold', 'platinum', 'diamond'] as $level) {
-            $data[$level] = (int) ($byMembership[$level] ?? 0);
-        }
 
         return response()->json(['data' => $data]);
     }

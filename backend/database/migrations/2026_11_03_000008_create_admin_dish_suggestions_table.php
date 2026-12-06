@@ -28,7 +28,6 @@ return new class extends Migration
             $table->foreignId('dish_id')->nullable()->constrained('dishes', 'dish_id')->nullOnDelete();
             $table->timestamp('created_at')->useCurrent();
             $table->timestamp('reviewed_at')->nullable();
-            $table->timestamp('award_paid_at')->nullable();
             $table->unique('cycle_key');
         });
     }

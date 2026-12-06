@@ -17,7 +17,6 @@ class Statistics extends Model
         'booking_orders',
         'delivery_orders',
         'total_spent',
-        'total_points',
     ];
 
     protected $casts = [
@@ -25,7 +24,6 @@ class Statistics extends Model
         'booking_orders'   => 'integer',
         'delivery_orders'  => 'integer',
         'total_spent'      => 'decimal:2',
-        'total_points'     => 'integer',
         'updated_at'       => 'datetime',
     ];
 
@@ -52,18 +50,12 @@ class Statistics extends Model
         $this->total_spent += $amount;
     }
 
-    public function addPoints(int $points): void
-    {
-        $this->total_points += $points;
-    }
-
     /**
      * Đảo ngược (revert) những gì đã cộng vào thống kê lúc thanh toán khi đơn bị hủy.
-     * $spent / $points chỉ truyền khi lúc thanh toán thật sự đã cộng 2 giá trị này
-     * (đơn VNPay); đơn trả bằng điểm không cộng nên để mặc định 0.
+     * Giảm thống kê đơn và chi tiêu sau khi đơn được hoàn theo luồng hiện hành.
      * Mọi cột đều chặn về 0, không để ra số âm.
      */
-    public function revertOrder(string $orderType, float $spent = 0, int $points = 0): void
+    public function revertOrder(string $orderType, float $spent = 0): void
     {
         $this->total_orders = max(0, $this->total_orders - 1);
 
@@ -74,7 +66,6 @@ class Statistics extends Model
         }
 
         $this->total_spent  = max(0, (float) $this->total_spent - $spent);
-        $this->total_points = max(0, $this->total_points - $points);
 
         $this->save();
     }

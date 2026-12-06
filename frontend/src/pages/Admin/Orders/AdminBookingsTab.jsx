@@ -1,9 +1,9 @@
 import { formatCurrency } from '../../../utils/formatCurrency.js';
 import i18n from '../../../i18n.js';
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { adminAPI } from '../../../services/api';
 import { TableLoading, Card, Badge, Modal } from '../../../components/Shared';
-import { StatGrid, StatCard } from '../../../components/AdminUI';
 import {
     DateFilter, Pagination, todayDateFilter, emptyDateFilter, dateFilterToParams,
     EXPORT_LIMIT, fetchAllRows, downloadXlsx,
@@ -11,26 +11,57 @@ import {
 import { translateDishName } from '../../../dishTranslations';
 
 const BOOKING_STATUS = {
-    scheduled: { get label() { return i18n.t("Đã lên lịch", { ns: 'legacy', keySeparator: false }); }, color: 'info' },
-    preparing: { get label() { return i18n.t("Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); }, color: 'info' },
-    completed: { get label() { return i18n.t("Đã hoàn thành", { ns: 'legacy', keySeparator: false }); }, color: 'success' },
-    cancelled: { get label() { return i18n.t("Đã hủy", { ns: 'legacy', keySeparator: false }); }, color: 'danger' },
+    awaiting_review: { get label() { return i18n.t('orders.status.booking.awaiting_review'); }, color: 'warning' },
+    confirmed: { get label() { return i18n.t('orders.status.booking.confirmed'); }, color: 'info' },
+    scheduled: { get label() { return i18n.t('orders.status.booking.confirmed'); }, color: 'info' },
+    preparing: { get label() { return i18n.t('orders.status.booking.preparing'); }, color: 'info' },
+    preorder_ready: { get label() { return i18n.t('orders.status.booking.preorder_ready'); }, color: 'warning' },
+    guest_arrived: { get label() { return i18n.t('orders.status.booking.guest_arrived'); }, color: 'success' },
+    served: { get label() { return i18n.t('orders.status.booking.served'); }, color: 'success' },
+    guest_left: { get label() { return i18n.t('orders.status.booking.guest_left'); }, color: 'info' },
+    no_show: { get label() { return i18n.t('orders.status.booking.no_show'); }, color: 'danger' },
+    completed: { get label() { return i18n.t('orders.status.booking.completed'); }, color: 'success' },
+    compensated: { get label() { return i18n.t('orders.status.booking.compensated'); }, color: 'danger' },
+    transfer_requested: { get label() { return i18n.t('orders.status.booking.transfer_requested'); }, color: 'warning' },
+    rejected: { get label() { return i18n.t('orders.status.booking.rejected'); }, color: 'danger' },
+    cancelled: { get label() { return i18n.t('orders.status.booking.cancelled'); }, color: 'danger' },
 };
+
+const bookingDisplayStatus = (booking) => booking?.booking_status === 'preparing' && booking?.ready_at
+    ? 'preorder_ready'
+    : booking?.booking_status;
 
 const PAYMENT_STATUS = {
     unpaid: { get label() { return i18n.t("Chưa thanh toán", { ns: 'legacy', keySeparator: false }); }, color: 'danger' },
     paid: { get label() { return i18n.t("Đã thanh toán", { ns: 'legacy', keySeparator: false }); }, color: 'success' },
+    refund_pending: { get label() { return i18n.t("Đang chờ hoàn tiền", { ns: 'legacy', keySeparator: false }); }, color: 'warning' },
     refunded: { get label() { return i18n.t("Đã hoàn tiền", { ns: 'legacy', keySeparator: false }); }, color: 'warning' },
 };
 
-const methodLabel = (m) => m === 'Points' ? i18n.t('Điểm', { ns: 'legacy', keySeparator: false }) : m === 'vnpay' ? 'VNPay' : m || '—';
+const methodLabel = (m) => m === 'vnpay' ? 'VNPay' : '—';
 
 const STAT_CARDS = [
-    { key: 'scheduled', get label() { return i18n.t("Đã lên lịch", { ns: 'legacy', keySeparator: false }); }, icon: 'fa-calendar-check', tone: 'blue' },
-    { key: 'preparing', get label() { return i18n.t("Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); }, icon: 'fa-fire-burner', tone: 'orange' },
-    { key: 'completed', get label() { return i18n.t("Đã hoàn thành", { ns: 'legacy', keySeparator: false }); }, icon: 'fa-circle-check', tone: 'green' },
-    { key: 'cancelled', get label() { return i18n.t("Đã hủy", { ns: 'legacy', keySeparator: false }); }, icon: 'fa-ban', tone: 'gray' },
+    { key: 'awaiting_review', get label() { return i18n.t('orders.status.booking.awaiting_review'); }, icon: 'fa-clock', tone: 'orange' },
+    { key: 'confirmed', get label() { return i18n.t('orders.status.booking.confirmed'); }, icon: 'fa-calendar-check', tone: 'blue' },
+    { key: 'preparing', get label() { return i18n.t('orders.status.booking.preparing'); }, icon: 'fa-fire-burner', tone: 'orange' },
+    { key: 'completed', get label() { return i18n.t('orders.status.booking.completed'); }, icon: 'fa-circle-check', tone: 'green' },
+    { key: 'cancelled', get label() { return i18n.t('orders.status.booking.cancelled'); }, icon: 'fa-ban', tone: 'gray' },
 ];
+
+const OrderStatCard = ({ label, value, icon, tone = 'gray' }) => {
+    const cardTone = ['red', 'blue', 'orange', 'purple', 'green'].includes(tone) ? tone : 'gray';
+    return (
+        <article data-tone={cardTone} className="order-workflow-stat min-h-[72px] rounded-xl border shadow-sm px-3 py-2 flex items-center gap-3">
+            <span className="order-workflow-stat-icon w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0" aria-hidden="true">
+                <i className={`fas ${icon || 'fa-chart-simple'}`} />
+            </span>
+            <div className="min-w-0 flex-1">
+                <p className="order-workflow-stat-label text-xs leading-4 whitespace-normal break-words">{typeof label === 'string' ? i18n.t(label, { ns: 'legacy', keySeparator: false }) : label}</p>
+                <p className="order-workflow-stat-value text-2xl font-bold leading-tight tabular-nums">{value ?? 0}</p>
+            </div>
+        </article>
+    );
+};
 
 const emptyFilters = () => ({
     created: todayDateFilter(),
@@ -71,6 +102,28 @@ const AdminBookingsTab = () => {
     const requestRef = useRef(0);
 
     const [selected, setSelected] = useState(null);
+    const [workflowClock, setWorkflowClock] = useState(Date.now());
+    useEffect(() => {
+        const timer = setInterval(() => setWorkflowClock(Date.now()), 30000);
+        return () => clearInterval(timer);
+    }, []);
+    const [noShowHandling, setNoShowHandling] = useState('waste');
+    const [noShowReason, setNoShowReason] = useState('');
+    const [workflowBusy, setWorkflowBusy] = useState(false);
+    const performWorkflow = async (action, extra = {}) => {
+        if (workflowBusy || !selected) return;
+        setWorkflowBusy(true);
+        try {
+            await adminAPI.bookings.workflow(selected.order_id, action, extra);
+            const updated = await adminAPI.bookings.getAll(listParams(page));
+            setBookings(updated.data?.data || []);
+            setSelected(updated.data?.data?.find((row) => row.order_id === selected.order_id) || null);
+        } catch (err) {
+            setErrorMessage(err.response?.data?.message || i18n.t('Không thể cập nhật trạng thái.', { ns: 'legacy', keySeparator: false }));
+        } finally {
+            setWorkflowBusy(false);
+        }
+    };
     const [exporting, setExporting] = useState(false);
     const [exportingPdf, setExportingPdf] = useState(false);
 
@@ -229,12 +282,12 @@ const AdminBookingsTab = () => {
     return (
         <div>
             {/* Thống kê */}
-            <StatGrid>
-                <StatCard label="Tổng đặt bàn" value={stats.total} icon="fa-chair" tone="red" />
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3 mb-5">
+                <OrderStatCard label={i18n.t("Tổng đặt bàn", { ns: 'legacy', keySeparator: false })} value={stats.total} icon="fa-chair" tone="red" />
                 {STAT_CARDS.map((c) => (
-                    <StatCard key={c.key} label={c.label} value={stats[c.key]} icon={c.icon} tone={c.tone} />
+                    <OrderStatCard key={c.key} label={c.label} value={stats[c.key]} icon={c.icon} tone={c.tone} />
                 ))}
-            </StatGrid>
+            </div>
 
             {/* Thanh công cụ */}
             <div className="mb-4 flex flex-wrap items-center gap-3 bg-white rounded-xl border border-gray-100 shadow-sm p-3">
@@ -292,7 +345,6 @@ const AdminBookingsTab = () => {
                                 <select value={draft.method} onChange={(e) => setDraft({ ...draft, method: e.target.value })} className={inputClass}>
                                     <option value="">{i18n.t("Tất cả", { ns: 'legacy', keySeparator: false })}</option>
                                     <option value="vnpay">VNPay</option>
-                                    <option value="Points">{i18n.t("Điểm", { ns: 'legacy', keySeparator: false })}</option>
                                 </select>
                             </div>
                             <div className="mt-6 flex gap-3">
@@ -345,15 +397,15 @@ const AdminBookingsTab = () => {
                                     <td className="px-4 py-2 text-xs">{formatDate(b.booking_date)}</td>
                                     <td className="px-4 py-2 text-xs">{timeRange(b)}</td>
                                     <td className="px-4 py-2">
-                                        <Badge variant={BOOKING_STATUS[b.booking_status]?.color}>
-                                            {BOOKING_STATUS[b.booking_status]?.label || b.booking_status || '—'}
+                                        <Badge variant={BOOKING_STATUS[bookingDisplayStatus(b)]?.color}>
+                                            {BOOKING_STATUS[bookingDisplayStatus(b)]?.label || b.booking_status || '—'}
                                         </Badge>
                                     </td>
                                     <td className="px-4 py-2 font-semibold">{methodLabel(b.bill?.payment_method)}</td>
                                     <td className="px-4 py-2 text-xs">{formatDateTime(b.created_at)}</td>
                                     <td className="px-4 py-2">
                                         <button
-                                            onClick={() => setSelected(b)}
+                                            onClick={() => { setSelected(b); setNoShowHandling('waste'); setNoShowReason(''); }}
                                             className="px-2 py-1 bg-red-600 text-white rounded text-xs hover:bg-red-700"
                                         >{i18n.t("Chi tiết", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                     </td>
@@ -401,6 +453,7 @@ const AdminBookingsTab = () => {
                                     <div className="col-span-2 min-w-0">
                                         <p className="text-xs text-gray-500">{i18n.t("Giờ", { ns: 'legacy', keySeparator: false })}</p>
                                         <p className="text-sm font-semibold">{timeRange(selected)}</p>
+                                        {selected.guest_count && <p className="mt-2 text-sm">{i18n.t('seating.guests')}: {selected.guest_count} · {i18n.t(selected.seating_together ? 'seating.together' : 'seating.split')}</p>}
                                     </div>
                                 </div>
                             </div>
@@ -438,9 +491,6 @@ const AdminBookingsTab = () => {
                                             <tr key={i}>
                                                 <td className="py-2 px-3 border border-black">
                                                     <div>{translateDishName(item.dish || item)}</div>
-                                                    {item.customization_name && (
-                                                        <div className="mt-1 text-xs text-gray-500">{i18n.t("Công thức thay thế:", { ns: 'legacy', keySeparator: false }) + " "}{item.customization_name}</div>
-                                                    )}
                                                 </td>
                                                 <td className="py-2 px-3 text-center border border-black">{item.quantity}</td>
                                                 <td className="py-2 px-3 text-right font-bold text-red-600 border border-black">
@@ -469,13 +519,6 @@ const AdminBookingsTab = () => {
                                                     -{formatCurrency(Number(selected.subtotal_price || 0) - Number(bill?.total_price || 0))}</td>
                                             </tr>
                                         )}
-                                        {bill?.payment_method === 'Points' && (
-                                            <tr>
-                                                <td colSpan={2} className="py-2 px-3 font-bold border border-black text-green-600">{i18n.t("Đã thanh toán bằng điểm:", { ns: 'legacy', keySeparator: false })}</td>
-                                                <td className="py-2 px-3 text-right font-bold text-green-600 border border-black">
-                                                    -{Math.floor(Number(bill?.sale_off_total_price ?? selected.subtotal_price ?? 0) / 100).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN')}{" " + i18n.t("điểm", { ns: 'legacy', keySeparator: false }) + " "}</td>
-                                            </tr>
-                                        )}
                                         <tr>
                                             <td colSpan={2} className="py-2 px-3 font-bold border border-black text-red-600">
                                                 {bill?.payment_method === 'vnpay' ? i18n.t("Số tiền đã trả:", { ns: 'legacy', keySeparator: false }) : i18n.t("Số tiền cần trả:", { ns: 'legacy', keySeparator: false })}
@@ -493,8 +536,8 @@ const AdminBookingsTab = () => {
                                     <div>
                                         <p className="text-xs text-gray-500">{i18n.t("Trạng thái đặt bàn", { ns: 'legacy', keySeparator: false })}</p>
                                         <div className="mt-1">
-                                            <Badge variant={BOOKING_STATUS[selected.booking_status]?.color}>
-                                                {BOOKING_STATUS[selected.booking_status]?.label || selected.booking_status || '—'}
+                                            <Badge variant={BOOKING_STATUS[bookingDisplayStatus(selected)]?.color}>
+                                                {BOOKING_STATUS[bookingDisplayStatus(selected)]?.label || selected.booking_status || '—'}
                                             </Badge>
                                         </div>
                                     </div>
@@ -519,7 +562,22 @@ const AdminBookingsTab = () => {
                                 </div>
                             </div>
 
+                            {selected.delivery_transfer && <div className="border-t border-red-600 pt-4 text-sm">
+                                <h3 className="font-bold text-lg mb-2">{i18n.t('orders.transfer')}</h3>
+                                <p>{i18n.t('Trạng thái', { ns: 'legacy', keySeparator: false })}: {i18n.t(`bookingTransfer.${selected.delivery_transfer.status}`, { defaultValue: selected.delivery_transfer.status })}</p>
+                                <p>{i18n.t('orders.transferAddress')}: {selected.delivery_transfer.address}</p>
+                                <p>{i18n.t('orders.transferReason')}: {selected.delivery_transfer.request_reason || '—'}</p>
+                                <p>{i18n.t('orders.estimatedDeliveryStart')}: {formatDateTime(selected.delivery_transfer.estimated_delivery_start_at)}</p>
+                                <p>{i18n.t('orders.estimatedDeliveryArrival')}: {formatDateTime(selected.delivery_transfer.estimated_arrival_at)}</p>
+                            </div>}
+
                             <div className="border-t border-red-600 pt-4 flex gap-2">
+                                {selected.booking_status === 'awaiting_review' && <><button disabled={workflowBusy} onClick={() => performWorkflow('accept')} className="min-h-11 px-4 bg-green-600 text-white rounded disabled:cursor-wait disabled:opacity-60">{workflowBusy ? <><i className="fas fa-spinner animate-spin mr-2" aria-hidden="true" />{i18n.t('Đang xử lý...', { ns: 'legacy', keySeparator: false })}</> : i18n.t('Nhận đơn', { ns: 'legacy', keySeparator: false })}</button><button disabled={workflowBusy} onClick={() => performWorkflow('reject')} className="min-h-11 px-4 bg-red-700 text-white rounded disabled:cursor-wait disabled:opacity-60">{workflowBusy ? <><i className="fas fa-spinner animate-spin mr-2" aria-hidden="true" />{i18n.t('Đang xử lý...', { ns: 'legacy', keySeparator: false })}</> : i18n.t('Từ chối / hoàn tiền', { ns: 'legacy', keySeparator: false })}</button></>}
+                                {['confirmed', 'guest_arrived'].includes(selected.booking_status) && (selected.items || []).length > 0 && !selected.preparation_started_at && <button disabled={workflowBusy || !selected.preparation_estimated_at || workflowClock < Date.parse(selected.preparation_estimated_at)} onClick={() => performWorkflow('prep_start')} className="min-h-11 px-4 bg-orange-600 text-white rounded disabled:cursor-not-allowed disabled:opacity-50" title={!selected.preparation_estimated_at || workflowClock < Date.parse(selected.preparation_estimated_at) ? i18n.t('Bếp xác nhận nấu khi tới giờ dự kiến', { ns: 'legacy', keySeparator: false }) : undefined}>{i18n.t('Bếp xác nhận nấu', { ns: 'legacy', keySeparator: false })}</button>}
+                                {['preparing', 'guest_arrived'].includes(selected.booking_status) && selected.preparation_started_at && !selected.ready_at && <button disabled={workflowBusy} onClick={() => performWorkflow('ready')} className="min-h-11 px-4 bg-blue-600 text-white rounded disabled:cursor-wait disabled:opacity-60">{workflowBusy ? i18n.t('Đang xử lý...', { ns: 'legacy', keySeparator: false }) : i18n.t('Món ăn đã sẵn sàng', { ns: 'legacy', keySeparator: false })}</button>}
+                                {['confirmed','preparing'].includes(selected.booking_status) && selected.customer_arrival_reported_at && <button disabled={workflowBusy || workflowClock < Date.parse(`${String(selected.booking_date).slice(0,10)}T${selected.start_time}:00`)} onClick={() => performWorkflow('guest_arrived')} className="min-h-11 px-4 bg-green-700 text-white rounded disabled:cursor-not-allowed disabled:opacity-50">{i18n.t('orders.status.booking.guest_arrived')}</button>}
+                                {selected.booking_status === 'served' && selected.customer_leave_reported_at && <button disabled={workflowBusy} onClick={() => performWorkflow('guest_left')} className="min-h-11 px-4 bg-gray-700 text-white rounded disabled:opacity-50">{i18n.t('orders.status.booking.guest_left')}</button>}
+                                {selected.guest_arrived_at && !selected.ready_at && <div className="w-full rounded border border-red-300 bg-red-50 p-3 dark:bg-red-950"><p className="text-sm">{i18n.t('Khách đã đến nhưng món chưa sẵn sàng. Nếu khách rời đi, ghi nhận lý do bồi thường.', { ns: 'legacy', keySeparator: false })}</p><textarea value={noShowReason} onChange={event => setNoShowReason(event.target.value)} maxLength={400} className="mt-2 min-h-16 w-full rounded border p-2 dark:bg-gray-900" /><button disabled={workflowBusy || noShowReason.trim().length < 3} onClick={() => performWorkflow('guest_late_leave', { reason: noShowReason.trim() })} className="mt-2 min-h-11 rounded bg-red-700 px-4 text-white disabled:opacity-50">{i18n.t('Xác nhận đã bồi thường', { ns: 'legacy', keySeparator: false })}</button></div>}
                                 <button
                                     onClick={() => handleExportPdf(bill?.bill_id)}
                                     disabled={exportingPdf || !bill?.bill_id}
@@ -538,15 +596,17 @@ const AdminBookingsTab = () => {
             )}
 
             {/* Modal lỗi */}
-            <Modal
+            {errorMessage && createPortal(<Modal
                 isOpen={!!errorMessage}
                 title={i18n.t("Thông báo", { ns: 'legacy', keySeparator: false })}
+                dialogLabel={i18n.t("Thông báo", { ns: 'legacy', keySeparator: false })}
+                zIndexOverride={1200}
                 showHeaderClose
                 showFooterClose={false}
                 onClose={() => setErrorMessage(null)}
             >
-                <p className="text-gray-700">{errorMessage}</p>
-            </Modal>
+                <p className="text-gray-800 dark:text-gray-100" role="alert">{errorMessage}</p>
+            </Modal>, document.body)}
         </div>
     );
 };
