@@ -40,9 +40,44 @@ class InventoryLedgerServiceTest extends TestCase
     {
         $entry = $this->ledger->receivePurchase($this->ingredient->ingredient_id, 2, 'kg', 50000, null, 'INV-100');
         $this->assertSame('2000.000', $entry->stock->fresh()->quantity_left);
-        $this->assertSame('25.0000', $entry->fresh()->cost_per_stock_unit);
+        $this->assertSame('25.000000', $entry->fresh()->cost_per_stock_unit);
         $this->assertSame('1000.0000', $entry->lot->purchase_to_stock_factor);
         $this->assertSame('receipt', $entry->transaction_type);
+    }
+
+    public function test_ingredient_details_include_cooking_issues_but_not_reservations(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+        $this->ledger->receivePurchase($this->ingredient->ingredient_id, 1, 'kg', 20000, null);
+        $order = $this->order('DETAIL-COOKING');
+        $this->ledger->reserve($order->order_id, [['ingredient_id' => $this->ingredient->ingredient_id, 'quantity' => 400, 'unit' => 'g']], null);
+        $url = '/api/admin/stocks/ingredients/'.$this->ingredient->ingredient_id.'/details';
+        $this->getJson($url)->assertOk()->assertJsonPath('receipts.total', 1)->assertJsonPath('issues.total', 0);
+        $this->ledger->consume($order->order_id, null);
+        $this->getJson($url)->assertOk()->assertJsonPath('issues.total', 1)->assertJsonPath('issues.data.0.type', 'consumption')->assertJsonPath('issues.data.0.quantity', '400.000000000')->assertJsonPath('issues.data.0.amount', '8000.00');
+        $document = \App\Models\StockDocument::where('order_id', $order->order_id)->firstOrFail();
+        foreach (['vi' => 'đã xuất nấu', 'en' => 'consumed for order'] as $language => $message) {
+            $response = $this->withHeader('Accept-Language', $language)->postJson('/api/admin/stocks/documents/'.$document->id.'/transition', ['action' => 'reverse', 'reason' => 'Test correction'])->assertUnprocessable();
+            $this->assertStringContainsString($message, $response->json('errors.document.0'));
+            $this->assertStringContainsString($order->order_id, $response->json('errors.document.0'));
+        }
+        $this->assertSame('600.000', IngredientStock::first()->quantity_left);
+        $this->assertSame(0, \App\Models\StockDocument::where('reverses_document_id', $document->id)->count());
+    }
+
+    public function test_three_kg_can_be_issued_with_12200_g_available_but_not_as_expired_stock(): void
+    {
+        $this->ledger->receivePurchase($this->ingredient->ingredient_id, 5, 'kg', 500000, null, expiryDate: today()->toDateString());
+        $this->ledger->receivePurchase($this->ingredient->ingredient_id, 10, 'kg', 300000, null, expiryDate: today()->addMonths(6)->toDateString());
+        $order = $this->order('PHO-AVAILABLE');
+        $this->ledger->reserve($order->order_id, [['ingredient_id' => $this->ingredient->ingredient_id, 'quantity' => 2800, 'unit' => 'g']], null);
+        $this->assertSame(12200.0, $this->ledger->availableStockQuantity($this->ingredient->ingredient_id));
+        $used = [];
+        $this->assertEquals(0, $this->ledger->previewIssue($this->ingredient->ingredient_id, '3000', 'internal_use', $used)['shortage']);
+        $used = [];
+        $this->assertEquals(3000, $this->ledger->previewIssue($this->ingredient->ingredient_id, '3000', 'waste_expired', $used)['shortage']);
+        $this->ledger->issue($this->ingredient->ingredient_id, '3000', 'g', 'internal_use', null);
+        $this->assertSame('12000.000', IngredientStock::first()->quantity_left);
     }
 
     public function test_issue_and_count_adjustment_record_reason_and_before_after(): void
@@ -99,7 +134,7 @@ class InventoryLedgerServiceTest extends TestCase
         $this->assertSame(6000.0, $firstSnapshot['total_cost']);
         $this->assertSame(10000.0, $secondSnapshot['total_cost']);
         $this->assertSame((int) $this->ingredient->ingredient_id, $firstSnapshot['allocations'][0]['ingredient_id']);
-        $this->assertSame('ITEM-COST-LOT', $secondSnapshot['allocations'][0]['batch_code']);
+        $this->assertSame('LN-'.now()->format('Ymd').'-0001', $secondSnapshot['allocations'][0]['batch_code']);
         $this->assertSame('active', $firstSnapshot['allocations'][0]['status']);
 
         $this->ledger->consume($order->order_id);
@@ -137,19 +172,19 @@ class InventoryLedgerServiceTest extends TestCase
         $this->assertCount(2, $allocations);
         $this->assertSame('1000.000', $allocations[$lots[0]->inventory_lot_id]->quantity);
         $this->assertSame('200.000', $allocations[$lots[1]->inventory_lot_id]->quantity);
-        $this->assertSame('25.0000', $allocations[$lots[0]->inventory_lot_id]->cost_per_stock_unit_snapshot);
-        $this->assertSame('30.0000', $allocations[$lots[1]->inventory_lot_id]->cost_per_stock_unit_snapshot);
+        $this->assertSame('25.000000', $allocations[$lots[0]->inventory_lot_id]->cost_per_stock_unit_snapshot);
+        $this->assertSame('30.000000', $allocations[$lots[1]->inventory_lot_id]->cost_per_stock_unit_snapshot);
         try {
             $allocations[$lots[0]->inventory_lot_id]->update(['cost_per_stock_unit_snapshot' => 999]);
             $this->fail('Reservation cost snapshots must be immutable.');
         } catch (\LogicException) {
-            $this->assertSame('25.0000', $allocations[$lots[0]->inventory_lot_id]->fresh()->cost_per_stock_unit_snapshot);
+            $this->assertSame('25.000000', $allocations[$lots[0]->inventory_lot_id]->fresh()->cost_per_stock_unit_snapshot);
         }
         try {
             $lots[0]->update(['cost_per_stock_unit' => 999]);
             $this->fail('Receipt lot cost must be immutable.');
         } catch (\LogicException) {
-            $this->assertSame('25.0000', $lots[0]->fresh()->cost_per_stock_unit);
+            $this->assertSame('25.000000', $lots[0]->fresh()->cost_per_stock_unit);
         }
 
         $this->ledger->release($order->order_id, 'Customer cancelled before cooking', null);
@@ -163,7 +198,7 @@ class InventoryLedgerServiceTest extends TestCase
         $this->assertSame('700.000', $lots[0]->fresh()->quantity_remaining);
         $consumption = IngredientStockTransaction::where('order_id', $nextOrder->order_id)->where('transaction_type', 'consumption')->firstOrFail();
         $this->assertSame((int) $lots[0]->inventory_lot_id, (int) $consumption->inventory_lot_id);
-        $this->assertSame('25.0000', $consumption->cost_per_stock_unit);
+        $this->assertSame('25.000000', $consumption->cost_per_stock_unit);
     }
 
     public function test_reservations_skip_expired_lots_and_expiry_issue_targets_expired_lot(): void
@@ -198,7 +233,7 @@ class InventoryLedgerServiceTest extends TestCase
 
         $issue = $this->ledger->issue($this->ingredient->ingredient_id, 100, 'g', 'internal_use', null);
 
-        $this->assertSame('EXPIRING', $issue->lot->batch_code);
+        $this->assertSame('LN-'.now()->format('Ymd').'-0001', $issue->lot->batch_code);
         $this->assertSame('150.000', $issue->lot->fresh()->quantity_remaining);
     }
 

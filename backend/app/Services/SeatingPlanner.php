@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\RestaurantTable;
+use App\Models\BookingTable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -30,7 +31,9 @@ class SeatingPlanner
     public function occupied(string $date, string $start, string $end, ?string $exclude = null): array
     {
         $base = fn () => DB::table('booking_tables')->whereDate('booking_date', $date)
-            ->whereNotIn('booking_status', ['cancelled', 'converted_to_delivery', 'compensated'])->when($exclude, fn ($query) => $query->where('order_id', '!=', $exclude))
+            ->whereNotIn('booking_status', BookingTable::persistedStatuses([
+                'cancelled', 'converted_to_delivery', 'compensated', 'completed', 'guest_left', 'no_show', 'rejected',
+            ]))->when($exclude, fn ($query) => $query->where('order_id', '!=', $exclude))
             ->where('start_time', '<', $end)->where('end_time', '>', $start);
         $stableNumbers = $base()->whereNotNull('booking_tables.restaurant_table_id')
             ->join('restaurant_tables as rt', 'rt.restaurant_table_id', '=', 'booking_tables.restaurant_table_id')

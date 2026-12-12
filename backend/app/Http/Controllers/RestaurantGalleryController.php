@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
 
 class RestaurantGalleryController extends Controller
 {
-    private const COMPLETED_BOOKING_STATUSES = ['completed', 'cancelled', 'rejected', 'converted_to_delivery', 'compensated', 'no_show', 'guest_left'];
+    private const COMPLETED_BOOKING_STATUSES = ['Completed', 'cancelled', 'Rejected', 'converted_to_delivery', 'Compensated', 'No_show', 'Guest_left'];
 
     public function spacePhotos()
     {
@@ -250,10 +250,10 @@ class RestaurantGalleryController extends Controller
             'floor' => 'sometimes|nullable|integer|between:0,3',
             'zone_code' => 'sometimes|nullable|regex:/^[A-Z0-9-]{1,20}$/',
             'map_x' => 'sometimes|nullable|integer|between:0,9', 'map_y' => 'sometimes|nullable|integer|between:0,9',
-            'area_vi' => 'sometimes|nullable|string|max:255|required_with:area_en',
-            'area_en' => 'sometimes|nullable|string|max:255|required_with:area_vi',
-            'description_vi' => 'sometimes|nullable|string|max:2000|required_with:description_en',
-            'description_en' => 'sometimes|nullable|string|max:2000|required_with:description_vi',
+            'area_vi' => 'nullable|string|max:255|required_with:area_en',
+            'area_en' => 'nullable|string|max:255|required_with:area_vi',
+            'description_vi' => 'nullable|string|max:2000|required_with:description_en',
+            'description_en' => 'nullable|string|max:2000|required_with:description_vi',
         ]);
         return DB::transaction(function () use ($request, $table, $data) {
             $table = RestaurantTable::where('table_number', $table)->where('is_active', true)->lockForUpdate()->firstOrFail();

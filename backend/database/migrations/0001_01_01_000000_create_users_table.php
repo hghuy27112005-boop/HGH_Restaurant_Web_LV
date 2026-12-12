@@ -15,7 +15,7 @@ return new class extends Migration
             $table->string('email', 255)->unique();
             $table->string('tele_number', 20)->unique()->nullable();
             $table->text('avatar_url')->nullable();
-            $table->enum('role', ['admin', 'staff', 'user'])->default('user');
+            $table->enum('role', ['admin', 'staff', 'kitchen', 'user'])->default('user');
             $table->json('stock_permissions')->nullable();
             $table->string('provider', 20)->nullable();
             $table->string('provider_id', 100)->nullable();

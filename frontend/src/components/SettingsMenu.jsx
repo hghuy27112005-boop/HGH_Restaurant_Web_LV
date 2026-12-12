@@ -7,9 +7,9 @@ const NOTIFICATION_TYPES = [
     { id: 'booking_reminder', labelKey: 'settings.bookingReminder' },
     { id: 'refund_update', labelKey: 'settings.refundUpdate' },
     { id: 'delivery_preparing', labelKey: 'settings.deliveryPreparing' },
+    { id: 'delivery_arrived', labelKey: 'settings.deliveryArrived' },
     { id: 'account_locked', labelKey: 'settings.accountLocked' },
     { id: 'account_unlocked', labelKey: 'settings.accountUnlocked' },
-    { id: 'delivery_receipt_otp', labelKey: 'settings.deliveryReceiptOtp' },
 ];
 
 const DEFAULT_PREFERENCES = Object.fromEntries(
@@ -173,7 +173,7 @@ const SettingsMenu = ({
                 >
                     {showThemeToggle && (
                         <div className="grid grid-cols-3 items-center gap-2 rounded-lg px-2 py-2">
-                            <span className="text-sm font-semibold text-gray-800">{t('settings.light')}</span>
+                            <span className={`text-sm font-semibold ${isDarkAppearance ? 'text-gray-100' : 'text-gray-800'}`}>{t('settings.light')}</span>
                             <button
                                 type="button"
                                 role="switch"
@@ -184,12 +184,12 @@ const SettingsMenu = ({
                             >
                                 <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${isDarkMode ? 'translate-x-5' : 'translate-x-0.5'}`} />
                             </button>
-                            <span className="text-right text-sm font-semibold text-gray-800">{t('settings.dark')}</span>
+                            <span className={`text-right text-sm font-semibold ${isDarkAppearance ? 'text-gray-100' : 'text-gray-800'}`}>{t('settings.dark')}</span>
                         </div>
                     )}
 
                     <div className="grid grid-cols-3 items-center gap-2 rounded-lg px-2 py-2">
-                        <span className="text-sm font-semibold text-gray-800">{t('settings.vietnamese')}</span>
+                        <span className={`text-sm font-semibold ${isDarkAppearance ? 'text-gray-100' : 'text-gray-800'}`}>{t('settings.vietnamese')}</span>
                         <button
                             type="button"
                             role="switch"
@@ -201,7 +201,7 @@ const SettingsMenu = ({
                         >
                             <span className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${i18n.resolvedLanguage === 'en' ? 'translate-x-5' : 'translate-x-0.5'}`} />
                         </button>
-                        <span className="text-right text-sm font-semibold text-gray-800">{t('settings.english')}</span>
+                        <span className={`text-right text-sm font-semibold ${isDarkAppearance ? 'text-gray-100' : 'text-gray-800'}`}>{t('settings.english')}</span>
                     </div>
 
                     {isAuthenticated && showNotificationSettings && (
@@ -211,14 +211,14 @@ const SettingsMenu = ({
                                 data-notification-settings-toggle
                                 onClick={toggleNotificationSettings}
                                 aria-expanded={notificationSettingsOpen}
-                                className="flex w-full items-center justify-between rounded-lg px-2 py-2 text-left text-sm font-semibold text-gray-800 transition hover:bg-gray-100"
+                                className={`flex w-full items-center justify-between rounded-lg px-2 py-2 text-left text-sm font-semibold transition ${isDarkAppearance ? 'text-gray-100 hover:bg-white/10' : 'text-gray-800 hover:bg-gray-100'}`}
                             >
                                 <span>{t('settings.notifications')}</span>
-                                <i className={`fas ${notificationSettingsOpen ? 'fa-chevron-up' : 'fa-chevron-down'} text-xs text-gray-500`} aria-hidden="true"></i>
+                                <i className={`fas ${notificationSettingsOpen ? 'fa-chevron-up' : 'fa-chevron-down'} text-xs ${isDarkAppearance ? 'text-gray-400' : 'text-gray-500'}`} aria-hidden="true"></i>
                             </button>
 
                             {notificationSettingsOpen && (
-                                <div ref={notificationPanelRef} className="mt-2 border-t border-gray-200 pt-2">
+                                <div ref={notificationPanelRef} className={`mt-2 border-t pt-2 ${isDarkAppearance ? 'border-gray-700' : 'border-gray-200'}`}>
                                     {error && (
                                         <p role="alert" className="mb-2 rounded bg-red-50 px-2 py-1.5 text-xs text-red-700">
                                             {error}
@@ -231,8 +231,8 @@ const SettingsMenu = ({
                                             <div className="space-y-1">
                                                 {NOTIFICATION_TYPES.map(({ id, labelKey }) => (
                                                     <div key={id} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 rounded-md px-1 py-2">
-                                                        <span className="min-w-0 text-xs font-semibold text-gray-800">{t(labelKey)}</span>
-                                                        <span className="text-xs text-gray-600">{t('settings.email')}</span>
+                                                        <span className={`min-w-0 text-xs font-semibold ${isDarkAppearance ? 'text-gray-100' : 'text-gray-800'}`}>{t(labelKey)}</span>
+                                                        <span className={`text-xs ${isDarkAppearance ? 'text-gray-300' : 'text-gray-600'}`}>{t('settings.email')}</span>
                                                         <input
                                                             type="checkbox"
                                                             checked={preferences[id]?.email ?? true}

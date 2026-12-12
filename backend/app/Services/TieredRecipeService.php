@@ -67,8 +67,7 @@ class TieredRecipeService
             $step = (float) ($row['step'] ?? ($category === 'fixed' ? 1 : 0));
             $minimum = isset($row['minimum_quantity']) ? (float) $row['minimum_quantity'] : null;
             $maximum = isset($row['maximum_quantity']) ? (float) $row['maximum_quantity'] : null;
-            if (!$preserveStoredPricing && $ingredient->hasStockSettings()) {
-                $category = $ingredient->quantity_category;
+            if ($ingredient->hasStockSettings()) {
                 $unit = $ingredient->quantity_unit ?: '';
                 $cost = (float) $ingredient->cost_per_unit;
                 $step = (float) ($ingredient->quantity_step ?? 1);
@@ -253,8 +252,7 @@ class TieredRecipeService
                 $settings = $normalized[$id];
                 $ingredient = $catalog->get($id);
                 if (!$ingredient || (
-                    $ingredient->quantity_category !== $settings['category']
-                    || $ingredient->quantity_unit !== $settings['quantity_unit']
+                    $ingredient->quantity_unit !== $settings['quantity_unit']
                     || ($settings['is_variable'] && (
                         (float) $ingredient->cost_per_unit !== $settings['cost_per_unit']
                         || (float) ($ingredient->quantity_step ?? 1) !== $settings['step']))

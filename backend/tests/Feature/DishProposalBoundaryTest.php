@@ -149,6 +149,14 @@ class DishProposalBoundaryTest extends TestCase
             $this->assertDatabaseCount($table, 0);
         }
         $this->assertDatabaseCount('user_notifications', 2);
+        foreach (DB::table('user_notifications')->get() as $notification) {
+            $this->assertDoesNotMatchRegularExpression('/thưởng|reward|prize|bonus|points|3[.,]?000/iu', $notification->title.' '.$notification->message);
+        }
+        foreach (['vi', 'en'] as $language) {
+            Sanctum::actingAs($winner);
+            $response = $this->getJson('/api/notifications', ['Accept-Language' => $language])->assertOk();
+            $this->assertDoesNotMatchRegularExpression('/thưởng|reward|prize|bonus|points|3[.,]?000/iu', $response->json('data.0.title').' '.$response->json('data.0.message'));
+        }
         foreach ([$winner, $observer] as $recipient) {
             Sanctum::actingAs($recipient);
             $this->getJson('/api/notifications', ['Accept-Language' => 'vi'])->assertOk()->assertJsonCount(1, 'data')
@@ -277,7 +285,7 @@ class DishProposalBoundaryTest extends TestCase
         }
     }
 
-    public function test_proposal_submit_checks_language_spelling_meaning_and_the_uploaded_photo(): void
+    public function test_proposal_analysis_checks_language_spelling_meaning_and_the_uploaded_photo(): void
     {
         $this->at('2026-11-08 12:00:00');
         Sanctum::actingAs($this->customer('proposal-validation', '0903000001'));
@@ -291,7 +299,7 @@ class DishProposalBoundaryTest extends TestCase
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1e8AAAAASUVORK5CYII='
         ));
         $submit = fn ($name, $language = 'vi', $siteLanguage = 'vi') => $this->postJson(
-            "/api/dish-proposals?dish_id={$dishId}",
+            "/api/dish-proposals/analyze?dish_id={$dishId}",
             ['dish_name' => $name, 'language' => $language, 'image' => $upload(), 'type_id' => $this->typeId,
                 'ingredients' => 'Thịt gà, Gừng', 'recipe_instructions' => 'Kho gà với gừng.'],
             ['Accept-Language' => $siteLanguage]
@@ -312,8 +320,6 @@ class DishProposalBoundaryTest extends TestCase
         Http::fake(['https://generativelanguage.googleapis.com/*' => $sequence]);
 
         $submit('Ginger chicken', 'en', 'vi')->assertUnprocessable()->assertJsonPath('code', 'proposal_language_mismatch');
-        $submit('Steamed rice cakes', 'en', 'en')->assertConflict()->assertJsonPath('code', 'proposal_duplicate_sold');
-        $submit('Bún mọc')->assertConflict()->assertJsonPath('code', 'proposal_duplicate_proposed');
         foreach ($cases as [$name, , $code]) {
             $submit($name)->assertUnprocessable()->assertJsonPath('code', $code);
         }
@@ -486,7 +492,7 @@ class DishProposalBoundaryTest extends TestCase
             ]),
         ]]]]]])]);
 
-        $this->postJson("/api/dish-proposals?dish_id={$dishId}", [
+        $this->postJson("/api/dish-proposals/analyze?dish_id={$dishId}", [
             'dish_name' => $injectedName, 'language' => 'vi', 'image' => UploadedFile::fake()->createWithContent('proposal.png', $png),
             'type_id' => $this->typeId, 'ingredients' => 'Thịt gà, Gừng', 'recipe_instructions' => 'Kho gà với gừng.',
         ], ['Accept-Language' => 'vi'])->assertUnprocessable()->assertJsonPath('code', 'dish_name_invalid');
@@ -502,6 +508,35 @@ class DishProposalBoundaryTest extends TestCase
         $this->assertDatabaseCount('dish_proposals', 0);
     }
 
+    public function test_proposal_submit_rejects_duplicates_after_server_side_draft_confirmation(): void
+    {
+        $this->at('2026-11-08 12:00:00');
+        $customer = $this->customer('duplicate-proposal', '0903000098');
+        Sanctum::actingAs($customer);
+        DB::table('dishes')->insert(['dish_name' => 'Bánh bèo', 'dish_name_en' => 'Steamed rice cakes',
+            'type_id' => $this->typeId, 'is_active' => true, 'price' => 30000, 'image_url' => 'missing.png']);
+        $this->proposal('2026-11', $this->customer('existing-proposal', '0903000097'), 'Bún mọc');
+        Http::preventStrayRequests();
+        foreach (['Bánh bèo' => 'proposal_duplicate_sold', 'Bún mọc' => 'proposal_duplicate_proposed'] as $name => $code) {
+            $image = UploadedFile::fake()->createWithContent('proposal.png', base64_decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1e8AAAAASUVORK5CYII='));
+            $draft = (string) \Illuminate\Support\Str::uuid();
+            $confirmation = (string) \Illuminate\Support\Str::uuid();
+            \Illuminate\Support\Facades\Cache::put('dish-proposal-draft:'.$customer->user_id.':'.$draft, [
+                'cycle' => '2026-11', 'dish_name' => $name, 'language' => 'vi',
+                'image_hash' => hash_file('sha256', $image->getRealPath()), 'confirmation_token' => $confirmation,
+                'ingredients' => [['name' => 'Nguyên liệu thử riêng']],
+            ], now()->addMinutes(30));
+            $this->postJson('/api/dish-proposals', ['dish_name' => $name, 'type_id' => $this->typeId,
+                'language' => 'vi', 'draft_token' => $draft, 'confirmation_token' => $confirmation,
+                'image' => $image, 'recipe_instructions' => 'Hấp chín rồi trình bày.'], ['Accept-Language' => 'vi'])
+                ->assertConflict()->assertJsonPath('code', $code);
+        }
+        $this->assertDatabaseCount('dish_proposals', 1);
+        $this->assertDatabaseMissing('dish_proposals', ['user_id' => $customer->user_id]);
+        Http::assertNothingSent();
+    }
+
     public function test_demo_votes_seed_one_ticket_and_vote_per_voter_per_elapsed_day(): void
     {
         $this->at('2026-11-01 08:00:00');
@@ -511,7 +546,7 @@ class DishProposalBoundaryTest extends TestCase
         DB::table('dish_proposal_cycles')->insert(['cycle_key' => '2026-11', 'status' => 'open']);
         for ($index = 1; $index <= 104; $index++) {
             $owner = $this->customer("demo-proposer-{$index}", sprintf('098%07d', $index));
-            $id = $this->proposal('2026-11', $owner, "Demo proposal {$index}");
+            $id = $this->proposal('2026-11', $owner, $index === 1 ? 'Bánh đúc nóng thịt băm' : "Demo proposal {$index}");
             DB::table('dish_proposals')->where('id', $id)->update(['image_url' => "dish-proposals/seed-2026-11-{$index}.png"]);
         }
 

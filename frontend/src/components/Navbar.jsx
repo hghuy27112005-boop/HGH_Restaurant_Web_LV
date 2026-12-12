@@ -14,7 +14,6 @@ const Navbar = ({ isDarkMode, onToggleTheme }) => {
     // Trang chủ, đăng nhập và quên mật khẩu có ảnh nền tối phủ kín: navbar trong suốt, chữ trắng (chỉ riêng các trang này)
     const isHome = pathname === '/';
     const isDarkPage = isHome || pathname === '/login' || pathname === '/forgot-password';
-    const canToggleTheme = !isHome && pathname !== '/login' && pathname !== '/forgot-password';
 
     // Ở trang chủ: khi cuộn xuống thì navbar có nền tối mờ để chữ còn đọc được trên nội dung phía sau
     useEffect(() => {
@@ -104,8 +103,8 @@ const Navbar = ({ isDarkMode, onToggleTheme }) => {
                     )}
                     <SettingsMenu
                         isDarkMode={isDarkMode}
-                        isDarkAppearance={darkHeader}
-                        showThemeToggle={canToggleTheme}
+                        isDarkAppearance={isDarkMode}
+                        showThemeToggle
                         onToggleTheme={onToggleTheme}
                         isAuthenticated={isAuthenticated}
                     />

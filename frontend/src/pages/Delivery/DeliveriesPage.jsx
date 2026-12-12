@@ -15,36 +15,24 @@ const MAX_ITEM_QUANTITY = 50; // giới hạn số lượng mỗi dòng trong gi
 
 // Trạng thái đơn ship (khớp workflow delivery_status ở backend)
 const DELIVERY_STATUS_INFO = {
-    waiting_payment: { get label() { return i18n.t("⏳ Chờ thanh toán", { ns: 'legacy', keySeparator: false }); }, variant: 'warning' },
-    awaiting_review: { get label() { return i18n.t("Chờ nhà hàng xác nhận", { ns: 'legacy', keySeparator: false }); }, variant: 'warning' },
-    scheduled: { get label() { return i18n.t("📅 Đã lên lịch", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
-    preparing: { get label() { return i18n.t("🍳 Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
-    ready_for_pickup: { get label() { return i18n.t("Món sẵn sàng chờ giao", { ns: 'legacy', keySeparator: false }); }, variant: 'warning' },
-    shipping: { get label() { return i18n.t("🚗 Đang giao hàng", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
-    awaiting_receipt_otp: { get label() { return i18n.t('orders.status.delivery.awaiting_receipt_otp'); }, variant: 'warning' },
+    waiting_payment: { get label() { return i18n.t('orders.status.delivery.waiting_payment'); }, variant: 'warning' },
+    waiting_approval: { get label() { return i18n.t('orders.status.delivery.waiting_approval'); }, variant: 'warning' },
+    scheduled: { get label() { return i18n.t('orders.status.delivery.scheduled'); }, variant: 'info' },
+    preparing: { get label() { return i18n.t('orders.status.delivery.preparing'); }, variant: 'info' },
+    prepared: { get label() { return i18n.t('orders.status.delivery.prepared'); }, variant: 'success' },
+    shipping: { get label() { return i18n.t('orders.status.delivery.shipping'); }, variant: 'info' },
     awaiting_customer: { get label() { return i18n.t('orders.status.delivery.awaiting_customer'); }, variant: 'warning' },
-    delivery_exception: { get label() { return i18n.t("Cần xác minh giao hàng", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
-    completed: { get label() { return i18n.t("✓ Đã giao hàng", { ns: 'legacy', keySeparator: false }); }, variant: 'success' },
-    failed: { get label() { return i18n.t("Giao thất bại", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
-    cancelled: { get label() { return i18n.t("✕ Đã hủy", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
+    completed: { get label() { return i18n.t('orders.status.delivery.completed'); }, variant: 'success' },
+    rejected: { get label() { return i18n.t('orders.status.delivery.rejected'); }, variant: 'danger' },
+    cancelled: { get label() { return i18n.t('orders.status.delivery.cancelled'); }, variant: 'danger' },
+    cancellation_pending: { get label() { return i18n.t('orders.status.delivery.cancellation_pending'); }, variant: 'warning' },
 };
 
 const DELIVERY_STATUS_FILTERS = [
-    { id: 'all', get label() { return i18n.t("Tất cả", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'awaiting_review', get label() { return i18n.t("Chờ nhà hàng xác nhận", { ns: 'legacy', keySeparator: false }); } },
-    // Không có nút "Chờ thanh toán": đơn chưa thanh toán chưa có Bill nên không hiện ở danh sách của khách.
-    { id: 'scheduled', get label() { return i18n.t("Nhà hàng đã nhận đơn", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'preparing', get label() { return i18n.t("Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'ready_for_pickup', get label() { return i18n.t("Món sẵn sàng chờ giao", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'shipping', get label() { return i18n.t("Đang giao hàng", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'awaiting_receipt_otp', get label() { return i18n.t('orders.status.delivery.awaiting_receipt_otp'); } },
-    { id: 'awaiting_customer', get label() { return i18n.t('orders.status.delivery.awaiting_customer'); } },
-    { id: 'delivery_exception', get label() { return i18n.t("Cần xác minh giao hàng", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'completed', get label() { return i18n.t("Đã giao hàng", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'failed', get label() { return i18n.t("Giao thất bại", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'cancelled', get label() { return i18n.t("Đã hủy", { ns: 'legacy', keySeparator: false }); } },
+    { id: 'all', get label() { return i18n.t('Tất cả', { ns: 'legacy', keySeparator: false }); } },
+    ...['waiting_approval', 'scheduled', 'preparing', 'prepared', 'shipping', 'awaiting_customer', 'completed', 'rejected', 'cancelled', 'cancellation_pending']
+        .map(id => ({ id, get label() { return i18n.t(`orders.status.delivery.${id}`); } })),
 ];
-
 const getTodayDateKey = () => {
     const today = new Date();
     return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
@@ -624,22 +612,20 @@ const DeliveriesPage = () => {
         }
     };
 
-    // Đơn ship còn sửa được khi: đã thanh toán, đang "Đã lên lịch" và CHƯA tới giờ bắt đầu nấu (cooking_at).
+    // Đơn ship còn sửa/hủy khi đã thanh toán và bếp chưa thực sự bắt đầu chuẩn bị.
     // Đây chỉ để ẩn/hiện nút; backend mới là nơi kiểm tra chính thức.
     const canEditDelivery = (bill) => {
         const d = bill.delivery;
-        return ['scheduled','awaiting_review'].includes(d?.delivery_status)
+        return ['waiting_approval', 'scheduled'].includes(d?.delivery_status)
             && d?.D_payment_status === 'paid'
-            && Boolean(d?.cooking_at)
-            && new Date(d.cooking_at).getTime() > Date.now();
+            && !d?.preparation_started_at;
     };
 
     const canCancelDelivery = (bill) => {
         const d = bill.delivery;
         if (d?.D_payment_status === 'refund_pending') return false;
-        if (!['scheduled', 'awaiting_review'].includes(d?.delivery_status) || d?.D_payment_status !== 'paid') return false;
-        const cutoff = d.preparation_estimated_at || d.cooking_at;
-        return Boolean(cutoff) && new Date(cutoff).getTime() > Date.now();
+        if (!['waiting_approval', 'scheduled'].includes(d?.delivery_status) || d?.D_payment_status !== 'paid' || d?.preparation_started_at) return false;
+        return !d.preparation_started_at;
     };
 
     // Bấm "Chỉnh sửa thông tin": lấy số lượt sửa mới nhất từ server (không dùng bản cache ở AuthContext).
@@ -721,7 +707,7 @@ const DeliveriesPage = () => {
 
     const getFilteredDeliveries = () => {
         if (filter === 'all') return deliveries;
-        return deliveries.filter(d => (d.delivery?.delivery_status || (d.booking_table ? 'awaiting_review' : null)) === filter);
+        return deliveries.filter(d => (d.delivery?.delivery_status || (d.booking_table ? 'waiting_approval' : null)) === filter);
     };
 
     const getLocalDate = (value) => {
@@ -1395,7 +1381,7 @@ const DeliveriesPage = () => {
                                         </div>
                                     )}
 
-                                    {(bill.delivery?.delivery_status === 'waiting_payment' || bill.delivery?.delivery_status === 'scheduled' || bill.delivery?.delivery_status === 'awaiting_review' || bill.delivery?.D_payment_status === 'refund_pending') && (
+                                    {(bill.delivery?.delivery_status === 'waiting_payment' || bill.delivery?.delivery_status === 'scheduled' || bill.delivery?.delivery_status === 'waiting_approval' || bill.delivery?.D_payment_status === 'refund_pending') && (
                                         <div className="flex gap-2 flex-shrink-0">
                                             {canEditDelivery(bill) && (
                                                 <button

@@ -1,0 +1,23 @@
+.gross-profit-waterfall-tooltip {
+    min-width: 220px;
+    border-color: #d1d5db;
+    background: #fff;
+    color: #111827;
+}
+
+.gross-profit-waterfall-select {
+    color-scheme: light;
+}
+
+html[data-theme='dark'] .gross-profit-waterfall-tooltip {
+    border-color: #525866;
+    background: #1f2229;
+    color: #f3f4f6;
+}
+
+html[data-theme='dark'] .gross-profit-waterfall-select {
+    border-color: #525866;
+    background: #292d35;
+    color: #f3f4f6;
+    color-scheme: dark;
+}

@@ -475,13 +475,9 @@ class VnpayController extends Controller
                 return true;
             }
 
-            $stockPlan = \App\Models\Stock::planOrder($order);
-            try {
-                \App\Models\Stock::reserveForOrder($order, $stockPlan['date'], (int) ($order->user_id ?? 0));
-            } catch (\Illuminate\Validation\ValidationException $e) {
-                Log::critical('VNPay charge cannot be fulfilled because the recipe cannot be reserved.', ['order_id' => $order->order_id, 'errors' => $e->errors()]);
-                $this->markRefundPending($order, $bill, 'The recipe cannot be reserved from approved inventory.');
-                return true;
+            // Payment records a request awaiting approval. Only Admin acceptance reserves ingredients.
+            if ($shortage = \App\Models\Stock::checkOrder($order)) {
+                throw new \App\Exceptions\StockUnavailableException($shortage['out_of_stock']);
             }
             if ($order->order_type === 'delivery' && $order->delivery) {
                 $order->delivery->setRelation('order', $order);
@@ -495,7 +491,7 @@ class VnpayController extends Controller
             if ($order->order_type === 'booking_table') {
                 \App\Models\BookingTable::where('order_id', $order->order_id)->update([
                     'B_payment_status' => 'paid',
-                    'booking_status'   => 'awaiting_review',
+                    'booking_status'   => 'Waiting_approval',
                     'preparation_estimated_at' => $order->items()->exists()
                         ? $order->booking?->startsAt()->subMinutes(\App\Models\Delivery::preparationMinutesForOrder($order))
                         : null,
@@ -552,7 +548,7 @@ class VnpayController extends Controller
     {
         if ($order->order_type === 'booking_table') {
             \App\Models\BookingTable::where('order_id', $order->order_id)->update([
-                'booking_status' => 'rejected',
+                'booking_status' => 'Rejected',
                 'B_payment_status' => 'refund_pending',
             ]);
         } else {
@@ -770,7 +766,7 @@ class VnpayController extends Controller
                 $order->delivery,
                 'D_payment_status',
                 'delivery_status',
-                'awaiting_review',
+                'waiting_approval',
             ];
         }
 
@@ -778,7 +774,7 @@ class VnpayController extends Controller
             $order->booking,
             'B_payment_status',
             'booking_status',
-            'awaiting_review',
+            'waiting_approval',
         ];
     }
 }

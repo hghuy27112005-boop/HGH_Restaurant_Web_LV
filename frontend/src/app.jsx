@@ -38,6 +38,8 @@ import AdminDashboardPage from './pages/Admin/AdminDashboardPage';
 import AdminMenuManagement from './pages/Admin/AdminMenuManagement';
 import AdminSaleOffPage from './pages/Admin/AdminSaleOffPage';
 import AdminOrdersLayout from './pages/Admin/Orders/AdminOrdersLayout';
+import AdminStaffInteractionPage from './pages/Admin/AdminStaffInteractionPage';
+import KitchenPortalPage from './pages/Kitchen/KitchenPortalPage';
 
 
 (function handleGoogleAuthRedirect() {
@@ -94,10 +96,12 @@ function App() {
                 <Route path="bookings" element={<LocaleAwarePage><BookingsPage /></LocaleAwarePage>} />
                 <Route path="deliveries" element={<LocaleAwarePage><DeliveriesPage /></LocaleAwarePage>} />
               </Route>
-              <Route path="/courier/deliveries" element={<ProtectedRoute><LocaleAwarePage><CourierDeliveriesPage /></LocaleAwarePage></ProtectedRoute>} />
+                <Route path="/courier/deliveries" element={<ProtectedRoute requireCourier><LocaleAwarePage><CourierDeliveriesPage /></LocaleAwarePage></ProtectedRoute>} />
+              <Route path="/kitchen" element={<ProtectedRoute requireKitchen={true}><LocaleAwarePage><KitchenPortalPage /></LocaleAwarePage></ProtectedRoute>} />
 
               {/* Admin Routes */}
               <Route path="/admin/restaurant" element={<ProtectedRoute requireAdmin={true}><LocaleAwarePage><AdminRestaurantPage /></LocaleAwarePage></ProtectedRoute>} />
+              <Route path="/admin/staff-interaction" element={<ProtectedRoute requireAdmin={true}><LocaleAwarePage><AdminStaffInteractionPage /></LocaleAwarePage></ProtectedRoute>} />
               <Route path="/admin/dashboard" element={<ProtectedRoute requireAdmin={true}><LocaleAwarePage><AdminDashboardPage /></LocaleAwarePage></ProtectedRoute>} />
               <Route path="/admin/users" element={<ProtectedRoute requireAdmin={true}><LocaleAwarePage><AdminUsersPage /></LocaleAwarePage></ProtectedRoute>} />
               <Route path="/admin/stocks" element={<ProtectedRoute requireAdmin={true}><LocaleAwarePage><AdminStockPage /></LocaleAwarePage></ProtectedRoute>} />

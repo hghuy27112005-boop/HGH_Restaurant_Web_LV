@@ -268,7 +268,7 @@ class DeliveryController extends Controller
                 DB::rollBack();
                 return response()->json(['message' => 'Bếp đã bắt đầu chuẩn bị, không thể sửa đơn.'], 409);
             }
-            if (!$lockedTransfer) {
+            if (!$lockedTransfer && $locked->delivery_status !== 'waiting_approval') {
                 \App\Models\Stock::releaseReservationForOrder($lockedOrder, 'delivery_schedule_changed', (int) $user->user_id);
             }
 
@@ -293,7 +293,7 @@ class DeliveryController extends Controller
             }
             $locked->save();
 
-            if (!$lockedTransfer) {
+            if (!$lockedTransfer && $locked->delivery_status !== 'waiting_approval') {
                 try {
                     $stockPlan = \App\Models\Stock::planOrder($lockedOrder);
                     \App\Models\Stock::reserveForOrder($lockedOrder, $stockPlan['date'], (int) $user->user_id);
@@ -324,7 +324,7 @@ class DeliveryController extends Controller
     /** Lý do đơn ship không còn sửa được (null = còn sửa được). */
     private function modifyWindowError(Delivery $delivery): ?string
     {
-        if ($delivery->D_payment_status !== 'paid' || !in_array($delivery->delivery_status, ['awaiting_review', 'scheduled'], true)) {
+        if ($delivery->D_payment_status !== 'paid' || !in_array($delivery->delivery_status, ['waiting_approval', 'scheduled'], true)) {
             return 'Đơn hàng đang được chuẩn bị hoặc đã kết thúc, không thể chỉnh sửa.';
         }
 

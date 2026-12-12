@@ -2,32 +2,36 @@
 
 namespace Tests\Feature;
 
-use App\Models\BookingTable;
-use App\Models\BookingDeliveryTransfer;
 use App\Models\Bill;
+use App\Models\BookingDeliveryTransfer;
+use App\Models\BookingTable;
+use App\Models\Delivery;
 use App\Models\Dish;
 use App\Models\DishType;
-use App\Models\Delivery;
 use App\Models\Ingredient;
 use App\Models\IngredientReservation;
 use App\Models\IngredientStock;
 use App\Models\IngredientStockTransaction;
+use App\Models\KitchenOrderRun;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\RefundRequest;
 use App\Models\RestaurantTable;
+use App\Models\Stock;
+use App\Models\StockDocument;
 use App\Models\TableType;
 use App\Models\User;
 use App\Models\UserOrderTaskPermission;
+use App\Services\DeliveryDistanceService;
+use App\Services\InventoryLedgerService;
+use App\Services\VnpayRefundService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
-use App\Models\UserNotificationPreference;
-use Carbon\Carbon;
 use Laravel\Sanctum\Sanctum;
-use App\Services\InventoryLedgerService;
 use Tests\TestCase;
 
 class OrderWorkflowTest extends TestCase
@@ -69,14 +73,14 @@ class OrderWorkflowTest extends TestCase
         $this->assertSame('2026-12-05 08:15', Delivery::earliestArrivalAt(Carbon::parse('2026-12-04 21:30'), 45, 30)->format('Y-m-d H:i'));
     }
 
-    public function test_delivery_schedule_keeps_estimates_separate_and_never_backdates_late_payment(): void
+    public function test_unscheduled_delivery_keeps_estimates_empty_and_appointment_keeps_its_schedule(): void
     {
         $latePayment = Carbon::parse('2026-12-04 08:37:12');
         $schedule = Delivery::previewSchedule(25, null, $latePayment, 30);
 
-        $this->assertSame('2026-12-04T08:38:00+07:00', $schedule['cooking_at']);
-        $this->assertSame('2026-12-04T09:08:00+07:00', $schedule['ship_at']);
-        $this->assertSame('2026-12-04T09:33:00+07:00', $schedule['estimated_completion_at']);
+        $this->assertNull($schedule['cooking_at']);
+        $this->assertNull($schedule['ship_at']);
+        $this->assertNull($schedule['estimated_completion_at']);
         $this->assertSame('2026-12-04T09:33:00+07:00', $schedule['earliest_arrival_at']);
         $this->assertStringContainsString('Estimated times only', $schedule['estimated_notice']);
 
@@ -104,32 +108,32 @@ class OrderWorkflowTest extends TestCase
         $booking = BookingTable::create([
             'booking_id' => 'AUTO-NOSHOW-B', 'order_id' => $bookingOrder->order_id,
             'table_number' => 1, 'booking_date' => today()->subDay()->toDateString(), 'start_time' => '12:00:00', 'end_time' => '13:00:00',
-            'B_payment_status' => 'paid', 'booking_status' => 'confirmed', 'preparation_estimated_at' => now()->subHours(2),
+            'B_payment_status' => 'paid', 'booking_status' => 'scheduled', 'preparation_estimated_at' => now()->subHours(2),
         ]);
         $lateBookingOrder = Order::create(['order_id' => 'AUTO-LATE-BOOKING-1', 'user_id' => $bookingOrder->user_id, 'order_type' => 'booking_table', 'subtotal_price' => 0]);
         $lateBooking = BookingTable::create([
             'booking_id' => 'AUTO-LATE-BOOKING-B', 'order_id' => $lateBookingOrder->order_id,
             'table_number' => 8, 'booking_date' => today()->subDay()->toDateString(), 'start_time' => '12:00:00', 'end_time' => '13:00:00',
-            'B_payment_status' => 'paid', 'booking_status' => 'confirmed',
+            'B_payment_status' => 'paid', 'booking_status' => 'scheduled',
         ]);
         $reportedOnlyOrder = Order::create(['order_id' => 'AUTO-REPORTED-ONLY', 'user_id' => $bookingOrder->user_id, 'order_type' => 'booking_table', 'subtotal_price' => 0]);
         $reportedOnly = BookingTable::create([
             'booking_id' => 'AUTO-REP-B', 'order_id' => $reportedOnlyOrder->order_id,
             'table_number' => 12, 'booking_date' => today()->subDay()->toDateString(), 'start_time' => '12:00:00', 'end_time' => '13:00:00',
-            'B_payment_status' => 'paid', 'booking_status' => 'confirmed', 'customer_arrival_reported_at' => now()->subDay(),
+            'B_payment_status' => 'paid', 'booking_status' => 'scheduled', 'customer_arrival_reported_at' => now()->subDay(),
         ]);
         $staffArrivalOnlyOrder = Order::create(['order_id' => 'AUTO-STAFF-ONLY', 'user_id' => $bookingOrder->user_id, 'order_type' => 'booking_table', 'subtotal_price' => 0]);
         $staffArrivalOnly = BookingTable::create([
             'booking_id' => 'AUTO-STF-B', 'order_id' => $staffArrivalOnlyOrder->order_id,
             'table_number' => 13, 'booking_date' => today()->subDay()->toDateString(), 'start_time' => '12:00:00', 'end_time' => '13:00:00',
-            'B_payment_status' => 'paid', 'booking_status' => 'confirmed', 'guest_arrived_at' => now()->subDay(),
+            'B_payment_status' => 'paid', 'booking_status' => 'scheduled', 'guest_arrived_at' => now()->subDay(),
         ]);
         [$prepDueOrder] = $this->orderWithReservedIngredient('AUTO-PREP-DUE', 'booking_table');
         $prepStart = now()->addHour();
         BookingTable::create([
             'booking_id' => 'AUTO-PREP-B', 'order_id' => $prepDueOrder->order_id,
             'table_number' => 14, 'booking_date' => today()->toDateString(), 'start_time' => $prepStart->format('H:i:s'), 'end_time' => $prepStart->copy()->addMinutes(90)->format('H:i:s'),
-            'B_payment_status' => 'paid', 'booking_status' => 'confirmed', 'preparation_estimated_at' => now()->subMinute(),
+            'B_payment_status' => 'paid', 'booking_status' => 'scheduled', 'preparation_estimated_at' => now()->subMinute(),
         ]);
         [$deliveryOrder] = $this->orderWithReservedIngredient('AUTO-DELIVERY-1');
         $delivery = Delivery::create([
@@ -148,7 +152,7 @@ class OrderWorkflowTest extends TestCase
             'table_number' => 9, 'booking_date' => today()->subDay()->toDateString(), 'start_time' => '12:00:00', 'end_time' => '13:00:00',
             'B_payment_status' => 'paid', 'booking_status' => 'preparing', 'preparation_started_at' => now()->subHours(3),
         ]);
-        \App\Models\Stock::consumeReservationForOrder($cookedBookingOrder);
+        Stock::consumeReservationForOrder($cookedBookingOrder);
         User::create(['username' => 'automatic-reminder-admin', 'email' => 'automatic-reminder-admin@example.test', 'role' => 'admin']);
 
         Artisan::call('notifications:process-automatic');
@@ -208,59 +212,78 @@ class OrderWorkflowTest extends TestCase
         $this->assertDatabaseCount('bills', 0);
     }
 
-    public function test_booking_physical_states_require_kitchen_and_guest_steps_in_order_and_at_their_time(): void
+    public function test_booking_kitchen_acceptance_consumes_stock_and_prepared_state_waits_for_kitchen_completion(): void
     {
         Carbon::setTestNow('2026-12-04 06:50:00');
-        [$order] = $this->orderWithReservedIngredient('BOOKING-0412261068', 'booking_table');
+        [$order] = $this->orderWithReservedIngredient('BOOKING-0412261068', 'booking_table', reserve: false);
+        $this->assertFalse(IngredientReservation::where('order_id', $order->order_id)->exists());
+        Bill::create(['bill_id' => '0412261068', 'order_id' => $order->order_id, 'user_id' => $order->user_id, 'total_price' => 1000, 'payment_method' => 'vnpay', 'payment_confirmed_at' => now()]);
         $admin = User::create(['username' => 'booking-sequence-admin', 'email' => 'booking-sequence-admin@example.test', 'role' => 'admin']);
+        $kitchen = User::create(['username' => 'booking-sequence-kitchen', 'email' => 'booking-sequence-kitchen@example.test', 'role' => 'kitchen']);
         $booking = BookingTable::create([
             'booking_id' => 'BOOKING-0412261068-B', 'order_id' => $order->order_id,
             'table_number' => 1, 'booking_date' => '2026-12-04', 'start_time' => '08:00:00', 'end_time' => '09:00:00',
-            'B_payment_status' => 'paid', 'booking_status' => 'awaiting_review',
+            'B_payment_status' => 'paid', 'booking_status' => 'waiting_approval',
             'preparation_estimated_at' => Carbon::parse('2026-12-04 07:00:00'),
         ]);
-        Sanctum::actingAs($admin);
         $url = "/api/admin/bookings/{$order->order_id}/workflow";
-
+        Sanctum::actingAs($admin);
         $this->postJson($url, ['action' => 'accept'])->assertOk();
-        $this->assertSame('confirmed', $booking->fresh()->booking_status);
-        $this->withHeaders(['Accept-Language' => 'vi'])->postJson($url, ['action' => 'served'])->assertUnprocessable();
-        $this->withHeaders(['Accept-Language' => 'en'])->postJson($url, ['action' => 'table_ready'])->assertUnprocessable();
-        $this->postJson($url, ['action' => 'guest_arrived'])->assertStatus(409);
-        $this->postJson($url, ['action' => 'guest_left'])->assertStatus(409);
-        $this->postJson($url, ['action' => 'ready'])->assertStatus(409);
+        $this->assertSame('scheduled', $booking->fresh()->booking_status);
+        $this->assertDatabaseHas('booking_tables', ['booking_id' => $booking->booking_id, 'booking_status' => 'Scheduled']);
+        $this->postJson($url, ['action' => 'prep_start'])->assertStatus(422);
         $this->assertNull($order->fresh()->stock_deducted_at);
         $this->assertSame('active', IngredientReservation::where('order_id', $order->order_id)->value('status'));
 
-        // A separate preparation-plan confirmation is no longer a prerequisite.
-        $this->postJson($url, ['action' => 'prep_start'])->assertStatus(422); // Before ETA and before opening.
-        $this->assertNull($order->fresh()->stock_deducted_at);
-
         Carbon::setTestNow('2026-12-04 07:00:00');
-        $this->postJson($url, ['action' => 'prep_start'])->assertOk(); // Exactly at prep ETA/opening.
-        $this->postJson($url, ['action' => 'prep_start'])->assertStatus(409);
+        $this->getJson('/api/admin/kitchen-orders')->assertOk()->assertJsonCount(1, 'data');
+        $this->postJson('/api/admin/kitchen-orders/dispatch')->assertOk()->assertJsonCount(1, 'order_ids');
+        Sanctum::actingAs($kitchen);
+        $this->getJson('/api/kitchen/orders')->assertOk()->assertJsonCount(1, 'waiting');
+        $this->postJson('/api/kitchen/orders/accept-all')->assertOk()->assertJsonCount(1, 'accepted_order_ids');
+        $this->assertNotNull($order->fresh()->stock_deducted_at);
+        $this->assertSame('consumed', IngredientReservation::where('order_id', $order->order_id)->value('status'));
         $this->assertSame(1, IngredientStockTransaction::where('order_id', $order->order_id)->where('transaction_type', 'consumption')->count());
+        $tableType = TableType::create(['table_type_name' => 'Cooking edit guard', 'capacity' => 4]);
+        RestaurantTable::create(['table_number' => 1, 'table_type_id' => $tableType->table_type_id, 'is_active' => true]);
+        Sanctum::actingAs($order->user);
+        $this->postJson('/api/booking-tables/modify', [
+            'order_id' => $order->order_id, 'tables' => [1], 'start_date' => '2026-12-04', 'start_time' => '08:30', 'end_time' => '09:30',
+        ])->assertStatus(400);
+        $this->postJson('/api/orders/'.$order->order_id.'/refund-request', [
+            'request_reason' => 'Plans changed', 'bank_account_number' => '1234567890', 'bank_name' => 'Test Bank', 'account_holder_name' => 'Test Customer',
+        ])->assertUnprocessable();
+
+        Sanctum::actingAs($admin);
+        $this->postJson($url, ['action' => 'prep_start'])->assertOk();
+        $this->assertSame('preparing', $booking->fresh()->booking_status);
+        $this->assertDatabaseHas('booking_tables', ['booking_id' => $booking->booking_id, 'booking_status' => 'Preparing']);
+        $this->postJson($url, ['action' => 'ready'])->assertStatus(409);
+        $item = $order->items()->firstOrFail();
+        Sanctum::actingAs($kitchen);
+        $this->postJson("/api/kitchen/orders/{$order->order_id}/items/{$item->order_item_id}/prepared")->assertOk();
+        $this->postJson("/api/kitchen/orders/{$order->order_id}/complete")->assertOk();
+        Sanctum::actingAs($admin);
         $this->postJson($url, ['action' => 'ready'])->assertOk();
+        $this->assertSame('prepared', $booking->fresh()->booking_status);
+        $this->assertDatabaseHas('booking_tables', ['booking_id' => $booking->booking_id, 'booking_status' => 'Prepared']);
+
+        Carbon::setTestNow('2026-12-04 08:00:00');
         Sanctum::actingAs($order->user);
         $this->postJson("/api/booking-tables/{$order->order_id}/presence", ['action' => 'arrived'])->assertOk();
         Sanctum::actingAs($admin);
-        $this->postJson($url, ['action' => 'guest_arrived'])->assertStatus(422); // Ready, but before booking start.
-        $this->assertSame('preparing', $booking->fresh()->booking_status);
-
-        Carbon::setTestNow('2026-12-04 08:00:00');
-        $customer = $order->user;
-        Sanctum::actingAs($customer);
-        $this->postJson("/api/booking-tables/{$order->order_id}/presence", ['action' => 'arrived'])->assertOk();
-        Sanctum::actingAs($admin);
         $this->postJson($url, ['action' => 'guest_arrived'])->assertOk();
-        $this->assertSame('served', $booking->fresh()->booking_status);
-        Sanctum::actingAs($customer);
+        $this->assertSame('dining', $booking->fresh()->booking_status);
+        $this->assertDatabaseHas('booking_tables', ['booking_id' => $booking->booking_id, 'booking_status' => 'Dining']);
+        Sanctum::actingAs($order->user);
         $this->postJson("/api/booking-tables/{$order->order_id}/presence", ['action' => 'wants_to_leave'])->assertOk();
         Sanctum::actingAs($admin);
         $this->postJson($url, ['action' => 'guest_left'])->assertOk();
         $this->assertSame('completed', $booking->fresh()->booking_status);
+        $this->assertDatabaseHas('booking_tables', ['booking_id' => $booking->booking_id, 'booking_status' => 'Completed']);
         $this->assertNotNull($booking->fresh()->table_ready_at);
         $this->assertSame(1, IngredientStockTransaction::where('order_id', $order->order_id)->where('transaction_type', 'consumption')->count());
+        Carbon::setTestNow();
     }
 
     public function test_booking_can_be_modified_after_estimated_prep_time_until_kitchen_actually_starts(): void
@@ -272,7 +295,7 @@ class OrderWorkflowTest extends TestCase
         $booking = BookingTable::create([
             'booking_id' => 'EDIT-EST-BOOK', 'order_id' => $order->order_id,
             'table_number' => 1, 'booking_date' => '2026-12-04', 'start_time' => '11:30:00', 'end_time' => '12:30:00',
-            'B_payment_status' => 'paid', 'booking_status' => 'confirmed',
+            'B_payment_status' => 'paid', 'booking_status' => 'scheduled',
             'preparation_estimated_at' => Carbon::parse('2026-12-04 11:00:00'),
         ]);
         Sanctum::actingAs($order->user);
@@ -283,123 +306,148 @@ class OrderWorkflowTest extends TestCase
         ])->assertOk();
 
         $this->assertSame('12:00:00', $booking->fresh()->start_time);
-        $this->assertSame('confirmed', $booking->fresh()->booking_status);
+        $this->assertSame('scheduled', $booking->fresh()->booking_status);
         $this->assertNull($booking->fresh()->preparation_started_at);
         Carbon::setTestNow();
     }
 
-    public function test_delivery_cannot_skip_kitchen_start_ready_handoff_or_verified_receipt(): void
+    public function test_guest_left_is_internal_until_admin_records_in_person_compensation_without_restoring_consumed_stock(): void
     {
-        Carbon::setTestNow('2026-12-04 06:50:00');
-        [$order] = $this->orderWithReservedIngredient('DELIVERY-SEQUENCE-1');
-        $admin = User::create(['username' => 'delivery-sequence-admin', 'email' => 'delivery-sequence-admin@example.test', 'role' => 'admin']);
-        $courier = User::create(['username' => 'delivery-sequence-courier', 'email' => 'delivery-sequence-courier@example.test', 'role' => 'staff']);
-        UserOrderTaskPermission::create(['user_id' => $courier->user_id, 'permissions' => ['courier']]);
-        $delivery = Delivery::create([
-            'delivery_id' => 'DSEQ-1', 'order_id' => $order->order_id, 'address' => 'Test Road',
-            'D_payment_status' => 'paid', 'delivery_status' => 'awaiting_review',
-            'preparation_estimated_at' => Carbon::parse('2026-12-04 07:00:00'), 'estimated_duration_minutes' => 20,
+        Carbon::setTestNow('2026-12-04 12:30:00');
+        [$order] = $this->orderWithReservedIngredient('BOOK-COMP-1', 'booking_table');
+        $booking = BookingTable::create([
+            'booking_id' => 'BOOK-COMP-B', 'order_id' => $order->order_id,
+            'table_number' => 1, 'booking_date' => today()->toDateString(), 'start_time' => '12:00:00', 'end_time' => '13:00:00',
+            'B_payment_status' => 'paid', 'booking_status' => 'preparing', 'guest_arrived_at' => now()->subMinutes(20),
         ]);
+        Stock::consumeReservationForOrder($order);
+        Sanctum::actingAs($order->user);
+        $this->postJson("/api/booking-tables/{$order->order_id}/presence", ['action' => 'wants_to_leave'])->assertOk();
+        $this->assertSame('guest_left', $booking->fresh()->booking_status);
+        $this->assertDatabaseHas('booking_tables', ['booking_id' => $booking->booking_id, 'booking_status' => 'Guest_left']);
+
+        $admin = User::create(['username' => 'compensation-admin', 'email' => 'compensation-admin@example.test', 'role' => 'admin']);
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/admin/bookings/{$order->order_id}/workflow", ['action' => 'guest_late_leave', 'reason' => 'Restaurant paid compensation onsite'])->assertOk();
+        $this->assertSame('compensated', $booking->fresh()->booking_status);
+        $this->assertDatabaseHas('booking_tables', ['booking_id' => $booking->booking_id, 'booking_status' => 'Compensated']);
+        $this->assertSame('consumed', IngredientReservation::where('order_id', $order->order_id)->value('status'));
+        $this->assertSame(1, IngredientStockTransaction::where('order_id', $order->order_id)->where('transaction_type', 'consumption')->count());
+        $this->assertSame(0, IngredientStockTransaction::where('order_id', $order->order_id)->where('transaction_type', 'release')->count());
+        Carbon::setTestNow();
+    }
+
+    public function test_delivery_cannot_skip_kitchen_courier_arrival_or_customer_confirmation(): void
+    {
+        [$order,$delivery,$admin,$kitchen,$courier] = $this->deliveryWorkflowFixture('SEQ');
         Sanctum::actingAs($admin);
         $url = "/api/admin/deliveries/{$delivery->delivery_id}/workflow";
         $this->postJson($url, ['action' => 'accept'])->assertOk();
-        foreach (['ready', 'assign_courier', 'handoff', 'start_delivery', 'delivered'] as $action) {
-            $payload = $action === 'assign_courier' ? ['action' => $action, 'courier_user_id' => $courier->user_id] : ['action' => $action];
-            $this->postJson($url, $payload)->assertStatus(409);
+        foreach (['prep_start', 'ready', 'start_delivery', 'confirm_arrival'] as $action) {
+            $this->postJson($url, ['action' => $action])->assertConflict();
         }
         $this->assertNull($order->fresh()->stock_deducted_at);
-        $this->postJson($url, ['action' => 'prep_confirm'])->assertOk();
-        $this->postJson($url, ['action' => 'prep_start'])->assertStatus(422);
-        $this->assertSame('active', IngredientReservation::where('order_id', $order->order_id)->value('status'));
-
-        Carbon::setTestNow($delivery->fresh()->preparation_estimated_at->copy());
-        $this->postJson($url, ['action' => 'prep_start'])->assertStatus(409);
-        $this->assertSame('released', IngredientReservation::where('order_id', $order->order_id)->value('status'));
-        $this->assertSame(1, IngredientStockTransaction::where('order_id', $order->order_id)->where('transaction_type', 'consumption')->count());
-        $this->postJson($url, ['action' => 'ready'])->assertOk();
-        $this->postJson($url, ['action' => 'assign_courier', 'courier_user_id' => $courier->user_id])->assertOk();
-        $this->postJson($url, ['action' => 'handoff'])->assertOk();
-        Sanctum::actingAs($courier);
-        $this->postJson($url, ['action' => 'courier_received'])->assertOk();
-        $this->postJson($url, ['action' => 'start_delivery'])->assertOk();
+        $this->startKitchen($order, $admin, $kitchen);
         Sanctum::actingAs($admin);
-        $this->postJson($url, ['action' => 'delivered'])->assertStatus(409); // No arrival or verified OTP.
-        $this->assertSame('shipping', $delivery->fresh()->delivery_status);
+        $this->postJson($url, ['action' => 'prep_start'])->assertOk();
+        $this->postJson($url, ['action' => 'ready'])->assertConflict();
+        $this->finishKitchen($order, $kitchen);
+        Sanctum::actingAs($admin);
+        $this->postJson($url, ['action' => 'ready'])->assertOk();
+        $this->postJson($url, ['action' => 'start_delivery'])->assertConflict();
+        $this->claimForCourier($delivery, $admin, $courier);
+        Sanctum::actingAs($admin);
+        $this->postJson($url, ['action' => 'start_delivery'])->assertOk();
+        $this->postJson($url, ['action' => 'confirm_arrival'])->assertConflict();
+        Sanctum::actingAs($order->user);
+        $this->postJson("/api/deliveries/{$delivery->delivery_id}/confirm-received")->assertConflict();
+        Sanctum::actingAs($courier);
+        $this->postJson("/api/courier/deliveries/{$delivery->delivery_id}/arrived")->assertOk();
+        Sanctum::actingAs($admin);
+        $this->postJson($url, ['action' => 'confirm_arrival'])->assertOk();
+        Sanctum::actingAs($order->user);
+        $this->postJson("/api/deliveries/{$delivery->delivery_id}/confirm-received")->assertOk();
+        $this->assertSame('completed', $delivery->fresh()->delivery_status);
         $this->assertSame(1, IngredientStockTransaction::where('order_id', $order->order_id)->where('transaction_type', 'consumption')->count());
+        $this->assertSame(1, StockDocument::where('order_id', $order->order_id)->count());
     }
 
-    public function test_dispatcher_can_start_delivery_without_courier_after_ready_and_handoff_only(): void
+    public function test_dispatcher_requires_courier_claim_and_cannot_start_delivery_twice(): void
     {
-        Carbon::setTestNow('2026-12-04 13:20:00');
-        [$order] = $this->orderWithReservedIngredient('DNC-ORDER-1');
-        $admin = User::create(['username' => 'dispatch-no-courier-admin', 'email' => 'dispatch-no-courier-admin@example.test', 'role' => 'admin']);
-        $prepAt = Carbon::parse('2026-12-04 13:30:00');
-        $delivery = Delivery::create([
-            'delivery_id' => 'DNC-DEL-1', 'order_id' => $order->order_id, 'address' => 'Test Road',
-            'D_payment_status' => 'paid', 'delivery_status' => 'scheduled', 'estimated_duration_minutes' => 25,
-            'preparation_estimated_at' => $prepAt, 'cooking_at' => $prepAt,
-        ]);
+        [$order,$delivery,$admin,$kitchen,$courier] = $this->deliveryWorkflowFixture('CLAIM');
+        $this->prepareDelivery($order, $delivery, $admin, $kitchen);
         Sanctum::actingAs($admin);
         $url = "/api/admin/deliveries/{$delivery->delivery_id}/workflow";
-
-        $this->postJson($url, ['action' => 'prep_confirm'])->assertOk();
-        $this->postJson($url, ['action' => 'prep_start'])->assertStatus(422);
-        $this->assertNull($order->fresh()->stock_deducted_at);
-
-        Carbon::setTestNow($prepAt);
-        $this->postJson($url, ['action' => 'prep_start'])->assertOk();
-        $this->postJson($url, ['action' => 'start_delivery'])->assertStatus(409); // Kitchen has not marked the food ready.
-        $this->assertSame('preparing', $delivery->fresh()->delivery_status);
-        $this->postJson($url, ['action' => 'ready'])->assertOk();
-        $this->postJson($url, ['action' => 'start_delivery'])->assertStatus(409); // Dispatcher must confirm handoff first.
-        $this->assertSame('ready_for_pickup', $delivery->fresh()->delivery_status);
-        $this->postJson($url, ['action' => 'handoff'])->assertOk();
-
-        $this->postJson($url, ['action' => 'start_delivery'])->assertOk()
-            ->assertJsonPath('data.delivery_status', 'shipping');
-        $started = $delivery->fresh();
-        $this->assertNull($started->courier_user_id);
-        $this->assertSame($prepAt->toDateTimeString(), $started->delivery_started_at->toDateTimeString());
-        $this->assertNotNull($started->handoff_at);
-        $this->assertSame(1, IngredientStockTransaction::where('order_id', $order->order_id)->where('transaction_type', 'consumption')->count());
-        $event = \App\Models\OrderWorkflowEvent::where('order_id', $order->order_id)->where('action', 'start_delivery')->firstOrFail();
-        $this->assertSame((int) $admin->user_id, (int) $event->actor_id);
-        $this->assertSame('ready_for_pickup', $event->from_state);
-        $this->assertSame('shipping', $event->to_state);
-
+        $this->postJson($url, ['action' => 'start_delivery'])->assertConflict();
+        $this->assertNull($delivery->fresh()->courier_user_id);
+        $this->claimForCourier($delivery, $admin, $courier);
+        Sanctum::actingAs($courier);
+        $this->postJson($url, ['action' => 'start_delivery'])->assertForbidden();
+        Sanctum::actingAs($admin);
         $this->postJson($url, ['action' => 'start_delivery'])->assertOk();
-        $this->assertSame(1, \App\Models\OrderWorkflowEvent::where('order_id', $order->order_id)->where('action', 'start_delivery')->count());
-        $this->assertSame('shipping', $delivery->fresh()->delivery_status);
-        $this->assertNull($delivery->fresh()->delivered_at); // Starting dispatch never completes receipt.
+        $started = $delivery->fresh()->delivery_started_at;
+        $this->postJson($url, ['action' => 'start_delivery'])->assertConflict();
+        $this->assertSame($started->toDateTimeString(), $delivery->fresh()->delivery_started_at->toDateTimeString());
+        $this->assertSame(1, DB::table('order_workflow_events')->where('order_id', $order->order_id)->where('action', 'start_delivery')->count());
+        $this->assertNull($delivery->fresh()->delivered_at);
     }
 
-    public function test_delivery_accept_keeps_hold_then_kitchen_plan_start_consumes_once(): void
+    public function test_approval_shortage_keeps_delivery_waiting_without_partial_reservations(): void
     {
-        [$order, $ingredient] = $this->orderWithReservedIngredient('FLOW-CONSUME-1');
-        $admin = User::create(['username' => 'workflow-admin', 'email' => 'workflow-admin@example.test', 'role' => 'admin']);
-        $initialEstimate = now()->addMinutes(60)->startOfMinute();
-        $delivery = Delivery::create([
-            'delivery_id' => 'FLOW-DELIVERY-1', 'order_id' => $order->order_id, 'address' => '1 Test Road',
-            'D_payment_status' => 'paid', 'delivery_status' => 'awaiting_review', 'estimated_duration_minutes' => 20,
-            'preparation_estimated_at' => $initialEstimate, 'cooking_at' => $initialEstimate,
-            'estimated_completion_at' => $initialEstimate->copy()->addMinutes(20),
+        [$order, $delivery, $admin, , , $ingredient] = $this->deliveryWorkflowFixture('APPROVAL-SHORT');
+        $order->items()->update(['quantity' => 11]);
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'accept'])
+            ->assertUnprocessable()->assertJsonValidationErrors('ingredients');
+        $this->assertSame('waiting_approval', $delivery->fresh()->delivery_status);
+        $this->assertNull($delivery->fresh()->reviewed_at);
+        $this->assertFalse(IngredientReservation::where('order_id', $order->order_id)->exists());
+        $this->assertSame('1000.000', IngredientStock::where('ingredient_id', $ingredient->ingredient_id)->value('quantity_left'));
+    }
+
+    public function test_delivery_accept_keeps_hold_until_kitchen_account_accepts_once(): void
+    {
+        [$order,$delivery,$admin,$kitchen,$courier,$ingredient] = $this->deliveryWorkflowFixture('HOLD');
+        $this->assertFalse(IngredientReservation::where('order_id', $order->order_id)->exists());
+        $this->assertSame('1000.000', IngredientStock::where('ingredient_id', $ingredient->ingredient_id)->value('quantity_left'));
+        Sanctum::actingAs($admin);
+        $url = "/api/admin/deliveries/{$delivery->delivery_id}/workflow";
+        $this->postJson($url, ['action' => 'accept'])->assertOk();
+        $this->assertSame('active', IngredientReservation::where('order_id', $order->order_id)->value('status'));
+        $this->assertSame('1000.000', IngredientStock::where('ingredient_id', $ingredient->ingredient_id)->value('quantity_left'));
+        $this->postJson($url, ['action' => 'prep_start'])->assertConflict();
+        $this->startKitchen($order, $admin, $kitchen);
+        Sanctum::actingAs($kitchen);
+        $this->postJson('/api/kitchen/orders/accept-all')->assertOk()->assertJsonCount(0, 'accepted_order_ids');
+        Stock::consumeReservationForOrder($order->fresh());
+        $this->assertSame('consumed', IngredientReservation::where('order_id', $order->order_id)->value('status'));
+        $this->assertSame('900.000', IngredientStock::where('ingredient_id', $ingredient->ingredient_id)->value('quantity_left'));
+        $this->assertSame(1, IngredientStockTransaction::where('order_id', $order->order_id)->where('transaction_type', 'consumption')->count());
+    }
+
+    public function test_unscheduled_accepted_delivery_enters_kitchen_queue_and_uses_creation_time_as_sort_fallback(): void
+    {
+        [$order] = $this->orderWithReservedIngredient('KITCH-NOSCH-01');
+        Bill::create([
+            'bill_id' => '0712269001', 'order_id' => $order->order_id, 'user_id' => $order->user_id,
+            'total_price' => 1000, 'payment_method' => 'vnpay', 'payment_confirmed_at' => now(),
         ]);
+        Delivery::create([
+            'delivery_id' => 'KITCH-NOSCH-D-01', 'order_id' => $order->order_id,
+            'address' => '1 Test Road', 'D_payment_status' => 'paid', 'delivery_status' => 'scheduled',
+            'preferred_delivery_time' => null, 'preparation_estimated_at' => null,
+            'ship_at' => null, 'estimated_completion_at' => null,
+        ]);
+        $admin = User::create(['username' => 'kitchen-unscheduled-admin', 'email' => 'kitchen-unscheduled-admin@example.test', 'role' => 'admin']);
         Sanctum::actingAs($admin);
 
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'accept'])->assertOk();
-        $this->assertSame($initialEstimate->toDateTimeString(), $delivery->fresh()->preparation_estimated_at->toDateTimeString());
-        $this->assertSame($initialEstimate->toDateTimeString(), $delivery->fresh()->cooking_at->toDateTimeString());
-        $this->assertSame('active', IngredientReservation::where('order_id', $order->order_id)->value('status'));
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'prep_start'])->assertStatus(409);
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'prep_confirm'])->assertOk();
-        $delivery->fresh()->update(['preparation_estimated_at' => now()->subMinute()]);
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'prep_start'])->assertOk();
-        \App\Models\Stock::consumeReservationForOrder($order->fresh());
-
-        $this->assertNotNull($order->fresh()->stock_deducted_at);
-        $this->assertSame('consumed', IngredientReservation::where('order_id', $order->order_id)->value('status'));
-        $this->assertSame(1, IngredientStockTransaction::where('order_id', $order->order_id)->where('transaction_type', 'consumption')->count());
-        $this->assertSame('900.000', IngredientStock::where('ingredient_id', $ingredient->ingredient_id)->value('quantity_left'));
+        $this->getJson('/api/admin/kitchen-orders')->assertOk()
+            ->assertJsonPath('data.0.order_id', $order->order_id)
+            ->assertJsonPath('data.0.preparation_estimated_at', null);
+        $this->postJson('/api/admin/kitchen-orders/dispatch')->assertOk()
+            ->assertJsonPath('order_ids.0', $order->order_id);
+        $this->assertSame('queued', KitchenOrderRun::whereKey($order->order_id)->value('status'));
+        $this->assertNull($order->fresh()->stock_deducted_at);
     }
 
     public function test_delivery_rejection_releases_hold_and_sets_refund_pending_not_refunded(): void
@@ -412,7 +460,7 @@ class OrderWorkflowTest extends TestCase
         ]);
         $delivery = Delivery::create([
             'delivery_id' => 'FLOW-DELIVERY-2', 'order_id' => $order->order_id, 'address' => '2 Test Road',
-            'D_payment_status' => 'paid', 'delivery_status' => 'awaiting_review',
+            'D_payment_status' => 'paid', 'delivery_status' => 'waiting_approval',
         ]);
         Sanctum::actingAs($admin);
 
@@ -430,12 +478,12 @@ class OrderWorkflowTest extends TestCase
         Bill::create([
             'bill_id' => 'B-REJ-VNP', 'order_id' => $order->order_id, 'user_id' => $customer->user_id,
             'total_price' => 1000, 'sale_off_total_price' => 1000, 'payment_method' => 'vnpay',
-            'payment_confirmed_at' => now(), 'vnp_transaction_no' => 'ORIGINAL-TXN',
+            'payment_confirmed_at' => now(), 'vnp_transaction_no' => '123456789', 'vnp_txn_ref' => 'TEST-REF', 'vnp_paid_at' => now(),
         ]);
         BookingTable::create([
             'booking_id' => 'BR-VNP', 'order_id' => $order->order_id, 'table_number' => 1,
             'booking_date' => today()->addDays(2)->toDateString(), 'start_time' => '12:00:00', 'end_time' => '13:00:00',
-            'B_payment_status' => 'paid', 'booking_status' => 'awaiting_review',
+            'B_payment_status' => 'paid', 'booking_status' => 'waiting_approval',
         ]);
         $admin = User::create(['username' => 'refund-reject-admin', 'email' => 'refund-reject-admin@example.test', 'role' => 'admin']);
         Sanctum::actingAs($admin);
@@ -449,14 +497,17 @@ class OrderWorkflowTest extends TestCase
         $this->assertSame('released', IngredientReservation::where('order_id', $order->order_id)->value('status'));
         $this->getJson('/api/admin/refunds')->assertOk()->assertJsonFragment(['refund_method' => 'vnpay', 'status' => 'pending']);
 
-        $this->postJson('/api/admin/refunds/' . $refund->refund_request_id . '/processing')->assertOk();
-        $this->postJson('/api/admin/refunds/' . $refund->refund_request_id . '/complete', ['payment_reference' => 'DEMO-REF-1'])->assertOk();
+        $this->postJson('/api/admin/refunds/'.$refund->refund_request_id.'/processing')->assertOk();
+        $provider = \Mockery::mock(VnpayRefundService::class);
+        $provider->shouldReceive('requestFullRefund')->once()->andReturn(['confirmed' => true, 'provider_reference' => 'DEMO-REF-1', 'provider_response_id' => 'TEST-RESPONSE']);
+        $this->app->instance(VnpayRefundService::class, $provider);
+        $this->postJson('/api/admin/refunds/'.$refund->refund_request_id.'/complete')->assertOk();
         $this->assertDatabaseHas('refund_requests', ['refund_request_id' => $refund->refund_request_id, 'status' => 'refunded', 'payment_reference' => 'DEMO-REF-1']);
         Sanctum::actingAs($customer);
-        $this->postJson('/api/refunds/' . $refund->refund_request_id . '/received')->assertOk()->assertJsonPath('data.status', 'refund_received');
+        $this->postJson('/api/refunds/'.$refund->refund_request_id.'/received')->assertOk()->assertJsonPath('data.status', 'refund_received');
     }
 
-    public function test_no_show_keeps_reservation_until_kitchen_explicitly_starts_prep_once(): void
+    public function test_automatic_no_show_releases_unconsumed_hold_and_blocks_late_cooking(): void
     {
         Carbon::setTestNow(now()->setTime(8, 0));
         [$order] = $this->orderWithReservedIngredient('FLOW-NOSHOW-READY', 'booking_table');
@@ -464,35 +515,35 @@ class OrderWorkflowTest extends TestCase
         $booking = BookingTable::create([
             'booking_id' => 'FLOW-NOSHOW-READY-B', 'order_id' => $order->order_id,
             'table_number' => 1, 'booking_date' => today()->subDay()->toDateString(), 'start_time' => '12:00:00', 'end_time' => '13:30:00',
-            'B_payment_status' => 'paid', 'booking_status' => 'confirmed', 'preparation_estimated_at' => now()->subHours(3),
+            'B_payment_status' => 'paid', 'booking_status' => 'scheduled', 'preparation_estimated_at' => now()->subHours(3),
         ]);
         Sanctum::actingAs($admin);
 
-        $this->postJson("/api/admin/bookings/{$order->order_id}/workflow", ['action' => 'no_show'])->assertOk();
+        Artisan::call('notifications:process-automatic');
         $this->assertSame('released', IngredientReservation::where('order_id', $order->order_id)->value('status'));
         $this->postJson("/api/admin/bookings/{$order->order_id}/workflow", ['action' => 'prep_start'])->assertStatus(409);
 
         $this->assertSame('no_show', $booking->fresh()->booking_status);
+        $this->assertDatabaseHas('booking_tables', ['booking_id' => $booking->booking_id, 'booking_status' => 'No_show']);
         $this->assertNull($booking->fresh()->preparation_started_at);
     }
 
-    public function test_no_show_before_end_time_returns_localized_error_without_changing_booking(): void
+    public function test_automatic_no_show_waits_until_booking_end_without_releasing_hold(): void
     {
         Carbon::setTestNow('2026-12-04 12:30:00');
         [$order] = $this->orderWithReservedIngredient('FLOW-NOSHOW-EARLY', 'booking_table');
         $booking = BookingTable::create([
             'booking_id' => 'FLOW-NOSHOW-EARLY-B', 'order_id' => $order->order_id,
             'table_number' => 1, 'booking_date' => '2026-12-04', 'start_time' => '12:00:00', 'end_time' => '13:00:00',
-            'B_payment_status' => 'paid', 'booking_status' => 'confirmed', 'preparation_estimated_at' => now()->subHour(),
+            'B_payment_status' => 'paid', 'booking_status' => 'scheduled', 'preparation_estimated_at' => now()->subHour(),
         ]);
         $admin = User::create(['username' => 'noshow-early-admin', 'email' => 'noshow-early-admin@example.test', 'role' => 'admin']);
         Sanctum::actingAs($admin);
         $url = "/api/admin/bookings/{$order->order_id}/workflow";
 
-        $this->postJson($url, ['action' => 'no_show'], ['Accept-Language' => 'vi'])->assertStatus(422);
-        $this->postJson($url, ['action' => 'no_show'], ['Accept-Language' => 'en'])->assertStatus(422);
+        Artisan::call('notifications:process-automatic');
 
-        $this->assertSame('confirmed', $booking->fresh()->booking_status);
+        $this->assertSame('scheduled', $booking->fresh()->booking_status);
         $this->assertNull($booking->fresh()->no_show_at);
         $this->assertSame('active', IngredientReservation::where('order_id', $order->order_id)->value('status'));
     }
@@ -500,7 +551,7 @@ class OrderWorkflowTest extends TestCase
     public function test_no_show_after_prep_start_records_no_show_without_claiming_guest_left_or_releasing_consumption(): void
     {
         [$order] = $this->orderWithReservedIngredient('FLOW-NOSHOW-1', 'booking_table');
-        \App\Models\Stock::consumeReservationForOrder($order);
+        Stock::consumeReservationForOrder($order);
         $admin = User::create(['username' => 'noshow-admin', 'email' => 'noshow-admin@example.test', 'role' => 'admin']);
         $booking = BookingTable::create([
             'booking_id' => 'FLOW-BOOKING-1', 'order_id' => $order->order_id,
@@ -509,7 +560,7 @@ class OrderWorkflowTest extends TestCase
         ]);
         Sanctum::actingAs($admin);
 
-        $this->postJson("/api/admin/bookings/{$order->order_id}/workflow", ['action' => 'no_show'])->assertOk();
+        Artisan::call('notifications:process-automatic');
 
         $booking->refresh();
         $this->assertSame('no_show', $booking->booking_status);
@@ -518,235 +569,112 @@ class OrderWorkflowTest extends TestCase
         $this->assertSame('consumed', IngredientReservation::where('order_id', $order->order_id)->value('status'));
     }
 
-    public function test_courier_must_be_assigned_before_receiving_delivery_and_each_action_is_audited(): void
+    public function test_courier_claim_arrival_and_customer_receipt_are_owned_and_audited(): void
     {
-        Mail::fake();
-        $customer = User::create(['username' => 'courier-customer', 'email' => 'courier-customer@example.test']);
-        $admin = User::create(['username' => 'courier-admin', 'email' => 'courier-admin@example.test', 'role' => 'admin']);
-        $courier = User::create(['username' => 'courier-staff', 'email' => 'courier-staff@example.test', 'role' => 'staff']);
-        $other = User::create(['username' => 'other-courier', 'email' => 'other-courier@example.test', 'role' => 'staff']);
-        UserOrderTaskPermission::create(['user_id' => $courier->user_id, 'permissions' => ['courier']]);
+        [$order,$delivery,$admin,$kitchen,$courier] = $this->deliveryWorkflowFixture('AUDIT');
+        $this->prepareDelivery($order, $delivery, $admin, $kitchen);
+        $this->claimForCourier($delivery, $admin, $courier);
+        $other = User::factory()->create(['role' => 'staff']);
         UserOrderTaskPermission::create(['user_id' => $other->user_id, 'permissions' => ['courier']]);
-        UserNotificationPreference::create(['user_id' => $customer->user_id, 'type' => 'delivery_receipt_otp', 'in_app_enabled' => false, 'email_enabled' => false]);
-        $order = Order::create(['order_id' => 'COURIER-FLOW', 'user_id' => $customer->user_id, 'order_type' => 'delivery', 'subtotal_price' => 1000]);
-        $order->forceFill(['stock_deducted_at' => now()->subMinutes(10)])->save();
-        $delivery = Delivery::create(['delivery_id' => 'COURIER-FLOW-1', 'order_id' => $order->order_id, 'address' => 'Test', 'D_payment_status' => 'paid', 'delivery_status' => 'ready_for_pickup', 'preparation_started_at' => now()->subMinutes(10), 'ready_at' => now()->subMinute()]);
-
-        Sanctum::actingAs($admin);
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'assign_courier', 'courier_user_id' => $courier->user_id])->assertOk();
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'handoff'])->assertOk();
-
         Sanctum::actingAs($other);
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'courier_received'])->assertForbidden();
-        Sanctum::actingAs($courier);
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'courier_received'])->assertOk();
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'start_delivery'])->assertOk();
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'delivered'])->assertForbidden();
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'courier_arrived'])->assertOk();
-        $issueResponse = $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'request_receipt_code'])
-            ->assertOk()->assertJsonMissingPath('data.receipt_code');
-        $notification = \App\Models\UserNotification::where('user_id', $customer->user_id)->where('type', 'delivery_receipt_otp')->firstOrFail();
-        preg_match('/(?:code is|mã nhận hàng của bạn là) (\d{6})/i', $notification->message, $match);
-        $this->assertNotEmpty($match[1] ?? null);
-        $otp = $match[1];
-        $this->assertStringNotContainsString($otp, $issueResponse->getContent());
-        Sanctum::actingAs($customer);
-        $this->getJson('/api/notification-preferences')->assertOk()->assertJsonPath('data.delivery_receipt_otp.in_app', true);
-        $this->putJson('/api/notification-preferences', ['preferences' => ['delivery_receipt_otp' => ['in_app' => false, 'email' => false]]])->assertUnprocessable();
-        Sanctum::actingAs($courier);
-        $wrongOtp = $otp === '000000' ? '999999' : '000000';
-        $this->assertDatabaseHas('delivery_receipt_codes', ['delivery_id' => $delivery->delivery_id, 'failed_attempts' => 0]);
-        $this->assertStringNotContainsString($otp, (string) \App\Models\DeliveryReceiptCode::where('delivery_id', $delivery->delivery_id)->value('code_hash'));
-        Mail::assertNothingSent();
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'verify_receipt_code', 'receipt_code' => $wrongOtp])->assertUnprocessable();
-        $this->assertSame('shipping', $delivery->fresh()->delivery_status);
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'verify_receipt_code', 'receipt_code' => $otp])->assertOk();
-
+        $this->postJson("/api/courier/deliveries/{$delivery->delivery_id}/claim")->assertConflict();
+        $this->postJson("/api/courier/deliveries/{$delivery->delivery_id}/arrived")->assertForbidden();
         Sanctum::actingAs($admin);
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'delivered'])->assertOk();
-
-        $this->assertSame('completed', $delivery->fresh()->delivery_status);
-        $this->assertNotNull(\App\Models\DeliveryReceiptCode::where('delivery_id', $delivery->delivery_id)->value('verified_at'));
-        $this->assertDatabaseHas('order_workflow_events', ['order_id' => $order->order_id, 'action' => 'delivered', 'from_state' => 'shipping', 'to_state' => 'completed', 'actor_id' => $admin->user_id]);
-        $this->assertDatabaseHas('user_notifications', ['user_id' => $customer->user_id, 'type' => 'delivery_receipt_otp']);
-        $this->assertSame(9, DB::table('order_workflow_events')->where('order_id', $order->order_id)->count());
+        $url = "/api/admin/deliveries/{$delivery->delivery_id}/workflow";
+        $this->postJson($url, ['action' => 'start_delivery'])->assertOk();
+        Sanctum::actingAs($courier);
+        $this->postJson("/api/courier/deliveries/{$delivery->delivery_id}/arrived")->assertOk();
+        $this->postJson("/api/courier/deliveries/{$delivery->delivery_id}/arrived")->assertOk();
+        $this->assertDatabaseHas('order_workflow_events', ['order_id' => $order->order_id, 'action' => 'courier_claimed', 'actor_id' => $courier->user_id]);
+        $this->assertSame(1, DB::table('order_workflow_events')->where('order_id', $order->order_id)->where('action', 'courier_arrived')->count());
+        Sanctum::actingAs($admin);
+        $this->postJson($url, ['action' => 'confirm_arrival'])->assertOk();
+        $this->postJson("/api/deliveries/{$delivery->delivery_id}/confirm-received")->assertForbidden();
+        Sanctum::actingAs($order->user);
+        $this->postJson("/api/deliveries/{$delivery->delivery_id}/confirm-received")->assertOk();
+        $this->assertDatabaseHas('order_workflow_events', ['order_id' => $order->order_id, 'action' => 'customer_confirmed_received', 'actor_id' => $order->user_id]);
     }
 
-    public function test_receipt_otp_wrong_attempts_and_customer_nonreceipt_enter_exception_without_completion(): void
+    public function test_removed_receipt_code_actions_cannot_complete_delivery(): void
     {
-        $customer = User::create(['username' => 'receipt-customer', 'email' => 'receipt-customer@example.test']);
-        $courier = User::create(['username' => 'receipt-courier', 'email' => 'receipt-courier@example.test', 'role' => 'staff']);
-        UserOrderTaskPermission::create(['user_id' => $courier->user_id, 'permissions' => ['courier']]);
-        $order = Order::create(['order_id' => 'RECEIPT-EXCEPTION', 'user_id' => $customer->user_id, 'order_type' => 'delivery', 'subtotal_price' => 1000]);
-        $delivery = Delivery::create(['delivery_id' => 'RECEIPT-EXCEPTION-1', 'order_id' => $order->order_id, 'address' => 'Test', 'courier_user_id' => $courier->user_id, 'D_payment_status' => 'paid', 'delivery_status' => 'shipping']);
-        Sanctum::actingAs($courier);
-
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'courier_arrived'])->assertOk();
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'request_receipt_code'])->assertOk();
-        $message = \App\Models\UserNotification::where('user_id', $customer->user_id)->where('type', 'delivery_receipt_otp')->value('message');
-        preg_match('/(?:code is|mã nhận hàng của bạn là) (\d{6})/i', (string) $message, $match);
-        $wrongOtp = ($match[1] ?? '000000') === '000000' ? '999999' : '000000';
-        for ($attempt = 0; $attempt < 5; $attempt++) {
-            $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'verify_receipt_code', 'receipt_code' => $wrongOtp])->assertUnprocessable();
+        [$order,$delivery,$admin] = $this->deliveryWorkflowFixture('NOOTP');
+        $delivery->update(['delivery_status' => 'shipping', 'delivery_started_at' => now()]);
+        Sanctum::actingAs($admin);
+        foreach (['request_receipt_code', 'verify_receipt_code', 'delivered'] as $action) {
+            $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => $action, 'receipt_code' => '123456'])->assertUnprocessable();
         }
-        $this->assertSame('delivery_exception', $delivery->fresh()->delivery_status);
-        $this->assertDatabaseMissing('order_workflow_events', ['order_id' => $order->order_id, 'reason' => '000000']);
-
-        $otherOrder = Order::create(['order_id' => 'RPT-USER-1', 'user_id' => $customer->user_id, 'order_type' => 'delivery', 'subtotal_price' => 1000]);
-        $otherDelivery = Delivery::create(['delivery_id' => 'RPT-DEL-1', 'order_id' => $otherOrder->order_id, 'address' => 'Test', 'D_payment_status' => 'paid', 'delivery_status' => 'shipping']);
-        Sanctum::actingAs($customer);
-        $this->postJson("/api/deliveries/{$otherDelivery->delivery_id}/report-not-received")->assertOk();
-        $this->assertSame('delivery_exception', $otherDelivery->fresh()->delivery_status);
-        $this->assertNull($otherDelivery->fresh()->delivered_at);
-    }
-
-    public function test_receipt_otp_email_failure_keeps_mandatory_web_notification_and_logs_no_code(): void
-    {
-        $customer = User::create(['username' => 'receipt-mail-failure', 'email' => 'receipt-mail-failure@example.test']);
-        $code = '483921';
-        Mail::shouldReceive('to')->once()->with($customer->email)->andThrow(new \RuntimeException('SMTP credentials rejected'));
-        Log::spy();
-
-        app(\App\Services\UserNotificationService::class)->sendDeliveryReceiptCode(
-            $customer, 'MAIL-FAIL-1', $code, 1
-        );
-
-        $this->assertDatabaseHas('user_notifications', [
-            'user_id' => $customer->user_id,
-            'type' => 'delivery_receipt_otp',
-            'event_key' => 'delivery-receipt-otp:MAIL-FAIL-1:1',
-        ]);
-        $this->assertStringContainsString($code, (string) \App\Models\UserNotification::where('event_key', 'delivery-receipt-otp:MAIL-FAIL-1:1')->value('message'));
-        Log::shouldHaveReceived('error')->once()->withArgs(function (...$arguments) use ($code) {
-            $logged = json_encode($arguments, JSON_UNESCAPED_UNICODE);
-            return str_contains((string) ($arguments[0] ?? ''), 'Delivery receipt OTP email could not be sent.')
-                && !str_contains((string) $logged, $code);
-        });
-    }
-
-    public function test_receipt_code_resend_invalidates_the_old_code_and_expiry_enters_exception(): void
-    {
-        Mail::fake();
-        $customer = User::create(['username' => 'resend-customer', 'email' => 'resend-customer@example.test']);
-        $courier = User::create(['username' => 'resend-courier', 'email' => 'resend-courier@example.test', 'role' => 'staff']);
-        UserOrderTaskPermission::create(['user_id' => $courier->user_id, 'permissions' => ['courier']]);
-        $order = Order::create(['order_id' => 'RECEIPT-RESEND', 'user_id' => $customer->user_id, 'order_type' => 'delivery', 'subtotal_price' => 1000]);
-        $delivery = Delivery::create(['delivery_id' => 'RECEIPT-RESEND-1', 'order_id' => $order->order_id, 'address' => 'Test', 'courier_user_id' => $courier->user_id, 'shipping_fee' => 15000, 'D_payment_status' => 'paid', 'delivery_status' => 'shipping']);
-        Sanctum::actingAs($courier);
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'courier_arrived'])->assertOk();
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'request_receipt_code'])->assertConflict();
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'courier_fee_collected'])->assertOk();
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'request_receipt_code'])->assertOk();
-        $this->assertNotNull($delivery->fresh()->courier_fee_collected_at);
-        $this->assertSame($courier->user_id, $delivery->fresh()->courier_fee_collected_by);
-        $firstMessage = \App\Models\UserNotification::where('user_id', $customer->user_id)->where('type', 'delivery_receipt_otp')->value('message');
-        preg_match('/(?:code is|mã nhận hàng của bạn là) (\d{6})/i', (string) $firstMessage, $firstMatch);
-        $firstCode = $firstMatch[1];
-
-        Carbon::setTestNow(now()->addSeconds(61));
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'request_receipt_code'])->assertOk();
-        $notifications = \App\Models\UserNotification::where('user_id', $customer->user_id)->where('type', 'delivery_receipt_otp')->orderBy('id')->get();
-        preg_match('/(?:code is|mã nhận hàng của bạn là) (\d{6})/i', $notifications->last()->message, $lastMatch);
-        $newCode = $lastMatch[1];
-        $this->assertNotSame($firstCode, $newCode);
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'verify_receipt_code', 'receipt_code' => $firstCode])->assertUnprocessable();
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'verify_receipt_code', 'receipt_code' => $newCode])->assertOk();
         $this->assertSame('shipping', $delivery->fresh()->delivery_status);
-        Mail::assertSent(\App\Mail\DeliveryReceiptCodeMail::class, 2);
-
-        $expiredOrder = Order::create(['order_id' => 'RECEIPT-EXPIRED', 'user_id' => $customer->user_id, 'order_type' => 'delivery', 'subtotal_price' => 1000]);
-        $expiredDelivery = Delivery::create(['delivery_id' => 'RECEIPT-EXPIRED-1', 'order_id' => $expiredOrder->order_id, 'address' => 'Test', 'courier_user_id' => $courier->user_id, 'D_payment_status' => 'paid', 'delivery_status' => 'shipping']);
-        $this->postJson("/api/admin/deliveries/{$expiredDelivery->delivery_id}/workflow", ['action' => 'courier_arrived'])->assertOk();
-        $this->postJson("/api/admin/deliveries/{$expiredDelivery->delivery_id}/workflow", ['action' => 'request_receipt_code'])->assertOk();
-        $expiredMessage = \App\Models\UserNotification::where('user_id', $customer->user_id)->where('event_key', 'like', 'delivery-receipt-otp:' . $expiredDelivery->delivery_id . ':%')->value('message');
-        preg_match('/(?:code is|mã nhận hàng của bạn là) (\d{6})/i', (string) $expiredMessage, $expiredMatch);
-        Carbon::setTestNow(now()->addMinutes(6));
-        $this->postJson("/api/admin/deliveries/{$expiredDelivery->delivery_id}/workflow", ['action' => 'verify_receipt_code', 'receipt_code' => $expiredMatch[1]])->assertOk();
-        $this->assertSame('delivery_exception', $expiredDelivery->fresh()->delivery_status);
-        $this->assertNull($expiredDelivery->fresh()->delivered_at);
-        Carbon::setTestNow();
+        $this->assertNull($delivery->fresh()->delivered_at);
+        $this->assertDatabaseMissing('user_notifications', ['type' => 'delivery_receipt_otp']);
     }
 
-    public function test_failed_delivery_needs_reason_and_does_not_auto_refund_or_release_consumed_stock(): void
+    public function test_customer_confirmation_needs_no_otp_email_and_records_once(): void
     {
-        $customer = User::create(['username' => 'failed-customer', 'email' => 'failed-customer@example.test']);
-        $courier = User::create(['username' => 'failed-courier', 'email' => 'failed-courier@example.test', 'role' => 'staff']);
-        UserOrderTaskPermission::create(['user_id' => $courier->user_id, 'permissions' => ['courier']]);
-        $order = Order::create(['order_id' => 'FAILED-FLOW', 'user_id' => $customer->user_id, 'order_type' => 'delivery', 'subtotal_price' => 1000]);
-        $delivery = Delivery::create(['delivery_id' => 'FAILED-FLOW-1', 'order_id' => $order->order_id, 'address' => 'Test', 'courier_user_id' => $courier->user_id, 'D_payment_status' => 'paid', 'delivery_status' => 'shipping']);
-        Sanctum::actingAs($courier);
+        [$order,$delivery] = $this->deliveryWorkflowFixture('RECEIPT');
+        $delivery->update(['delivery_status' => 'awaiting_customer', 'delivery_started_at' => now(), 'courier_arrived_at' => now()]);
+        Sanctum::actingAs($order->user);
+        $this->postJson("/api/deliveries/{$delivery->delivery_id}/confirm-received")->assertOk();
+        $time = $delivery->fresh()->delivered_at;
+        $this->postJson("/api/deliveries/{$delivery->delivery_id}/confirm-received")->assertConflict();
+        $this->assertSame($time->toDateTimeString(), $delivery->fresh()->delivered_at->toDateTimeString());
+        $this->assertSame(1, DB::table('order_workflow_events')->where('order_id', $order->order_id)->where('action', 'customer_confirmed_received')->count());
+        Mail::assertNothingSent();
+    }
 
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'failed'])->assertUnprocessable();
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'failed', 'reason' => 'Customer unavailable'])->assertOk();
+    public function test_elapsed_eta_never_replaces_explicit_customer_receipt(): void
+    {
+        [$order,$delivery] = $this->deliveryWorkflowFixture('LATE');
+        $delivery->update(['delivery_status' => 'shipping', 'delivery_started_at' => now()->subHours(2), 'estimated_completion_at' => now()->subHour()]);
+        Delivery::autoCompleteExpired();
+        Artisan::call('notifications:process-automatic');
+        Sanctum::actingAs($order->user);
+        $this->postJson("/api/deliveries/{$delivery->delivery_id}/confirm-received")->assertConflict();
+        $this->assertSame('shipping', $delivery->fresh()->delivery_status);
+        $this->assertNull($delivery->fresh()->delivered_at);
+    }
 
-        $this->assertSame('failed', $delivery->fresh()->delivery_status);
+    public function test_removed_failure_action_cannot_refund_or_restore_cooked_stock(): void
+    {
+        [$order,$delivery,$admin,$kitchen] = $this->deliveryWorkflowFixture('NOFAIL');
+        $this->prepareDelivery($order, $delivery, $admin, $kitchen);
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'failed', 'reason' => 'Customer unavailable'])->assertUnprocessable();
+        $this->assertSame('prepared', $delivery->fresh()->delivery_status);
         $this->assertSame('paid', $delivery->fresh()->D_payment_status);
-        $this->assertDatabaseHas('order_workflow_events', ['order_id' => $order->order_id, 'action' => 'failed', 'reason' => 'Customer unavailable']);
+        $this->assertDatabaseMissing('refund_requests', ['order_id' => $order->order_id]);
+        $this->assertSame('consumed', IngredientReservation::where('order_id', $order->order_id)->value('status'));
     }
 
-    public function test_dispatch_reschedule_audits_estimate_change_notifies_customer_and_preserves_actual_times(): void
+    public function test_unsupported_dispatch_reschedule_does_not_overwrite_actual_times(): void
     {
-        $customer = User::create(['username' => 'reschedule-customer', 'email' => 'reschedule-customer@example.test', 'preferred_language' => 'en']);
-        $admin = User::create(['username' => 'reschedule-admin', 'email' => 'reschedule-admin@example.test', 'role' => 'admin']);
-        $order = Order::create(['order_id' => 'RESCHEDULE-1', 'user_id' => $customer->user_id, 'order_type' => 'delivery', 'subtotal_price' => 1000]);
-        $oldEta = now()->addMinutes(45)->startOfMinute();
-        $actualStart = now()->subMinutes(6);
-        $delivery = Delivery::create([
-            'delivery_id' => 'RESCHEDULE-D1', 'order_id' => $order->order_id, 'address' => 'Schedule Road',
-            'D_payment_status' => 'paid', 'delivery_status' => 'preparing',
-            'preparation_estimated_at' => now()->subMinutes(10), 'preparation_started_at' => $actualStart,
-            'estimated_completion_at' => $oldEta,
-        ]);
+        [$order,$delivery,$admin] = $this->deliveryWorkflowFixture('NOSCHED');
+        $actual = now()->subMinutes(20);
+        $eta = now()->addHour();
+        $delivery->update(['delivery_status' => 'preparing', 'preparation_started_at' => $actual, 'estimated_completion_at' => $eta]);
         Sanctum::actingAs($admin);
-
-        $newEta = now()->addMinutes(70)->startOfMinute();
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", [
-            'action' => 'reschedule', 'estimated_completion_at' => $newEta->toDateTimeString(),
-            'reason' => 'Kitchen delay confirmed',
-        ])->assertOk();
-
-        $fresh = $delivery->fresh();
-        $this->assertSame($newEta->toDateTimeString(), $fresh->estimated_completion_at->toDateTimeString());
-        $this->assertSame($actualStart->toDateTimeString(), $fresh->preparation_started_at->toDateTimeString());
-        $this->assertDatabaseHas('order_workflow_events', ['order_id' => $order->order_id, 'action' => 'reschedule']);
-        $this->assertDatabaseHas('user_notifications', ['user_id' => $customer->user_id, 'type' => 'delivery_schedule_updated']);
-        $notification = \App\Models\UserNotification::where('user_id', $customer->user_id)->where('type', 'delivery_schedule_updated')->firstOrFail();
-        $this->assertStringContainsString($newEta->toIso8601String(), $notification->message);
-        $this->assertStringContainsString($oldEta->toIso8601String(), \App\Models\OrderWorkflowEvent::where('order_id', $order->order_id)->where('action', 'reschedule')->value('reason'));
+        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'reschedule', 'estimated_completion_at' => now()->addHours(2)->toDateTimeString(), 'reason' => 'Delay'])->assertUnprocessable();
+        $this->assertSame($actual->toDateTimeString(), $delivery->fresh()->preparation_started_at->toDateTimeString());
+        $this->assertSame($eta->toDateTimeString(), $delivery->fresh()->estimated_completion_at->toDateTimeString());
     }
 
-    public function test_dispatch_start_recalculates_eta_audits_old_and_new_estimates_and_notifies_customer(): void
+    public function test_dispatch_start_records_actual_time_without_overwriting_existing_estimates(): void
     {
-        $customer = User::create(['username' => 'dispatch-eta-customer', 'email' => 'dispatch-eta-customer@example.test']);
-        $admin = User::create(['username' => 'dispatch-eta-admin', 'email' => 'dispatch-eta-admin@example.test', 'role' => 'admin']);
-        $order = Order::create(['order_id' => 'DISPATCH-ETA-1', 'user_id' => $customer->user_id, 'order_type' => 'delivery', 'subtotal_price' => 1000]);
-        $order->forceFill(['stock_deducted_at' => now()->subMinutes(35)])->save();
-        $oldEta = now()->addMinutes(90)->startOfMinute();
-        $actualPrepStarted = now()->subMinutes(35);
-        $actualReady = now()->subMinutes(5);
-        $delivery = Delivery::create([
-            'delivery_id' => 'DISPATCH-ETA-D1', 'order_id' => $order->order_id, 'address' => 'ETA Road',
-            'estimated_duration_minutes' => 25, 'estimated_completion_at' => $oldEta,
-            'D_payment_status' => 'paid', 'delivery_status' => 'ready_for_pickup',
-            'preparation_started_at' => $actualPrepStarted, 'ready_at' => $actualReady,
-            'handoff_at' => now()->subMinutes(3), 'courier_received_at' => now()->subMinute(),
-        ]);
+        [$order,$delivery,$admin,$kitchen,$courier] = $this->deliveryWorkflowFixture('ETA');
+        $this->prepareDelivery($order, $delivery, $admin, $kitchen);
+        $this->claimForCourier($delivery, $admin, $courier);
+        $before = $delivery->fresh();
+        $eta = $before->estimated_completion_at;
+        $prep = $before->preparation_started_at;
+        $ready = $before->ready_at;
+        Carbon::setTestNow(now()->addMinutes(15));
         Sanctum::actingAs($admin);
-
         $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'start_delivery'])->assertOk();
-
         $fresh = $delivery->fresh();
-        $expectedEta = $fresh->delivery_started_at->copy()->addMinutes(25);
-        $event = \App\Models\OrderWorkflowEvent::where('order_id', $order->order_id)->where('action', 'start_delivery')->firstOrFail();
-        $this->assertSame($expectedEta->toDateTimeString(), $fresh->estimated_completion_at->toDateTimeString());
-        $this->assertSame('shipping', $fresh->delivery_status);
-        $this->assertStringContainsString($oldEta->toIso8601String(), $event->reason);
-        $this->assertStringContainsString($expectedEta->toIso8601String(), $event->reason);
-        $notice = \App\Models\UserNotification::where('user_id', $customer->user_id)->where('type', 'delivery_schedule_updated')->firstOrFail();
-        $this->assertStringContainsString($expectedEta->toIso8601String(), $notice->message);
-        $this->assertStringContainsString($fresh->delivery_started_at->toIso8601String(), $notice->message);
-        $this->assertSame($actualPrepStarted->toDateTimeString(), $fresh->preparation_started_at->toDateTimeString());
-        $this->assertSame($actualReady->toDateTimeString(), $fresh->ready_at->toDateTimeString());
+        $this->assertSame(now()->toDateTimeString(), $fresh->delivery_started_at->toDateTimeString());
+        $this->assertSame($eta->toDateTimeString(), $fresh->estimated_completion_at->toDateTimeString());
+        $this->assertSame($prep->toDateTimeString(), $fresh->preparation_started_at->toDateTimeString());
+        $this->assertSame($ready->toDateTimeString(), $fresh->ready_at->toDateTimeString());
+        $this->assertDatabaseHas('order_workflow_events', ['order_id' => $order->order_id, 'action' => 'start_delivery', 'from_state' => 'prepared', 'to_state' => 'shipping']);
     }
 
     public function test_dispatch_cancel_records_vnpay_refund_once(): void
@@ -764,55 +692,29 @@ class OrderWorkflowTest extends TestCase
         $this->assertSame(1, RefundRequest::where('order_id', $order->order_id)->count());
     }
 
-    public function test_dispatch_cancel_keeps_inventory_consumption_when_kitchen_already_started(): void
+    public function test_dispatch_cancel_is_rejected_after_kitchen_consumes_inventory(): void
     {
-        [$order, $ingredient] = $this->orderWithReservedIngredient('DCP-COOKED');
-        \App\Models\Stock::consumeReservationForOrder($order);
-        $customer = $order->user;
-        $admin = User::create(['username' => 'dispatch-cooked-admin', 'email' => 'dispatch-cooked-admin@example.test', 'role' => 'admin']);
-        $delivery = Delivery::create([
-            'delivery_id' => 'DC-COOKED', 'order_id' => $order->order_id, 'address' => 'Cooked Road',
-            'D_payment_status' => 'paid', 'delivery_status' => 'scheduled', 'preparation_started_at' => now()->subMinute(),
-        ]);
-        Bill::create([
-            'bill_id' => 'BC-COOKED', 'order_id' => $order->order_id, 'user_id' => $customer->user_id,
-            'total_price' => 1000, 'payment_method' => 'vnpay', 'payment_confirmed_at' => now(),
-        ]);
+        [$order,$delivery,$admin,$kitchen] = $this->deliveryWorkflowFixture('NOCANCEL');
+        $this->prepareDelivery($order, $delivery, $admin, $kitchen);
         Sanctum::actingAs($admin);
-
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", [
-            'action' => 'cancel', 'reason' => 'Operational emergency after cooking started',
-        ])->assertOk();
-
-        $this->assertSame('failed', $delivery->fresh()->delivery_status);
-        $this->assertSame('refund_pending', $delivery->fresh()->D_payment_status);
-        $this->assertDatabaseHas('refund_requests', ['order_id' => $order->order_id, 'refund_method' => 'vnpay', 'status' => 'pending']);
+        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'cancel', 'reason' => 'After cooking'])->assertConflict();
+        $this->assertSame('prepared', $delivery->fresh()->delivery_status);
+        $this->assertSame('paid', $delivery->fresh()->D_payment_status);
+        $this->assertDatabaseMissing('refund_requests', ['order_id' => $order->order_id]);
         $this->assertSame('consumed', IngredientReservation::where('order_id', $order->order_id)->value('status'));
-        $this->assertSame(1, IngredientStockTransaction::where('order_id', $order->order_id)->where('transaction_type', 'consumption')->count());
     }
 
-    public function test_delivery_exception_from_previous_day_cannot_be_resumed(): void
+    public function test_removed_resume_action_cannot_restart_old_delivery(): void
     {
-        $customer = User::create(['username' => 'stale-delivery-customer', 'email' => 'stale-delivery-customer@example.test']);
-        $admin = User::create(['username' => 'stale-delivery-admin', 'email' => 'stale-delivery-admin@example.test', 'role' => 'admin']);
-        $courier = User::create(['username' => 'stale-delivery-courier', 'email' => 'stale-delivery-courier@example.test', 'role' => 'staff']);
-        $order = Order::create(['order_id' => 'STALE-DELIVERY-1', 'user_id' => $customer->user_id, 'order_type' => 'delivery', 'subtotal_price' => 1000]);
-        $delivery = Delivery::create([
-            'delivery_id' => 'STALE-DELIVERY-D1', 'order_id' => $order->order_id, 'address' => 'Old delivery',
-            'courier_user_id' => $courier->user_id, 'D_payment_status' => 'paid', 'delivery_status' => 'delivery_exception',
-            'delivery_started_at' => now()->subDay(), 'rejection_reason' => 'Customer could not be reached yesterday',
-        ]);
+        [$order,$delivery,$admin] = $this->deliveryWorkflowFixture('NORESUME');
+        $delivery->update(['delivery_status' => 'shipping', 'delivery_started_at' => now()->subDay()]);
         Sanctum::actingAs($admin);
-
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", [
-            'action' => 'resume_delivery', 'reason' => 'Try again today',
-        ])->assertStatus(409);
-
-        $this->assertSame('delivery_exception', $delivery->fresh()->delivery_status);
-        $this->assertSame('Customer could not be reached yesterday', $delivery->fresh()->rejection_reason);
+        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'resume_delivery', 'reason' => 'Try again'])->assertUnprocessable();
+        $this->assertSame('shipping', $delivery->fresh()->delivery_status);
+        $this->assertNull($delivery->fresh()->delivered_at);
     }
 
-    public function test_no_show_food_handling_requires_real_kitchen_start_and_records_once_without_changing_consumed_stock(): void
+    public function test_removed_no_show_handling_cannot_deduct_stock_after_automatic_release(): void
     {
         Carbon::setTestNow(now()->setTime(8, 0));
         [$order, $ingredient] = $this->orderWithReservedIngredient('NOSHOW-HANDLING-1', 'booking_table');
@@ -820,12 +722,13 @@ class OrderWorkflowTest extends TestCase
         $booking = BookingTable::create([
             'booking_id' => 'NOSHOW-HANDLING-B1', 'order_id' => $order->order_id,
             'table_number' => 1, 'booking_date' => today()->subDay()->toDateString(), 'start_time' => '12:00:00', 'end_time' => '13:00:00',
-            'B_payment_status' => 'paid', 'booking_status' => 'no_show', 'preparation_estimated_at' => now()->subHour(),
+            'B_payment_status' => 'paid', 'booking_status' => 'scheduled', 'preparation_estimated_at' => now()->subHour(),
         ]);
         Sanctum::actingAs($admin);
 
         $url = "/api/admin/bookings/{$order->order_id}/workflow";
-        $this->postJson($url, ['action' => 'no_show_food_handling', 'handling' => 'waste', 'reason' => 'Discarded by kitchen'])->assertStatus(409);
+        Artisan::call('notifications:process-automatic');
+        $this->postJson($url, ['action' => 'no_show_food_handling', 'handling' => 'waste', 'reason' => 'Discarded by kitchen'])->assertUnprocessable();
         $this->postJson($url, ['action' => 'prep_start'])->assertStatus(409);
         $this->postJson($url, ['action' => 'ready'])->assertStatus(409);
 
@@ -834,37 +737,17 @@ class OrderWorkflowTest extends TestCase
         $this->assertSame('1000.000', IngredientStock::where('ingredient_id', $ingredient->ingredient_id)->value('quantity_left'));
     }
 
-    public function test_failed_delivery_resolution_queues_only_the_order_vnpay_refund(): void
+    public function test_removed_failure_resolution_does_not_create_refund(): void
     {
-        $admin = User::create(['username' => 'failed-resolution-admin', 'email' => 'failed-resolution-admin@example.test', 'role' => 'admin']);
-        $customer = User::create(['username' => 'failure-vnp', 'email' => 'failure-vnp@example.test']);
-        $orderId = 'FAIL-RES-VNP';
-        Order::create(['order_id' => $orderId, 'user_id' => $customer->user_id, 'order_type' => 'delivery', 'subtotal_price' => 1000]);
-        Bill::create([
-            'bill_id' => 'FAIL-BILL-VNP', 'order_id' => $orderId, 'user_id' => $customer->user_id,
-            'total_price' => 1000, 'sale_off_total_price' => 1000, 'payment_method' => 'vnpay', 'payment_confirmed_at' => now(),
-        ]);
-        $delivery = Delivery::create([
-            'delivery_id' => 'FAIL-DEL-VNP', 'order_id' => $orderId, 'address' => 'Failure Road',
-            'shipping_fee' => 15000, 'D_payment_status' => 'paid', 'delivery_status' => 'failed',
-        ]);
-
+        [$order,$delivery,$admin] = $this->deliveryWorkflowFixture('NORESOLVE');
+        $delivery->update(['delivery_status' => 'shipping', 'shipping_fee' => 15000]);
         Sanctum::actingAs($admin);
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", [
-            'action' => 'resolve_failure', 'resolution_reason' => 'Delivery cannot be completed',
-        ])->assertOk();
-        $this->assertDatabaseHas('refund_requests', [
-            'order_id' => $orderId, 'refund_method' => 'vnpay', 'status' => 'pending', 'amount' => 1000,
-        ]);
-        $this->assertSame('refund_pending', $delivery->fresh()->D_payment_status);
-        $this->assertDatabaseHas('user_notifications', ['user_id' => $customer->user_id, 'type' => 'delivery_resolution_updated']);
-        $this->assertSame(15000.0, (float) $delivery->fresh()->shipping_fee, 'The courier fee remains direct and is not converted into a restaurant refund amount.');
-
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", [
-            'action' => 'resolve_failure', 'resolution_reason' => 'Repeated resolution',
-        ])->assertOk();
-        $this->assertSame(1, RefundRequest::where('order_id', $orderId)->count());
+        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'resolve_failure', 'resolution_reason' => 'Cannot deliver'])->assertUnprocessable();
+        $this->assertSame('paid', $delivery->fresh()->D_payment_status);
+        $this->assertDatabaseMissing('refund_requests', ['order_id' => $order->order_id]);
+        $this->assertSame(15000, $delivery->fresh()->shipping_fee);
     }
+
     public function test_preordered_booking_ready_time_is_separate_and_cannot_be_overwritten(): void
     {
         Carbon::setTestNow(now()->setTime(8, 0));
@@ -874,26 +757,31 @@ class OrderWorkflowTest extends TestCase
             'booking_id' => 'BOOKING-READY-ROW', 'order_id' => $order->order_id,
             'table_number' => 1, 'booking_date' => today()->toDateString(),
             'start_time' => now()->addHours(2)->format('H:i:s'), 'end_time' => now()->addHours(3)->format('H:i:s'),
-            'B_payment_status' => 'paid', 'booking_status' => 'confirmed', 'prep_confirmed_at' => now()->subMinutes(30),
+            'B_payment_status' => 'paid', 'booking_status' => 'scheduled', 'prep_confirmed_at' => now()->subMinutes(30),
             'preparation_estimated_at' => now()->subMinute(),
         ]);
         Sanctum::actingAs($admin);
 
+        $kitchen = User::factory()->create(['role' => 'kitchen']);
+        $this->startKitchen($order, $admin, $kitchen);
+        Sanctum::actingAs($admin);
         $this->postJson("/api/admin/bookings/{$order->order_id}/workflow", ['action' => 'prep_start'])->assertOk();
         $this->assertSame('consumed', IngredientReservation::where('order_id', $order->order_id)->value('status'));
+        $this->finishKitchen($order, $kitchen);
+        Sanctum::actingAs($admin);
         $this->postJson("/api/admin/bookings/{$order->order_id}/workflow", ['action' => 'ready'])->assertOk();
         $readyAt = $booking->fresh()->ready_at;
         $this->assertNotNull($readyAt);
         $this->assertNotNull($booking->fresh()->preparation_estimated_at);
         $this->postJson("/api/admin/bookings/{$order->order_id}/workflow", ['action' => 'ready'])->assertStatus(409);
         $this->assertSame($readyAt->toDateTimeString(), $booking->fresh()->ready_at->toDateTimeString());
-        $this->assertSame('preparing', $booking->fresh()->booking_status);
+        $this->assertSame('prepared', $booking->fresh()->booking_status);
     }
 
     public function test_booking_transfer_keeps_source_order_and_creates_delivery_without_an_additional_payment(): void
     {
         [$order] = $this->orderWithReservedIngredient('BOOKING-TRANSFER-1', 'booking_table');
-        \App\Models\Stock::consumeReservationForOrder($order);
+        Stock::consumeReservationForOrder($order);
         $customer = $order->user;
         $admin = User::create(['username' => 'transfer-admin', 'email' => 'transfer-admin@example.test', 'role' => 'admin']);
         Bill::create(['bill_id' => 'TRANSFER-BILL-1', 'order_id' => $order->order_id, 'user_id' => $customer->user_id, 'total_price' => 1000, 'payment_method' => 'vnpay', 'payment_confirmed_at' => now()]);
@@ -904,11 +792,11 @@ class OrderWorkflowTest extends TestCase
             'B_payment_status' => 'paid', 'booking_status' => 'preparing', 'ready_at' => now(),
             'preparation_started_at' => now()->subMinutes(20),
         ]);
-        $distance = \Mockery::mock(\App\Services\DeliveryDistanceService::class);
+        $distance = \Mockery::mock(DeliveryDistanceService::class);
         $distance->shouldReceive('calculateForAddress')->once()->with('New delivery address')->andReturn([
             'lat' => 10.1, 'lng' => 106.1, 'distance_km' => 2.5, 'duration_minutes' => 12, 'shipping_fee' => 0,
         ]);
-        $this->app->instance(\App\Services\DeliveryDistanceService::class, $distance);
+        $this->app->instance(DeliveryDistanceService::class, $distance);
         Sanctum::actingAs($customer);
 
         $response = $this->postJson('/api/booking-delivery-transfers', [
@@ -923,7 +811,7 @@ class OrderWorkflowTest extends TestCase
 
         $this->assertSame('booking_table', $order->fresh()->order_type);
         $this->assertSame('converted_to_delivery', $booking->fresh()->booking_status);
-        $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'D_payment_status' => 'paid', 'delivery_status' => 'ready_for_pickup', 'shipping_fee' => 0]);
+        $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'D_payment_status' => 'paid', 'delivery_status' => 'prepared', 'shipping_fee' => 0]);
         $this->assertSame('accepted', BookingDeliveryTransfer::whereKey($transferId)->value('status'));
         $this->assertSame(2, (int) $customer->fresh()->cancel_attempts_left);
         $this->postJson("/api/booking-delivery-transfers/{$transferId}/review", ['action' => 'accept'])->assertOk();
@@ -947,14 +835,14 @@ class OrderWorkflowTest extends TestCase
             'booking_id' => 'BTR-BOOK', 'order_id' => $order->order_id,
             'table_number' => 3, 'booking_date' => today()->toDateString(),
             'start_time' => now()->addHour()->format('H:i:s'), 'end_time' => now()->addHours(2)->format('H:i:s'),
-            'B_payment_status' => 'paid', 'booking_status' => 'confirmed',
+            'B_payment_status' => 'paid', 'booking_status' => 'scheduled',
             'preparation_estimated_at' => $prepAt,
         ]);
-        $distance = \Mockery::mock(\App\Services\DeliveryDistanceService::class);
+        $distance = \Mockery::mock(DeliveryDistanceService::class);
         $distance->shouldReceive('calculateForAddress')->once()->with('New early-transfer address')->andReturn([
             'lat' => 10.2, 'lng' => 106.2, 'distance_km' => 2.0, 'duration_minutes' => 15, 'shipping_fee' => 0,
         ]);
-        $this->app->instance(\App\Services\DeliveryDistanceService::class, $distance);
+        $this->app->instance(DeliveryDistanceService::class, $distance);
         Sanctum::actingAs($customer);
 
         $request = $this->postJson('/api/booking-delivery-transfers', [
@@ -962,7 +850,7 @@ class OrderWorkflowTest extends TestCase
         ])->assertOk();
         $transferId = $request->json('data.transfer_id');
         $this->assertSame('awaiting_dispatch', $request->json('data.status'));
-        $this->assertSame('confirmed', $request->json('data.previous_booking_status'));
+        $this->assertSame('scheduled', $request->json('data.previous_booking_status'));
 
         Sanctum::actingAs($admin);
         $accepted = $this->postJson("/api/booking-delivery-transfers/{$transferId}/review", ['action' => 'accept'])->assertOk();
@@ -990,11 +878,11 @@ class OrderWorkflowTest extends TestCase
             'B_payment_status' => 'paid', 'booking_status' => 'preparing', 'ready_at' => now(),
             'preparation_started_at' => now()->subMinutes(20),
         ]);
-        $distance = \Mockery::mock(\App\Services\DeliveryDistanceService::class);
+        $distance = \Mockery::mock(DeliveryDistanceService::class);
         $distance->shouldReceive('calculateForAddress')->once()->andReturn([
             'lat' => 10.1, 'lng' => 106.1, 'distance_km' => 3.5, 'duration_minutes' => 15, 'shipping_fee' => 2500,
         ]);
-        $this->app->instance(\App\Services\DeliveryDistanceService::class, $distance);
+        $this->app->instance(DeliveryDistanceService::class, $distance);
         Sanctum::actingAs($customer);
 
         $response = $this->postJson('/api/booking-delivery-transfers', [
@@ -1006,7 +894,7 @@ class OrderWorkflowTest extends TestCase
         Sanctum::actingAs($admin);
         $this->postJson("/api/booking-delivery-transfers/{$transferId}/review", ['action' => 'accept'])->assertOk();
         $this->assertSame('accepted', BookingDeliveryTransfer::whereKey($transferId)->value('status'));
-        $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'delivery_status' => 'ready_for_pickup', 'shipping_fee' => 0]);
+        $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'delivery_status' => 'prepared', 'shipping_fee' => 0]);
         $this->assertSame('converted_to_delivery', BookingTable::where('order_id', $order->order_id)->value('booking_status'));
         $this->assertSame(1, (int) $customer->fresh()->cancel_attempts_left);
         $this->assertSame(0, $customer->fresh()->availableCancelAttempts());
@@ -1024,19 +912,19 @@ class OrderWorkflowTest extends TestCase
             'booking_id' => 'BTR-ARRIVED-ROW', 'order_id' => $order->order_id,
             'table_number' => 5, 'booking_date' => today()->toDateString(),
             'start_time' => now()->addHour()->format('H:i:s'), 'end_time' => now()->addHours(2)->format('H:i:s'),
-            'B_payment_status' => 'paid', 'booking_status' => 'guest_arrived',
+            'B_payment_status' => 'paid', 'booking_status' => 'diner_arrived',
             'customer_arrival_reported_at' => now()->subMinutes(5), 'guest_arrived_at' => now(),
         ]);
-        $distance = \Mockery::mock(\App\Services\DeliveryDistanceService::class);
+        $distance = \Mockery::mock(DeliveryDistanceService::class);
         $distance->shouldNotReceive('calculateForAddress');
-        $this->app->instance(\App\Services\DeliveryDistanceService::class, $distance);
+        $this->app->instance(DeliveryDistanceService::class, $distance);
         Sanctum::actingAs($order->user);
 
         $this->postJson('/api/booking-delivery-transfers', [
             'order_id' => $order->order_id, 'address' => 'Current delivery address', 'reason' => 'Guest changed plans',
         ])->assertStatus(422);
 
-        $this->assertSame('guest_arrived', $booking->fresh()->booking_status);
+        $this->assertSame('diner_arrived', $booking->fresh()->booking_status);
         $this->assertDatabaseMissing('booking_delivery_transfers', ['order_id' => $order->order_id]);
     }
 
@@ -1056,7 +944,7 @@ class OrderWorkflowTest extends TestCase
         Carbon::setTestNow();
     }
 
-    public function test_vnpay_booking_cancellation_enters_refund_pending_without_consuming_cancel_attempt_twice(): void
+    public function test_vnpay_booking_cancellation_waits_for_admin_approval_then_enters_refund_queue(): void
     {
         $customer = User::create(['username' => 'cancel-booking-customer', 'email' => 'cancel-booking-customer@example.test', 'cancel_attempts_left' => 2]);
         $order = Order::create(['order_id' => 'CANCEL-BOOKING-VNP', 'user_id' => $customer->user_id, 'order_type' => 'booking_table', 'subtotal_price' => 1000]);
@@ -1064,23 +952,168 @@ class OrderWorkflowTest extends TestCase
         BookingTable::create([
             'booking_id' => 'CANCEL-BOOKING-ROW', 'order_id' => $order->order_id, 'table_number' => 1,
             'booking_date' => today()->toDateString(), 'start_time' => now()->addHour()->format('H:i:s'), 'end_time' => now()->addHours(2)->format('H:i:s'),
-            'B_payment_status' => 'paid', 'booking_status' => 'confirmed', 'preparation_estimated_at' => now()->subMinute(),
+            'B_payment_status' => 'paid', 'booking_status' => 'scheduled', 'preparation_estimated_at' => now()->subMinute(),
         ]);
         Sanctum::actingAs($customer);
 
         $cancelPayload = ['request_reason' => 'Unable to attend', 'bank_account_number' => '1234567890', 'bank_name' => 'Test Bank', 'account_holder_name' => 'Test Customer'];
-        $this->postJson('/api/orders/' . $order->order_id . '/refund-request', $cancelPayload)->assertOk();
+        $refundResponse = $this->postJson('/api/orders/'.$order->order_id.'/refund-request', $cancelPayload)->assertOk()->assertJsonPath('data.status', 'cancellation_pending');
+        $refundId = $refundResponse->json('data.refund_request_id');
+        $this->assertDatabaseHas('booking_tables', ['order_id' => $order->order_id, 'booking_status' => 'cancellation_pending', 'B_payment_status' => 'paid']);
+        $this->assertDatabaseHas('refund_requests', ['order_id' => $order->order_id, 'status' => 'cancellation_pending', 'customer_cancelled' => true]);
+        $admin = User::create(['username' => 'cancel-booking-admin', 'email' => 'cancel-booking-admin@example.test', 'role' => 'admin']);
+        Sanctum::actingAs($admin);
+        $this->postJson('/api/admin/refunds/'.$refundId.'/approve-cancellation')->assertOk()->assertJsonPath('data.status', 'pending');
         $this->assertDatabaseHas('booking_tables', ['order_id' => $order->order_id, 'booking_status' => 'cancelled', 'B_payment_status' => 'refund_pending']);
-        $this->assertDatabaseHas('refund_requests', ['order_id' => $order->order_id, 'status' => 'pending', 'customer_cancelled' => true]);
+        Sanctum::actingAs($customer);
         $this->assertSame(2, (int) $customer->fresh()->cancel_attempts_left);
         $this->assertSame(1, $customer->fresh()->availableCancelAttempts());
-        $this->postJson('/api/orders/' . $order->order_id . '/refund-request', $cancelPayload + ['request_reason' => 'Duplicate'])->assertOk();
-        $this->assertSame(1, \App\Models\RefundRequest::where('order_id', $order->order_id)->count());
+        $this->postJson('/api/orders/'.$order->order_id.'/refund-request', $cancelPayload + ['request_reason' => 'Duplicate'])->assertOk();
+        $this->assertSame(1, RefundRequest::where('order_id', $order->order_id)->count());
         $this->assertSame(2, (int) $customer->fresh()->cancel_attempts_left);
         $this->assertSame(1, $customer->fresh()->availableCancelAttempts());
     }
 
-    private function orderWithReservedIngredient(string $orderId, string $type = 'delivery'): array
+    public function test_kitchen_completion_requires_every_portion_and_rejects_extra_prepared_events(): void
+    {
+        [$order, $delivery, $admin, $kitchen, , $ingredient] = $this->deliveryWorkflowFixture('PORTION-GUARD');
+        $item = $order->items->first();
+        $item->update(['quantity' => 2]);
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'accept'])->assertOk();
+        $this->startKitchen($order, $admin, $kitchen);
+        $stockAfterStart = IngredientStock::where('ingredient_id', $ingredient->ingredient_id)->value('quantity_left');
+        $documentsAfterStart = StockDocument::count();
+        $this->assertSame('800.000', $stockAfterStart);
+        $completeUrl = "/api/kitchen/orders/{$order->order_id}/complete";
+        $portionUrl = "/api/kitchen/orders/{$order->order_id}/items/{$item->order_item_id}/prepared";
+
+        $this->postJson($completeUrl)->assertConflict();
+        $this->postJson($portionUrl)->assertOk()->assertJsonPath('prepared_quantity', 1)
+            ->assertJsonPath('order_ready_to_complete', false);
+        $this->postJson($completeUrl)->assertConflict();
+        $this->assertSame('cooking', KitchenOrderRun::findOrFail($order->order_id)->status);
+        $this->assertNull(KitchenOrderRun::findOrFail($order->order_id)->completed_at);
+
+        $this->postJson($portionUrl)->assertOk()->assertJsonPath('prepared_quantity', 2)
+            ->assertJsonPath('order_ready_to_complete', true);
+        $this->postJson($portionUrl)->assertConflict();
+        $this->postJson($completeUrl)->assertOk();
+        $completedAt = KitchenOrderRun::findOrFail($order->order_id)->completed_at->toIso8601String();
+        $this->postJson($completeUrl)->assertConflict();
+        $this->assertSame($completedAt, KitchenOrderRun::findOrFail($order->order_id)->completed_at->toIso8601String());
+        $this->assertSame(2, (int) $item->fresh()->prepared_quantity);
+        $this->assertSame(2, DB::table('order_workflow_events')->where('order_id', $order->order_id)->where('action', 'kitchen_item_prepared')->count());
+        $this->assertSame(1, DB::table('order_workflow_events')->where('order_id', $order->order_id)->where('action', 'kitchen_order_completed')->count());
+        $this->assertSame($stockAfterStart, IngredientStock::where('ingredient_id', $ingredient->ingredient_id)->value('quantity_left'));
+        $this->assertSame($documentsAfterStart, StockDocument::count());
+    }
+
+    public function test_courier_stays_busy_until_customer_receipt_then_can_claim_next_published_order(): void
+    {
+        [$firstOrder, $firstDelivery, $admin, $kitchen, $courier] = $this->deliveryWorkflowFixture('BUSY-FIRST');
+        [$secondOrder, $secondDelivery] = $this->deliveryWorkflowFixture('BUSY-SECOND');
+        $this->prepareDelivery($firstOrder, $firstDelivery, $admin, $kitchen);
+        $this->prepareDelivery($secondOrder, $secondDelivery, $admin, $kitchen);
+        $this->claimForCourier($firstDelivery, $admin, $courier);
+        $claimNext = "/api/courier/deliveries/{$secondDelivery->delivery_id}/claim";
+
+        $this->postJson($claimNext)->assertConflict();
+        $this->getJson('/api/courier/deliveries')->assertOk()->assertJsonCount(0, 'queue')
+            ->assertJsonPath('active.delivery_id', $firstDelivery->delivery_id);
+        $this->assertNull($secondDelivery->fresh()->courier_user_id);
+
+        Sanctum::actingAs($admin);
+        $workflow = "/api/admin/deliveries/{$firstDelivery->delivery_id}/workflow";
+        $this->postJson($workflow, ['action' => 'start_delivery'])->assertOk();
+        Sanctum::actingAs($courier);
+        $this->postJson("/api/courier/deliveries/{$firstDelivery->delivery_id}/arrived")->assertOk();
+        Sanctum::actingAs($admin);
+        $this->postJson($workflow, ['action' => 'confirm_arrival'])->assertOk();
+        Sanctum::actingAs($courier);
+        $this->postJson($claimNext)->assertConflict();
+        $this->assertSame('awaiting_customer', $firstDelivery->fresh()->delivery_status);
+
+        Sanctum::actingAs($firstOrder->user);
+        $this->postJson("/api/deliveries/{$firstDelivery->delivery_id}/confirm-received")->assertOk();
+        Sanctum::actingAs($courier);
+        $this->getJson('/api/courier/deliveries')->assertOk()->assertJsonPath('active', null)
+            ->assertJsonFragment(['delivery_id' => $secondDelivery->delivery_id]);
+        $this->postJson($claimNext)->assertOk();
+        $this->assertSame($courier->user_id, $secondDelivery->fresh()->courier_user_id);
+        $this->assertSame('prepared', $secondDelivery->fresh()->delivery_status);
+        $this->assertSame(1, DB::table('order_workflow_events')->where('order_id', $secondOrder->order_id)->where('action', 'courier_claimed')->count());
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow('2026-12-04 10:00:00');
+        Mail::fake();
+        Http::preventStrayRequests();
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    private function deliveryWorkflowFixture(string $id): array
+    {
+        [$order,$ingredient] = $this->orderWithReservedIngredient($id, reserve: false);
+        Bill::create(['bill_id' => 'B-'.$id, 'order_id' => $id, 'user_id' => $order->user_id, 'total_price' => 1000, 'payment_method' => 'vnpay', 'payment_confirmed_at' => now()]);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $kitchen = User::factory()->create(['role' => 'kitchen']);
+        $courier = User::factory()->create(['role' => 'staff']);
+        UserOrderTaskPermission::create(['user_id' => $courier->user_id, 'permissions' => ['courier']]);
+        $delivery = Delivery::create(['delivery_id' => 'D-'.$id, 'order_id' => $id, 'address' => 'Test Road', 'D_payment_status' => 'paid', 'delivery_status' => 'waiting_approval', 'estimated_duration_minutes' => 20]);
+
+        return [$order, $delivery, $admin, $kitchen, $courier, $ingredient];
+    }
+
+    private function startKitchen(Order $order, User $admin, User $kitchen): void
+    {
+        Bill::firstOrCreate(['order_id' => $order->order_id], ['bill_id' => 'B-'.$order->order_id, 'user_id' => $order->user_id, 'total_price' => 1000, 'payment_method' => 'vnpay', 'payment_confirmed_at' => now()]);
+        Sanctum::actingAs($admin);
+        $this->postJson('/api/admin/kitchen-orders/dispatch')->assertOk()->assertJsonFragment(['order_ids' => [$order->order_id]]);
+        Sanctum::actingAs($kitchen);
+        $this->postJson('/api/kitchen/orders/accept-all')->assertOk()->assertJsonFragment(['accepted_order_ids' => [$order->order_id]]);
+    }
+
+    private function finishKitchen(Order $order, User $kitchen): void
+    {
+        Sanctum::actingAs($kitchen);
+        foreach ($order->items as $item) {
+            for ($i = 0; $i < $item->quantity; $i++) {
+                $this->postJson("/api/kitchen/orders/{$order->order_id}/items/{$item->order_item_id}/prepared")->assertOk();
+            }
+        }
+        $this->postJson("/api/kitchen/orders/{$order->order_id}/complete")->assertOk();
+    }
+
+    private function prepareDelivery(Order $order, Delivery $delivery, User $admin, User $kitchen): void
+    {
+        Sanctum::actingAs($admin);
+        $url = "/api/admin/deliveries/{$delivery->delivery_id}/workflow";
+        $this->postJson($url, ['action' => 'accept'])->assertOk();
+        $this->startKitchen($order, $admin, $kitchen);
+        Sanctum::actingAs($admin);
+        $this->postJson($url, ['action' => 'prep_start'])->assertOk();
+        $this->finishKitchen($order, $kitchen);
+        Sanctum::actingAs($admin);
+        $this->postJson($url, ['action' => 'ready'])->assertOk();
+    }
+
+    private function claimForCourier(Delivery $delivery, User $admin, User $courier): void
+    {
+        Sanctum::actingAs($admin);
+        $this->postJson('/api/admin/deliveries/dispatch-all')->assertOk();
+        Sanctum::actingAs($courier);
+        $this->postJson("/api/courier/deliveries/{$delivery->delivery_id}/claim")->assertOk();
+    }
+
+    private function orderWithReservedIngredient(string $orderId, string $type = 'delivery', bool $reserve = true): array
     {
         $customer = User::create(['username' => "customer-{$orderId}", 'email' => "{$orderId}@example.test"]);
         $order = Order::create(['order_id' => $orderId, 'user_id' => $customer->user_id, 'order_type' => $type, 'subtotal_price' => 1000]);
@@ -1097,7 +1130,8 @@ class OrderWorkflowTest extends TestCase
             'ingredient_quantities_snapshot' => [['ingredient_id' => $ingredient->ingredient_id, 'ingredient_name' => 'Test rice', 'quantity' => 100, 'unit' => 'g']],
         ]);
         $order->load('items');
-        \App\Models\Stock::reserveForOrder($order, today()->toDateString());
+        if ($reserve) Stock::reserveForOrder($order, today()->toDateString());
+
         return [$order, $ingredient];
     }
 }

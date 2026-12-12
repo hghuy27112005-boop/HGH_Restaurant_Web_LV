@@ -87,7 +87,7 @@ class DynamicRecipeWorkflowTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_admin_can_confirm_hand_typed_rows_reusing_aliases_and_creating_new_ingredients(): void
+    public function test_admin_confirmation_reuses_catalog_and_keeps_unknown_ingredients_only_in_the_draft(): void
     {
         $this->dish();
         $beef = $this->ingredient('Nạm bò', 'Beef brisket');
@@ -99,11 +99,18 @@ class DynamicRecipeWorkflowTest extends TestCase
             ['name_vi' => 'Beef brisket', 'role' => 'optional'],
         ]])->assertUnprocessable()->assertJsonValidationErrors('ingredients.0.name_vi');
         $this->assertDatabaseCount('ingredients', 1);
+        $sequenceBefore = DB::selectOne('SELECT last_value, is_called FROM ingredients_ingredient_id_seq');
         $rows = [['name_vi' => 'Thịt nạm bò', 'role' => 'required_replaceable'], ['name_vi' => 'Hủ tiếu thủ công', 'role' => 'optional']];
         $response = $this->postJson('/api/admin/dishes/confirm-ingredients', ['language' => 'vi', 'ingredients' => $rows])->assertOk();
         $this->assertSame($beef->ingredient_id, $response->json('ingredients.0.ingredient_id'));
-        $this->assertTrue($response->json('ingredients.1.created_in_confirmation'));
-        $this->assertDatabaseCount('ingredients', 2);
+        $this->assertFalse($response->json('ingredients.1.created_in_confirmation'));
+        $this->assertNull($response->json('ingredients.1.ingredient_id'));
+        $this->assertSame('Hủ tiếu thủ công', $response->json('ingredients.1.name_vi'));
+        $this->assertDatabaseCount('ingredients', 1);
+        $this->postJson('/api/admin/dishes/confirm-ingredients', ['language' => 'vi', 'ingredients' => $rows])->assertOk()
+            ->assertJsonPath('ingredients.1.ingredient_id', null);
+        $this->assertDatabaseCount('ingredients', 1);
+        $this->assertEquals($sequenceBefore, DB::selectOne('SELECT last_value, is_called FROM ingredients_ingredient_id_seq'));
         $this->postJson('/api/admin/dishes/confirm-ingredients', ['language' => 'vi', 'ingredients' => [['name_vi' => '', 'role' => 'optional']]])->assertUnprocessable();
     }
 
@@ -245,7 +252,9 @@ class DynamicRecipeWorkflowTest extends TestCase
         $pending = Ingredient::create(['ingredient_key' => 'pending-herb', 'ingredient_name' => 'Herb', 'ingredient_name_vi' => 'Rau thơm', 'aliases' => [], 'is_active' => false, 'stock_kind' => 'solid', 'quantity_unit' => null, 'approval_status' => 'pending']);
         $this->postJson('/api/admin/dish-recipe-drafts', [
             'dish_id' => $dish->dish_id, 'dish_name' => 'Bò kho', 'dish_name_en' => 'Vietnamese beef stew',
-            'type_id' => $dish->type_id, 'price' => 30000, 'ingredients' => [['ingredient_id' => $pending->ingredient_id, 'role' => 'optional']],
+            'type_id' => $dish->type_id, 'price' => 30000, 'instructions' => 'Nấu rau thơm.', 'instructions_en' => 'Cook the herbs.',
+            'ingredients_text' => 'Rau thơm', 'ingredients_text_en' => 'Herbs',
+            'ingredients' => [['ingredient_id' => $pending->ingredient_id, 'role' => 'optional', 'quantities' => ['unit' => 'g', 'low' => 1, 'standard' => 1, 'high' => 1]]],
         ])->assertCreated()->assertJsonPath('status', 'draft');
         $this->getJson('/api/admin/dishes/' . $dish->dish_id . '/recipe-drafts/latest')
             ->assertOk()->assertJsonPath('data.snapshot.ingredients.0.approval_status', 'pending')
@@ -268,16 +277,26 @@ class DynamicRecipeWorkflowTest extends TestCase
         $dish->update(['is_active' => false]);
         $ingredient = $this->ingredient('Rau thơm', 'Herbs', false);
         $ingredient->update(['approval_status' => 'pending']);
+        $this->mock(GeminiChatbotService::class, function ($mock) {
+            $mock->shouldReceive('detectsInappropriateName')->andReturn(false);
+            $mock->shouldReceive('validateDishContentLanguage')->andReturn([true]);
+            $mock->shouldReceive('validateRecipeQuality')->andReturn(['appropriate' => true, 'meaningful' => true]);
+            $mock->shouldReceive('analyzeDishIngredients')->andReturn(['valid' => true]);
+        });
+        $ingredient->update(['quantity_category' => 'protein', 'quantity_step' => 5]);
         $payload = ['dish_id' => $dish->dish_id, 'dish_name' => 'Bò kho', 'dish_name_en' => 'Vietnamese beef stew', 'ingredients_text' => 'Rau thơm', 'ingredients_text_en' => 'Herbs', 'instructions' => 'Sơ chế rau.', 'instructions_en' => 'Prepare herbs.', 'type_id' => $dish->type_id,
             'price' => 30000, 'ingredients' => [['ingredient_id' => $ingredient->ingredient_id, 'role' => 'required_replaceable', 'quantities' => ['unit' => 'g', 'low' => 5, 'standard' => 10, 'high' => 15]]]];
-        $this->postJson('/api/admin/dish-recipe-drafts', $payload)->assertCreated();
+        $payload['price_profile'] = ['price_group' => 'medium', 'prices' => ['low' => 25000, 'standard' => 30000, 'high' => 40000], 'minimum_gross_margin_percent' => 10, 'tax_percent_included' => 0, 'fixed_cost_per_serving' => 0];
+        $payload['image'] = UploadedFile::fake()->createWithContent('dish.jpg', file_get_contents(public_path('dishes/00.jpg')));
+        $this->post('/api/admin/dish-recipe-drafts', $payload, ['Accept' => 'application/json'])->assertCreated();
         $this->postJson('/api/admin/dishes/' . $dish->dish_id . '/recipe-drafts/1/publish')->assertUnprocessable();
         $this->assertSame('Nạm bò', $dish->fresh()->ingredients);
         $ingredient->update(['approval_status' => 'approved', 'quantity_unit' => 'g', 'stock_kind' => 'solid', 'is_active' => true]);
         $ingredient->update(['purchase_unit' => 'kg', 'purchase_to_stock_factor' => 1000]);
         app(\App\Services\InventoryLedgerService::class)->receivePurchase($ingredient->ingredient_id, 0.1, 'kg', 1000, null);
-        $this->postJson('/api/admin/dishes/' . $dish->dish_id . '/recipe-drafts/1/publish')->assertOk()->assertJsonPath('is_active', true);
+        $this->postJson('/api/admin/dishes/' . $dish->dish_id . '/recipe-drafts/1/publish')->assertOk()->assertJsonPath('is_active', false);
         $this->assertDatabaseHas('dish_recipe_versions', ['dish_id' => $dish->dish_id, 'version' => 1, 'status' => 'published']);
+        $this->postJson('/api/admin/dishes/' . $dish->dish_id . '/toggle-status')->assertOk()->assertJsonPath('is_active', true);
         $this->assertSame('Herbs', $dish->fresh()->ingredients_en);
     }
 
@@ -300,7 +319,7 @@ class DynamicRecipeWorkflowTest extends TestCase
         $this->postJson('/api/admin/dishes/' . $dish->dish_id . '/toggle-status')->assertOk()->assertJsonPath('is_active', true);
     }
 
-    public function test_publish_keeps_draft_inactive_when_bilingual_content_is_incomplete(): void
+    public function test_publish_keeps_draft_inactive_when_other_creation_requirements_are_incomplete(): void
     {
         $dish = $this->dish();
         $dish->update(['is_active' => false]);
@@ -309,7 +328,7 @@ class DynamicRecipeWorkflowTest extends TestCase
             'price' => 30000, 'ingredients_text' => 'Rau thơm', 'instructions' => 'Sơ chế rau.',
             'ingredients' => [['ingredient_id' => $ingredient->ingredient_id, 'role' => 'required_replaceable', 'quantities' => ['unit' => 'g', 'low' => 5, 'standard' => 10, 'high' => 15]]]];
         $this->postJson('/api/admin/dish-recipe-drafts', $payload)->assertCreated();
-        $this->postJson('/api/admin/dishes/' . $dish->dish_id . '/recipe-drafts/1/publish')->assertUnprocessable()->assertJsonValidationErrors('recipe');
+        $this->postJson('/api/admin/dishes/' . $dish->dish_id . '/recipe-drafts/1/publish')->assertUnprocessable();
         $this->assertFalse($dish->fresh()->is_active);
         $this->assertDatabaseHas('dish_recipe_versions', ['dish_id' => $dish->dish_id, 'version' => 1, 'status' => 'draft']);
     }

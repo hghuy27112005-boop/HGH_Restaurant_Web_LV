@@ -15,6 +15,7 @@ class OrderItem extends Model
         'order_id',
         'dish_id',
         'quantity',
+        'prepared_quantity',
         'unit_price',
         'price_tier',
         'ingredient_quantities_snapshot',
@@ -22,6 +23,7 @@ class OrderItem extends Model
 
     protected $casts = [
         'quantity' => 'integer',
+        'prepared_quantity' => 'integer',
         'unit_price' => 'decimal:2',
         'ingredient_quantities_snapshot' => 'array',
         'created_at' => 'datetime',

@@ -3,20 +3,38 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { notificationAPI } from '../services/api';
 
+const PAGE_SIZE = 10;
+
+const sortNewestFirst = (items) => [...items].sort((left, right) => {
+    const dateDifference = Date.parse(right.created_at) - Date.parse(left.created_at);
+    return dateDifference || Number(right.id) - Number(left.id);
+});
+
 const NotificationCenter = ({ isDarkPage }) => {
     const { t, i18n } = useTranslation();
     const rootRef = useRef(null);
+    const loadedCountRef = useRef(0);
+    const loadingMoreRef = useRef(false);
     const [open, setOpen] = useState(false);
     const [notifications, setNotifications] = useState([]);
     const [unreadCount, setUnreadCount] = useState(0);
+    const [nextCursor, setNextCursor] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [loadingMore, setLoadingMore] = useState(false);
     const [error, setError] = useState('');
 
     const refreshNotifications = useCallback(async () => {
         try {
-            const response = await notificationAPI.getAll();
-            setNotifications(response.data.data);
+            const response = await notificationAPI.getAll({ limit: PAGE_SIZE });
+            const latest = response.data?.data || [];
+            setNotifications((current) => {
+                const latestIds = new Set(latest.map((item) => item.id));
+                const merged = sortNewestFirst([...latest, ...current.filter((item) => !latestIds.has(item.id))]);
+                loadedCountRef.current = merged.length;
+                return merged;
+            });
             setUnreadCount(response.data.unread_count);
+            if (loadedCountRef.current <= PAGE_SIZE) setNextCursor(response.data?.next_cursor || null);
             setError('');
         } catch (requestError) {
             setError(requestError.response?.data?.message || t('notifications.loadError'));
@@ -69,6 +87,30 @@ const NotificationCenter = ({ isDarkPage }) => {
             setUnreadCount(0);
         } catch (requestError) {
             setError(requestError.response?.data?.message || t('notifications.markAllReadError'));
+        }
+    };
+
+    const loadMore = async () => {
+        if (!nextCursor || loadingMoreRef.current) return;
+        loadingMoreRef.current = true;
+        setLoadingMore(true);
+        try {
+            const response = await notificationAPI.getAll({ limit: PAGE_SIZE, cursor: nextCursor });
+            const older = response.data?.data || [];
+            setNotifications((current) => {
+                const currentIds = new Set(current.map((item) => item.id));
+                const merged = sortNewestFirst([...current, ...older.filter((item) => !currentIds.has(item.id))]);
+                loadedCountRef.current = merged.length;
+                return merged;
+            });
+            setUnreadCount(response.data?.unread_count || 0);
+            setNextCursor(response.data?.next_cursor || null);
+            setError('');
+        } catch (requestError) {
+            setError(requestError.response?.data?.message || t('notifications.loadError'));
+        } finally {
+            loadingMoreRef.current = false;
+            setLoadingMore(false);
         }
     };
 
@@ -138,6 +180,11 @@ const NotificationCenter = ({ isDarkPage }) => {
                                     </time>
                                 </button>
                             ))
+                        )}
+                        {!loading && nextCursor && (
+                            <button type="button" onClick={loadMore} disabled={loadingMore} className="w-full min-h-11 px-4 py-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60">
+                                {loadingMore ? t('notifications.loading') : t('notifications.loadMore')}
+                            </button>
                         )}
                     </div>
                 </section>

@@ -35,6 +35,7 @@ TRANG CHỦ / HOME (/):
 THỰC ĐƠN / MENU (/menu):
 - Khi hỏi cách xem món đề xuất, chỉ rõ mở ô Bộ lọc ngay dưới tiêu đề Thực đơn rồi chọn Đề xuất cho bạn (đây là tùy chọn bên trong danh sách lựa chọn, không phải nút bên dưới khung lọc). Nếu chưa chọn yêu thích, bấm nút chọn món yêu thích ở vùng bên dưới bộ lọc, chọn rồi xác nhận; kết quả đề xuất hiện tại vùng đó. Nếu đã thiết lập thì xem kết quả, mở mục nếu thu gọn. Một câu “chọn mục đề xuất dưới bộ lọc” chưa đủ vì không chỉ cách mở danh sách lựa chọn và bước thiết lập lần đầu.
 - Dưới tiêu đề là khung lọc: ô Tìm kiếm/Search và ô Bộ lọc/Filter, màn rộng cạnh nhau, mobile xếp dọc. Dropdown có Tất cả loại, ⭐ Bestseller, Đề xuất cho bạn và các loại món. Tìm tên có gợi ý và nút x để xóa; chế độ đề xuất khóa ô tìm kiếm.
+- Dưới hai ô tìm kiếm và bộ lọc là các ô checkbox có viền ôm nội dung: khách đăng nhập có “Chỉ xem món đã ăn trong tháng này”; mọi khách có “Chỉ hiện món còn hàng” (mặc định bật, có thể bỏ tick). Hai ô nằm cạnh nhau khi đủ chỗ và tự xuống dòng nguyên ô trên màn hẹp. Có thể bật đồng thời; chúng lọc danh sách menu, không xuất hiện ở chế độ Đề xuất cho bạn.
 - Dưới bộ lọc là lưới món (một cột trên màn hẹp, nhiều cột trên màn rộng). Mỗi thẻ có ảnh phía trên; phía dưới tên, giá, nhãn bán chạy nếu có, Xem chi tiết món; cuối thẻ là Đặt Ship và Đặt Bàn. Muốn mở chi tiết, tìm nút Xem chi tiết món trong thẻ, không bấm chọn thẻ như hộp Rating.
 - Khi chọn Đề xuất cho bạn, vùng dưới bộ lọc thay bằng các mục món yêu thích đã chọn và kết quả đề xuất có thể thu gọn; nút chọn lại món yêu thích nằm phía dưới các mục đó. Nếu chưa thiết lập, thấy lời giới thiệu và nút chọn món yêu thích. Hộp chọn yêu thích có danh sách, chọn rồi xác nhận.
 - Hộp Đặt món mở từ nút Ship/Bàn. Mốc nhận diện là ba mức khẩu phần/giá nếu món có nhiều mức, tiếp đến điều khiển số lượng và tổng tiền, rồi Thêm vào giỏ; xác nhận thêm vào giỏ chưa phải đã thanh toán.
@@ -50,14 +51,15 @@ CHI TIẾT MÓN / DISH DETAILS (/dish-details/ID):
 
 GIỎ HÀNG / CART (/cart, /cart/bookings, /cart/deliveries):
 - Sau thanh toán, thẻ đơn hiển thị trạng thái chờ nhà hàng xác nhận; đây là trạng thái thanh toán, chưa xác nhận nhận đơn. Các mốc chuẩn bị/giao dự tính có nhãn ước tính; trạng thái thực tế được cập nhật khi nhân viên thực hiện.
-- Thẻ đơn ở Các đơn đã đặt giữ nhãn trạng thái riêng với payment. Khi VNPay chờ hoàn, thẻ đặt bàn/ship hiện “Đang chờ hoàn tiền”; đây chưa phải hoàn tất. Đơn nhà hàng từ chối sau thanh toán tạo yêu cầu hoàn VNPay; khách theo dõi trong Yêu cầu hoàn tiền. Booking bị xác nhận no-show hiện nhãn “Khách không đến”; đây không phải nút hủy của khách.
+- Thẻ đơn đặt bàn hiển thị Chờ duyệt đơn → Đã lên lịch → Đang chuẩn bị → Đã hoàn tất chuẩn bị; nhánh đến bàn là Khách đã đến dự → Đang dùng bữa → Đã hoàn thành. Khách báo đến là tín hiệu, admin xác nhận mới cập nhật trạng thái. Nếu khách báo muốn về khi món chưa sẵn sàng, trạng thái nội bộ chờ admin không hiện cho khách; admin xác nhận bồi thường trực tiếp thì thẻ hiện “Đã bồi thường”. No-show là nhánh riêng.
+- Sau khi bếp nhận nấu, kho đã trừ và các nút chỉnh/hủy booking biến mất. Trước lúc bếp nhận, khách có thể gửi yêu cầu hủy VNPay; đơn thành “Đang chờ hủy đơn”, nút chỉnh/hủy/chuyển bị ẩn khi chờ admin.
 - Nếu điều phối đổi giờ giao dự tính, khách nhận thông báo ở chuông trên thanh đầu trang; giờ mới vẫn là ước tính. Giờ thực tế được ghi riêng khi nhân viên xác nhận bắt đầu/kết thúc bước vận hành.
 - Đơn giao cần xác minh/giao thất bại hiển thị trạng thái đơn và payment riêng trong Các đơn đã đặt. Yêu cầu hoàn VNPay có thể đang chờ admin; phí ship không nằm trong tiền nhà hàng hoàn.
 - Với câu vừa hỏi “sửa thông tin ở đâu/làm sao” vừa hỏi “vì sao ship không sửa được nhưng đặt bàn sửa được”, trả cả đường tìm nút lẫn điều kiện: Giỏ hàng → tab Đặt ship/Đặt bàn → cuộn xuống Các đơn đã đặt → tìm đơn → Chỉnh sửa thông tin nếu nút còn hiện. Đơn ship đã thanh toán chỉnh/hủy được đến trước lúc bếp bắt đầu nấu, kể cả trước khi admin nhận đơn; đơn đặt bàn áp dụng hạn riêng theo lịch booking. Ship đổi địa chỉ/giờ nhận; đặt bàn đổi ngày/giờ/bàn. Không bỏ đường dẫn nút chỉ vì câu hỏi có chữ “tại sao”.
 - Chọn tab Đặt bàn hoặc Đặt ship ở đầu. /cart có thể tự mở giỏ đang có việc; nếu hai giỏ trống thì hiện lời nhắc và nút Đến Menu, nhưng vẫn bấm được tab Đặt bàn/Đặt ship để xem đơn cũ bên dưới dù chưa thêm món mới. Mỗi trang chia hai khu theo chiều dọc: góc tạo đơn ở TRÊN, Các đơn đã đặt ở DƯỚI; đừng nhầm bảng món đang chọn với đơn đã xác nhận. Muốn tìm đơn cũ/nút sửa/hủy thì cuộn xuống Các đơn đã đặt, dùng tìm mã/ngày/bộ lọc tương ứng.
 - Đặt bàn: Góc đặt bàn có bảng Món đã chọn bên trái (số lượng/xóa/tổng), quy trình bên phải; mobile bảng ở trên quy trình. Đơn đặt bàn bắt buộc có ít nhất một món đặt trước; khi giỏ trống, vùng bảng được thay bằng trạng thái giỏ trống, icon giỏ và nút Đến Menu, không hiện tổng tiền 0đ, nút xóa hàng trống hay wizard. Khi có món, dưới phần hướng dẫn giờ hoạt động hiển thị một dòng “Sớm nhất: [ngày/giờ] — muộn nhất: 22:00”; giờ sớm nhất cập nhật theo số phần trong giỏ và mốc 07:00/hiện tại, không còn hộp cảnh báo vàng dài. Các bước lần lượt Ngày & Giờ → Chọn chỗ ngồi → Xác nhận & Thanh toán. Bước 2 trên trang chỉ có tóm tắt và nút Chọn bàn hoặc Thay đổi lựa chọn bàn. Bấm để mở bảng chọn; số khách, Hỗ trợ chọn bàn và Tự chọn trên sơ đồ nằm trong bảng này. Gợi ý và lựa chọn tay dùng chung lựa chọn tạm; Xác nhận lựa chọn ở chân bảng mới lưu về bước 2. Dưới khu tạo đơn là Các đơn đã đặt, tìm mã/ngày, bộ lọc, thẻ đơn và nút thao tác tùy điều kiện.
 - Đặt ship: Góc đặt hàng (Ship) có bảng món bên trái và địa chỉ/lịch bên phải, mobile xếp dọc. Bên dưới ô Địa chỉ giao hàng là Tự động lấy vị trí hiện tại, kết quả kiểm tra/phí/thời gian; tiếp theo vùng Thời điểm giao hàng mong muốn có công tắc, bật mới hiện hai ô giờ:phút nhận HH:MM, không có ô chọn ngày nhận riêng. Sau thông tin hợp lệ có bước xác nhận/thanh toán. Đóng hộp Thanh toán đơn hàng khi chưa trả sẽ bỏ đơn chưa trả; đây không phải nút sửa đơn đã trả. Các đơn đã đặt ở phần dưới khu tạo đơn; nút Sửa/Hủy/Thanh toán ở thẻ đơn tùy trạng thái.
-- Đơn ship không hẹn để trống giờ nấu/giao/tới dự kiến ở checkout và thẻ đơn đến khi bếp xác nhận nấu; sau đó thẻ đơn hiện giờ bắt đầu nấu thực tế riêng với giờ giao/tới dự kiến. Sau khi shipper được phân công báo đã tới và admin xác nhận hàng tới, khách nhận OTP ở chuông website (email nếu đã bật) và đơn hiện “Chờ xác nhận OTP”. Mã sai giữ trạng thái đó; mã đúng chuyển sang “Chờ khách xác nhận đã nhận hàng”, rồi thẻ đơn ở Đặt ship và Lịch sử mới hiện nút xanh “Đã nhận được hàng”; bấm để hoàn tất.
+- Đơn ship không hẹn để trống giờ nấu/giao/tới dự kiến ở checkout và thẻ đơn đến khi bếp xác nhận nấu; sau đó thẻ đơn hiện giờ bắt đầu nấu thực tế riêng với giờ giao/tới dự kiến. Admin công bố món đã chuẩn bị để shipper tự nhận. Sau khi shipper báo tới, admin xác nhận hàng đã đến; thẻ đơn ở Đặt ship và Lịch sử hiện nút xanh “Đã nhận được hàng” khi trạng thái chờ khách xác nhận; bấm để hoàn tất.
 - Hộp Chỉnh sửa thông tin đặt bàn có các mục dọc trong cùng hộp: 1. Ngày & giờ → 2. Số lượng & loại bàn → 3. Chọn bàn trống. Cuộn lên mục tương ứng để đổi lựa chọn trước, cuộn xuống Lưu thay đổi rồi xác nhận. Mô tả mục số lượng/loại chỉ áp dụng đơn cũ chưa lưu số khách; đơn mới có số khách dùng ngày/giờ và cùng phần Hỗ trợ chọn bàn/sơ đồ như tạo mới. Màn tạo mới có ba bước tuần tự. Khi đơn có món, hộp sửa cũng hiển thị số phút chuẩn bị dự tính và giờ đến sớm nhất. Hộp sửa ship có thứ tự 1 Địa chỉ giao hàng → 2 Thời điểm muốn nhận → 3 Lịch dự kiến sau sửa; cuộn nội dung hộp xuống để xem lịch/cảnh báo và lưu, có hộp xác nhận tiêu hao lượt. Không tìm mục đổi món trong sửa đơn đã thanh toán.
 
 THÔNG TIN CÁ NHÂN / INFORMATION (/profile):
@@ -76,7 +78,7 @@ LỊCH SỬ GIAO DỊCH / TRANSACTION HISTORY (/profile/orders):
 
 KẾT QUẢ THANH TOÁN / PAYMENT RESULT, HOÀN TIỀN / REFUND RESULT:
 - /payment-result: trạng thái thành công/thất bại/đang tải ở đầu vùng kết quả. Nếu có dòng đang xử lý xác nhận bên dưới chi tiết thì còn chờ xác nhận, kể cả tiêu đề phía trên báo thành công. Lưu hóa đơn chỉ dùng được khi đã xác nhận. Thành công có Chi tiết đơn hàng, bảng món và số tiền phía dưới; các thao tác tiếp tục/lưu hóa đơn ở cuối vùng kết quả. Cuộn xuống qua bảng nếu tìm nút phía dưới; thất bại không nhất thiết có bảng thành công hoặc nút lưu như trạng thái thành công.
-- /profile/refunds: danh sách yêu cầu hoàn tiền của khách, trạng thái hiện tại và thao tác xác nhận đã nhận hoàn khi admin đã ghi nhận đã hoàn. Đang chờ xử lý không có nghĩa đã hoàn tất.
+- /profile/refunds: danh sách yêu cầu hủy/hoàn của khách. Lúc chờ admin chấp nhận, đơn mang trạng thái “Đang chờ hủy đơn”; sau khi chấp nhận, trạng thái đơn là “Đã hủy” và tại đây theo dõi hoàn tiền, xác nhận đã nhận hoàn khi admin đã ghi nhận đã hoàn.
 
 ĐỀ XUẤT VÀ BÌNH CHỌN MÓN MỚI PHÍA KHÁCH (/profile/ratings, /profile):
 - Trong Đánh giá món ăn, khung có nút Đề xuất món mới / Suggest a new dish ở trên bộ chọn món đánh giá. Chọn món để đánh giá / Choose a dish to rate mở đánh giá và công thức của món đã bán. Khung Bầu chọn thêm món / Vote for new dishes nằm phía dưới phần đánh giá/công thức, hoặc dưới lời nhắc chọn món khi chưa chọn. Mặc định thu gọn; cuộn đến tiêu đề và bấm tiêu đề hoặc mũi tên để mở.
@@ -116,9 +118,29 @@ YÊU CẦU HOÀN TIỀN (/profile/refunds):
 CHUYỂN ĐẶT BÀN SANG GIAO HÀNG (/profile/orders):
 Mở Giỏ hàng → Đặt bàn → lịch sử thẻ booking đã thanh toán. Trước end_time và khi đơn chưa kết thúc/bị hủy, bấm “Chuyển đơn”, nhập địa chỉ giao (có nút lấy vị trí hiện tại) và lý do, rồi bấm “Gửi yêu cầu”. Theo dõi trạng thái trong lịch sử; sau khi admin chấp nhận, đơn xuất hiện dưới Đặt ship. Thông tin booking ban đầu được giữ lại. Lịch sử giao dịch chỉ xem chi tiết/lưu hóa đơn, không có nút chuyển.
 
-MÃ NHẬN ĐƠN GIAO:
-Sau khi shipper được phân công báo đã tới và admin xác nhận hàng tới, khách mở chuông thông báo để xem mã; mã cũng được gửi cho shipper của chính đơn đó. Web luôn bật, email chỉ nhận nếu được bật trong Cài đặt. Chỉ đọc mã 6 chữ số cho shipper sau khi đã nhận món và trả phí giao trực tiếp. Sau khi shipper nhập đúng mã, khách bấm “Đã nhận được hàng” trên thẻ đơn để hoàn tất. Nếu chưa nhận món, bấm “Chưa nhận được đơn” trong chi tiết đơn hoặc báo điều phối; đơn sẽ được xác minh.
+XÁC NHẬN NHẬN ĐƠN SHIP:
+Sau khi admin xác nhận hàng đã đến, khách mở chi tiết đơn ở Đặt ship hoặc Lịch sử giao dịch và bấm “Đã nhận được hàng” để hoàn tất. Không có ô nhập mã hoặc nút báo giao thất bại.
 
 HẠN MỨC TUẦN (/profile):
 Trong Hồ sơ xem Lượt hủy/chuyển đơn và Lượt chỉnh sửa đơn. Hủy đơn và gửi yêu cầu chuyển đặt bàn sang giao dùng chung tối đa 2 lượt mỗi tuần lịch; chỉnh đơn có 2 lượt riêng. Tuần đổi vào thứ Hai theo múi giờ nhà hàng. Yêu cầu hoàn tiền hoặc chuyển đơn đang chờ có thể tạm giữ lượt; admin từ chối, lỗi hoàn tiền không tiêu hao lượt. Chỉ khẳng định lượt đã dùng sau khi thao tác hoàn tất theo quy trình.
 - Khi ví không đủ thanh toán toàn bộ đơn, hộp thoại thiếu số dư xuất hiện tại bước thanh toán và nêu số dư hiện tại/tổng tiền cần trả. Đóng hộp thoại để quay lại lựa chọn phương thức; khách tự chọn, không tự chuyển VNPay.
+
+[Liên kết kho — 08/12/2026]
+- Khách tiếp tục dùng Menu, Giỏ hàng và trang đơn hiện có; không có màn hình phiếu kho phía khách. Tình trạng khả dụng món được kiểm tra từ nguyên liệu.
+
+- Mốc kho của đơn đặt bàn/ship: thanh toán thành công chỉ đưa đơn vào Chờ duyệt đơn, chưa giữ nguyên liệu; Admin nhận để chuyển Đã lên lịch mới giữ nguyên liệu. Bếp thực sự nhận nấu mới dùng phần đã giữ và trừ tồn; xếp hàng bếp hoặc đến giờ dự kiến không tự trừ kho.
+
+[menu_draft_visibility]
+/menu và Chi tiết món phía khách không có mục bản nháp hoặc nút duyệt/tạo món. Món nháp và món chính thức còn ẩn không xuất hiện trong thực đơn khách; không hướng dẫn khách tìm các thao tác quản trị này.
+
+[ingredient_confirmation_no_catalog_mutation]
+Trong form đề xuất món, Xác nhận nguyên liệu xác nhận danh sách tên dùng để tạo công thức đề xuất; thao tác này không tạo nguyên liệu trong danh mục Kho. Đóng hoặc hủy form không xóa nguyên liệu Kho.
+
+[recipe_portion_categories]
+Ở Chi tiết món phía khách, xem định lượng của công thức theo khẩu phần hiện chọn; không có dropdown để khách sửa loại định lượng nguyên liệu của nhà hàng.
+
+[winning_dish_draft_workflow]
+Món trúng bình chọn được nhà hàng tiếp nhận ở quản lý thực đơn và hoàn thiện bằng form món thường. Khách chỉ tìm và đặt món trên Thực đơn khi nhà hàng đã tạo chính thức và bật bán; bản nháp không hiển thị cho khách.
+
+[ballot_prize_policy]
+- Thông báo kết quả bình chọn ở chuông và phần công bố kết quả chỉ nói kỳ bình chọn, món trúng giải nhất hoặc lý do không có món thắng; không kèm nội dung phần thưởng. Không tự chèn câu “không có phần thưởng” vào hướng dẫn xem kết quả. Nếu khách hỏi trực tiếp về phần thưởng thì xác nhận không có.

@@ -30,7 +30,7 @@ class Admin_DashboardController extends Controller
                             $s->select(DB::raw(1))
                                 ->from('booking_tables')
                                 ->whereColumn('booking_tables.order_id', 'orders.order_id')
-                                ->where('booking_tables.booking_status', 'completed');
+                                ->where('booking_tables.booking_status', \App\Models\BookingTable::persistedStatuses(['completed'])[0]);
                         });
                 })->orWhere(function ($d) {
                     $d->where('orders.order_type', 'delivery')
@@ -76,11 +76,64 @@ class Admin_DashboardController extends Controller
      * Thêm 3 cột tổng hợp: total / booking / ship.
      * revenue -> cộng bills.total_price; orders -> đếm số đơn (cộng 1).
      */
+    /** Variable and fixed ingredient cost estimate for each sold order item. */
+    private function orderItemIngredientCostsQuery()
+    {
+        $snapshotCosts = DB::table('order_items as snapshot_items')
+            ->leftJoin(DB::raw("LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(snapshot_items.ingredient_quantities_snapshot::jsonb) = 'array' THEN snapshot_items.ingredient_quantities_snapshot::jsonb ELSE '[]'::jsonb END) AS snapshot_lines(value)"), function ($join) {
+                $join->on(DB::raw('TRUE'), '=', DB::raw('TRUE'));
+            })
+            ->leftJoin('ingredients as snapshot_ingredients', DB::raw('snapshot_ingredients.ingredient_id'), '=', DB::raw("NULLIF(snapshot_lines.value->>'ingredient_id', '')::bigint"))
+            ->select('snapshot_items.order_item_id')
+            ->selectRaw("COALESCE(SUM(CASE WHEN snapshot_lines.value->>'unit_cost_snapshot' IS NOT NULL THEN COALESCE((snapshot_lines.value->>'quantity')::numeric, 0) * COALESCE((snapshot_lines.value->>'unit_cost_snapshot')::numeric, 0) ELSE 0 END), 0) AS variable_cost")
+            ->selectRaw("COALESCE(SUM(COALESCE((snapshot_lines.value->>'quantity')::numeric, 0) * COALESCE(NULLIF(snapshot_lines.value->>'unit_cost_snapshot', '')::numeric, snapshot_ingredients.cost_per_unit, 0)), 0) AS direct_cost")
+            ->groupBy('snapshot_items.order_item_id');
+
+        $fallbackCosts = DB::table('order_items as fallback_items')
+            ->join('dish_recipe_measurements as measurements', 'measurements.dish_id', '=', 'fallback_items.dish_id')
+            ->leftJoin('ingredients as fallback_ingredients', 'fallback_ingredients.ingredient_id', '=', 'measurements.ingredient_id')
+            ->select('fallback_items.order_item_id')
+            ->selectRaw("COALESCE(SUM(CASE WHEN measurements.is_variable THEN (CASE fallback_items.price_tier WHEN 'low' THEN measurements.quantity_low WHEN 'high' THEN measurements.quantity_high ELSE measurements.quantity_standard END) * COALESCE(measurements.unit_cost_snapshot, fallback_ingredients.cost_per_unit, 0) ELSE 0 END), 0) AS variable_cost")
+            ->selectRaw("COALESCE(SUM((CASE WHEN measurements.is_variable THEN CASE fallback_items.price_tier WHEN 'low' THEN measurements.quantity_low WHEN 'high' THEN measurements.quantity_high ELSE measurements.quantity_standard END ELSE measurements.quantity_standard END) * COALESCE(measurements.unit_cost_snapshot, fallback_ingredients.cost_per_unit, 0)), 0) AS direct_cost")
+            ->groupBy('fallback_items.order_item_id');
+
+        return DB::table('order_items as cost_items')
+            ->leftJoinSub($snapshotCosts, 'snapshot_costs', 'snapshot_costs.order_item_id', '=', 'cost_items.order_item_id')
+            ->leftJoinSub($fallbackCosts, 'fallback_costs', 'fallback_costs.order_item_id', '=', 'cost_items.order_item_id')
+            ->leftJoin('dish_price_profiles as price_profiles', 'price_profiles.dish_id', '=', 'cost_items.dish_id')
+            ->select('cost_items.order_item_id', 'cost_items.order_id', 'cost_items.dish_id', 'cost_items.quantity', 'cost_items.price_tier')
+            ->selectRaw("(CASE WHEN price_profiles.price_group = 'fixed' OR price_profiles.dish_id IS NULL THEN CASE WHEN cost_items.ingredient_quantities_snapshot IS NOT NULL THEN COALESCE(snapshot_costs.direct_cost, 0) ELSE COALESCE(fallback_costs.direct_cost, 0) END ELSE (CASE WHEN cost_items.ingredient_quantities_snapshot IS NOT NULL THEN COALESCE(snapshot_costs.variable_cost, 0) ELSE COALESCE(fallback_costs.variable_cost, 0) END) + COALESCE(price_profiles.fixed_cost_per_serving, 0) END) * cost_items.quantity AS ingredient_cost");
+    }
+
+    private function orderIngredientCostsQuery()
+    {
+        return DB::query()->fromSub($this->orderItemIngredientCostsQuery(), 'costed_items')
+            ->select('costed_items.order_id')
+            ->selectRaw('COALESCE(SUM(costed_items.ingredient_cost), 0) AS ingredient_cost')
+            ->groupBy('costed_items.order_id');
+    }
+
+    private function completedProfitBillsQuery()
+    {
+        return $this->completedBillsQuery('revenue')
+            ->leftJoinSub($this->orderIngredientCostsQuery(), 'dashboard_order_costs', 'dashboard_order_costs.order_id', '=', 'bills.order_id');
+    }
+
+    /** Add total / booking / ship values for revenue, gross profit, or completed order count. */
     private function metricQuery(string $metric)
     {
-        $val = $metric === 'revenue' ? 'bills.total_price' : '1';
+        if ($metric === 'gross_profit') {
+            $value = '(bills.total_price - COALESCE(dashboard_order_costs.ingredient_cost, 0))';
+            return $this->completedProfitBillsQuery()->select(
+                DB::raw("COALESCE(SUM($value), 0) as total"),
+                DB::raw("COALESCE(SUM(CASE WHEN orders.order_type = 'booking_table' THEN $value ELSE 0 END), 0) as booking"),
+                DB::raw("COALESCE(SUM(CASE WHEN orders.order_type = 'delivery' THEN $value ELSE 0 END), 0) as ship")
+            );
+        }
 
-        return $this->completedBillsQuery($metric)->select(
+        $val = $metric === 'orders' ? '1' : 'bills.total_price';
+        $queryMetric = $metric === 'orders' ? 'orders' : 'revenue';
+        return $this->completedBillsQuery($queryMetric)->select(
             DB::raw("COALESCE(SUM($val), 0) as total"),
             DB::raw("COALESCE(SUM(CASE WHEN orders.order_type = 'booking_table' THEN $val ELSE 0 END), 0) as booking"),
             DB::raw("COALESCE(SUM(CASE WHEN orders.order_type = 'delivery' THEN $val ELSE 0 END), 0) as ship")
@@ -89,7 +142,11 @@ class Admin_DashboardController extends Controller
 
     private function metricFromRequest(Request $request): string
     {
-        return $request->get('metric') === 'orders' ? 'orders' : 'revenue';
+        return match ($request->get('metric')) {
+            'orders' => 'orders',
+            'gross_profit' => 'gross_profit',
+            default => 'revenue',
+        };
     }
 
     private function num($v): float
@@ -127,24 +184,94 @@ class Admin_DashboardController extends Controller
     }
 
     // =========================================================================
-    // Four headline cards: completed orders/revenue year-to-date.
+    // Three headline cards: year-to-date gross profit, completed orders, and
+    // average gross profit over fully completed months in the current year.
     // =========================================================================
     public function summary()
     {
         $from = now()->startOfYear();
         $to = now();
-
-        $rev = $this->metricQuery('revenue')->whereBetween('bills.created_at', [$from, $to])->first();
+        $revenue = $this->metricQuery('revenue')->whereBetween('bills.created_at', [$from, $to])->first();
+        $profit = $this->metricQuery('gross_profit')->whereBetween('bills.created_at', [$from, $to])->first();
         $ord = $this->metricQuery('orders')->whereBetween('bills.created_at', [$from, $to])->first();
+        $completedMonths = now()->month - 1;
+        $monthlyProfitAverage = null;
+
+        if ($completedMonths > 0) {
+            $previousMonthsEnd = now()->startOfMonth()->subSecond();
+            $previousMonthsRow = $this->metricQuery('gross_profit')
+                ->whereBetween('bills.created_at', [$from, $previousMonthsEnd])
+                ->first();
+            $monthlyProfitAverage = $this->num($previousMonthsRow->total ?? 0) / $completedMonths;
+        }
 
         return response()->json([
             'data' => [
-                'total_revenue' => $this->num($rev->total),
-                'booking_revenue' => $this->num($rev->booking),
-                'ship_revenue' => $this->num($rev->ship),
+                'ytd_gross_profit' => $this->num($profit->total),
                 'total_orders' => (int) $ord->total,
+                'completed_month_gross_profit_average' => $monthlyProfitAverage,
+                // Retain legacy summary fields for any existing non-dashboard consumer.
+                'total_revenue' => $this->num($revenue->total),
+                'booking_revenue' => $this->num($revenue->booking),
+                'ship_revenue' => $this->num($revenue->ship),
             ],
         ]);
+    }
+
+    private function dashboardMonthRange(Request $request): ?array
+    {
+        $fromYear = (int) $request->get('from_year');
+        $fromMonth = (int) $request->get('from_month');
+        $toYear = (int) $request->get('to_year');
+        $toMonth = (int) $request->get('to_month');
+
+        if ($fromYear < 2000 || $toYear < 2000 || $fromMonth < 1 || $fromMonth > 12
+            || $toMonth < 1 || $toMonth > 12 || [$fromYear, $fromMonth] > [$toYear, $toMonth]) {
+            return null;
+        }
+
+        return [
+            Carbon::create($fromYear, $fromMonth, 1)->startOfMonth(),
+            Carbon::create($toYear, $toMonth, 1)->endOfMonth(),
+            $fromYear,
+            $fromMonth,
+            $toYear,
+            $toMonth,
+        ];
+    }
+
+    public function grossProfitWaterfall(Request $request)
+    {
+        $range = $this->dashboardMonthRange($request);
+        if (!$range) return response()->json(['message' => 'Khoảng tháng không hợp lệ'], 422);
+        [$start, $end, $fromYear, $fromMonth, $toYear, $toMonth] = $range;
+
+        $rows = $this->completedProfitBillsQuery()
+            ->whereBetween('bills.created_at', [$start, $end])
+            ->selectRaw('EXTRACT(YEAR FROM bills.created_at)::int AS year, EXTRACT(MONTH FROM bills.created_at)::int AS month')
+            ->selectRaw('COALESCE(SUM(bills.total_price), 0) AS revenue')
+            ->selectRaw('COALESCE(SUM(dashboard_order_costs.ingredient_cost), 0) AS ingredient_cost')
+            ->selectRaw('COALESCE(SUM(bills.total_price - COALESCE(dashboard_order_costs.ingredient_cost, 0)), 0) AS gross_profit')
+            ->groupByRaw('EXTRACT(YEAR FROM bills.created_at), EXTRACT(MONTH FROM bills.created_at)')
+            ->get()
+            ->keyBy(fn ($row) => $row->year . '-' . $row->month);
+
+        $data = [];
+        $cursor = $start->copy()->startOfMonth();
+        $last = $end->copy()->startOfMonth();
+        while ($cursor <= $last) {
+            $row = $rows[$cursor->year . '-' . $cursor->month] ?? null;
+            $data[] = [
+                'year' => $cursor->year,
+                'month' => $cursor->month,
+                'revenue' => $row ? $this->num($row->revenue) : 0,
+                'ingredient_cost' => $row ? $this->num($row->ingredient_cost) : 0,
+                'gross_profit' => $row ? $this->num($row->gross_profit) : 0,
+            ];
+            $cursor->addMonth();
+        }
+
+        return response()->json(['data' => $data]);
     }
 
     /** All-time confirmed VNPay collections, completed refunds, and net order revenue. */
@@ -276,7 +403,7 @@ class Admin_DashboardController extends Controller
             ->orderByDesc('total')
             ->orderBy('m')
             ->get()
-            ->filter(fn ($r) => $this->num($r->total) > 0)
+            ->filter(fn ($r) => $metric === 'gross_profit' || $this->num($r->total) > 0)
             ->map(fn ($r) => [
                 'month' => (int) $r->m,
                 'total' => $this->num($r->total),
@@ -299,7 +426,7 @@ class Admin_DashboardController extends Controller
      */
     private function dishSalesQuery()
     {
-        return $this->completedBillsQuery('orders')
+        return $this->completedBillsQuery('revenue')
             ->join('order_items', 'order_items.order_id', '=', 'orders.order_id');
     }
 
@@ -426,26 +553,22 @@ class Admin_DashboardController extends Controller
         return response()->json(['data' => $data, 'dishes' => $this->dishInfo($dishIds)]);
     }
 
-    // Bảng xếp hạng toàn bộ món trong 1 tháng (frontend tự sort theo từng cột)
-    // GET admin/dashboard/dish-ranking?year=&month=
+    // Full-menu performance table for a month/year range.
+    // GET admin/dashboard/dish-ranking?from_year=&from_month=&to_year=&to_month=
     public function dishRanking(Request $request)
     {
-        $year = (int) $request->get('year', now()->year);
-        $month = (int) $request->get('month', now()->month);
-
-        if ($month < 1 || $month > 12) {
-            return response()->json(['message' => 'Tháng không hợp lệ'], 422);
-        }
-
-        $start = Carbon::create($year, $month, 1)->startOfMonth();
-        $end = $start->copy()->endOfMonth();
+        $range = $this->dashboardMonthRange($request);
+        if (!$range) return response()->json(['message' => 'Khoảng tháng không hợp lệ'], 422);
+        [$start, $end] = $range;
 
         $sales = $this->dishSalesQuery()
+            ->leftJoinSub($this->orderItemIngredientCostsQuery(), 'dish_item_costs', 'dish_item_costs.order_item_id', '=', 'order_items.order_item_id')
             ->whereBetween('bills.created_at', [$start, $end])
             ->select(
                 'order_items.dish_id',
                 DB::raw('SUM(order_items.quantity) as qty'),
-                DB::raw($this->dishRevenueExpr() . ' as revenue')
+                DB::raw($this->dishRevenueExpr() . ' as revenue'),
+                DB::raw('COALESCE(SUM(dish_item_costs.ingredient_cost), 0) as ingredient_cost')
             )
             ->groupBy('order_items.dish_id')
             ->get()
@@ -467,7 +590,7 @@ class Admin_DashboardController extends Controller
                 return [
                     'dish_id' => (int) $d->dish_id,
                     'name' => $d->dish_name,
-                    'revenue' => $s ? (float) $s->revenue : 0,
+                    'gross_profit' => $s ? (float) $s->revenue - (float) $s->ingredient_cost : 0,
                     'quantity' => $s ? (int) $s->qty : 0,
                     'avg_rating' => $r ? round((float) $r->avg_rating, 2) : 0,
                     'rating_count' => $r ? (int) $r->cnt : 0,
@@ -510,14 +633,14 @@ class Admin_DashboardController extends Controller
                             ->whereIn('refund_requests.status', ['refunded', 'refund_received']);
                     })
                     ->whereNotExists(function ($pending) use ($table) {
-                        $pending->select(DB::raw(1))->from('booking_tables')
-                            ->whereColumn('booking_tables.order_id', $table . '.order_id')
-                            ->whereIn('booking_tables.B_payment_status', ['refund_pending', 'refunded']);
+                        $pending->select(DB::raw(1))->from('booking_tables as booking_payment_rows')
+                            ->whereColumn('booking_payment_rows.order_id', $table . '.order_id')
+                            ->whereIn('booking_payment_rows.B_payment_status', ['refund_pending', 'refunded']);
                     })
                     ->whereNotExists(function ($pending) use ($table) {
-                        $pending->select(DB::raw(1))->from('deliveries')
-                            ->whereColumn('deliveries.order_id', $table . '.order_id')
-                            ->whereIn('deliveries.D_payment_status', ['refund_pending', 'refunded']);
+                        $pending->select(DB::raw(1))->from('deliveries as delivery_payment_rows')
+                            ->whereColumn('delivery_payment_rows.order_id', $table . '.order_id')
+                            ->whereIn('delivery_payment_rows.D_payment_status', ['refund_pending', 'refunded']);
                     });
             };
         };
@@ -526,7 +649,7 @@ class Admin_DashboardController extends Controller
             // Đơn nhiều bàn có nhiều dòng cùng order_id -> gom theo order_id để đếm 1 lần
             $rows = DB::table('booking_tables')
                 ->whereBetween('booking_date', [$start->toDateString(), $end->toDateString()])
-                ->where('booking_status', 'completed')
+                ->where('booking_status', \App\Models\BookingTable::persistedStatuses(['completed'])[0])
                 ->whereExists($hasValidBill('booking_tables'))
                 ->groupBy('order_id')
                 ->select(
@@ -575,25 +698,20 @@ class Admin_DashboardController extends Controller
     }
 
     // =========================================================================
-    // TOP 10 USER CHI TIÊU CAO NHẤT (tính như doanh thu: VNPay + completed)
-    // GET admin/dashboard/top-users?year=&month=   (month = 0 hoặc bỏ trống: cả năm)
+    // TOP 10 CUSTOMERS BY MONTH: booking, delivery, and total completed spend.
+    // GET admin/dashboard/top-users?year=&month=
     // =========================================================================
     public function topUsers(Request $request)
     {
         $year = (int) $request->get('year', now()->year);
-        $month = (int) $request->get('month', 0);
+        $month = (int) $request->get('month', now()->month);
 
-        if ($month < 0 || $month > 12) {
+        if ($month < 1 || $month > 12) {
             return response()->json(['message' => 'Tháng không hợp lệ'], 422);
         }
 
-        if ($month === 0) {
-            $start = Carbon::create($year, 1, 1)->startOfYear();
-            $end = $start->copy()->endOfYear();
-        } else {
-            $start = Carbon::create($year, $month, 1)->startOfMonth();
-            $end = $start->copy()->endOfMonth();
-        }
+        $start = Carbon::create($year, $month, 1)->startOfMonth();
+        $end = $start->copy()->endOfMonth();
 
         $rows = $this->completedBillsQuery('revenue')
             ->join('users', 'orders.user_id', '=', 'users.user_id')
@@ -606,16 +724,18 @@ class Admin_DashboardController extends Controller
             ->get([
                 'users.user_id',
                 'users.username',
-                'users.email',
                 'users.tele_number',
-                DB::raw('SUM(bills.total_price) as spent'),
+                DB::raw("COALESCE(SUM(CASE WHEN orders.order_type = 'booking_table' THEN bills.total_price ELSE 0 END), 0) as booking_spent"),
+                DB::raw("COALESCE(SUM(CASE WHEN orders.order_type = 'delivery' THEN bills.total_price ELSE 0 END), 0) as delivery_spent"),
+                DB::raw('COALESCE(SUM(bills.total_price), 0) as total_spent'),
             ])
             ->map(fn ($r) => [
                 'user_id' => (int) $r->user_id,
                 'username' => $r->username,
-                'email' => $r->email,
                 'phone' => $r->tele_number,
-                'spent' => (float) $r->spent,
+                'booking_spent' => (float) $r->booking_spent,
+                'delivery_spent' => (float) $r->delivery_spent,
+                'total_spent' => (float) $r->total_spent,
             ])
             ->values();
 
@@ -623,37 +743,43 @@ class Admin_DashboardController extends Controller
     }
 
     // =========================================================================
-    // TOP 10 NGÀY LỄ / SỰ KIỆN (theo sale_off_events của năm chọn)
-    // Revenue uses confirmed VNPay orders; count covers completed paid orders.
-    // GET admin/dashboard/holidays?year=
+    // Past events in the current calendar year; revenue is shown as a total and daily average.
+    // GET admin/dashboard/holidays
     // =========================================================================
     public function holidays(Request $request)
     {
-        $year = (int) $request->get('year', now()->year);
+        $year = now()->year;
 
         $events = DB::table('sale_off_events')
             ->whereYear('start_time', $year)
+            ->where('end_time', '<', now())
             ->orderBy('start_time')
             ->get(['name', 'start_time', 'end_time']);
 
         $rows = [];
         foreach ($events as $e) {
-            $r = $this->completedBillsQuery('orders')
+            $r = $this->completedBillsQuery('revenue')
                 ->whereBetween('bills.created_at', [$e->start_time, $e->end_time])
-                ->selectRaw("COALESCE(SUM(CASE WHEN bills.payment_method = 'vnpay' THEN bills.total_price ELSE 0 END), 0) as revenue, COUNT(*) as orders")
+                ->selectRaw('COALESCE(SUM(bills.total_price), 0) as revenue')
                 ->first();
+
+            $startDay = Carbon::parse($e->start_time)->startOfDay();
+            $endDay = Carbon::parse($e->end_time)->startOfDay();
+            $days = max(1, (int) $startDay->diffInDays($endDay) + 1);
+            $revenue = (float) $r->revenue;
 
             $rows[] = [
                 'name' => $e->name,
                 'start_date' => substr((string) $e->start_time, 0, 10),
                 'end_date' => substr((string) $e->end_time, 0, 10),
-                'revenue' => (float) $r->revenue,
-                'orders' => (int) $r->orders,
+                'days' => $days,
+                'daily_revenue' => $revenue / $days,
+                'revenue' => $revenue,
             ];
         }
+        usort($rows, fn ($a, $b) => $b['revenue'] <=> $a['revenue']);
+        $rows = array_slice($rows, 0, 5);
 
-        usort($rows, fn ($a, $b) => [$b['revenue'], $b['orders']] <=> [$a['revenue'], $a['orders']]);
-
-        return response()->json(['data' => array_slice($rows, 0, 10)]);
+        return response()->json(['data' => $rows]);
     }
 }

@@ -40,7 +40,7 @@ class Delivery extends Model
         'cooking_at',
         'ship_at',
         'preparation_estimated_at', 'preparation_started_at', 'prep_confirmed_at', 'ready_at', 'handoff_at', 'rejection_reason',
-        'courier_user_id', 'courier_assigned_at', 'courier_received_at', 'courier_arrived_at', 'courier_fee_collected_at', 'courier_fee_collected_by',
+        'courier_user_id', 'courier_assigned_at', 'courier_arrived_at', 'courier_fee_collected_at', 'courier_fee_collected_by', 'courier_dispatch_published_at',
     ];
 
     protected $casts = [
@@ -59,7 +59,7 @@ class Delivery extends Model
         'preparation_estimated_at' => 'datetime', 'preparation_started_at' => 'datetime',
         'ready_at' => 'datetime', 'prep_confirmed_at' => 'datetime', 'handoff_at' => 'datetime', 'reviewed_at' => 'datetime',
         'created_at' => 'datetime',
-        'courier_assigned_at' => 'datetime', 'courier_received_at' => 'datetime',
+        'courier_assigned_at' => 'datetime', 'courier_dispatch_published_at' => 'datetime',
         'courier_arrived_at' => 'datetime',
         'courier_fee_collected_at' => 'datetime',
         'updated_at' => 'datetime',
@@ -271,17 +271,15 @@ class Delivery extends Model
     public const EDIT_MIN_LEAD_MINUTES = 0;
 
     /**
-     * Đơn đã thanh toán còn sửa được khi đang chờ duyệt/đã nhận và bếp chưa bắt đầu nấu.
-     * Đơn không hẹn không có giờ ước tính để khóa; preparation_started_at là mốc thực tế.
+     * Đơn đã thanh toán còn sửa được trước lúc bếp thực sự bắt đầu chuẩn bị.
      */
     public function canBeModified(?Carbon $now = null): bool
     {
         $now = $now ?? now();
 
-        return in_array($this->delivery_status, ['scheduled', 'awaiting_review'], true)
+        return in_array($this->delivery_status, ['waiting_approval', 'scheduled'], true)
             && $this->D_payment_status === 'paid'
-            && $this->preparation_started_at === null
-            && ($this->preparation_estimated_at === null || $this->preparation_estimated_at->gt($now));
+            && $this->preparation_started_at === null;
     }
 
     /** Same earliest-arrival rule for editing an already-paid order. */

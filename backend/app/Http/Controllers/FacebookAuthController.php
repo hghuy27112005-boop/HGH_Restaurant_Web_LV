@@ -76,6 +76,7 @@ class FacebookAuthController extends Controller
             'email'      => $user->email,
             'role'       => $user->role,
             'avatar_url' => $user->avatar_url,
+            'is_courier' => $user->role === 'staff' && $user->hasOrderTaskPermission('courier'),
         ]));
 
         // Dùng đúng tên param "google_token"/"google_user" để tái sử dụng handler

@@ -31,6 +31,7 @@ const MenuPage = () => {
 
     const [selectedType, setSelectedType] = useState('');
     const [monthlyOnly, setMonthlyOnly] = useState(false);
+    const [availableOnly, setAvailableOnly] = useState(true);
     const [monthlyDishIds, setMonthlyDishIds] = useState(null);
     const [types, setTypes] = useState([]);
 
@@ -82,7 +83,7 @@ const MenuPage = () => {
 
     useEffect(() => {
         filterDishes();
-    }, [submittedSearch, selectedType, dishes, monthlyOnly, monthlyDishIds]);
+    }, [submittedSearch, selectedType, dishes, monthlyOnly, monthlyDishIds, availableOnly]);
 
     const fetchDishes = async () => {
         try {
@@ -127,6 +128,10 @@ const MenuPage = () => {
 
         if (monthlyOnly && monthlyDishIds) {
             filtered = filtered.filter(dish => monthlyDishIds.has(Number(dish.dish_id)));
+        }
+
+        if (availableOnly) {
+            filtered = filtered.filter(dish => dish.can_order !== false);
         }
 
         setFilteredDishes(filtered);
@@ -334,11 +339,17 @@ const MenuPage = () => {
                             />
                         </div>
                     </div>
-                    {isAuthenticated && selectedType !== 'recommended' && <label className="mt-4 flex min-h-11 items-center gap-3 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium dark:border-gray-700">
-                        <input type="checkbox" checked={monthlyOnly} onChange={event => setMonthlyOnly(event.target.checked)} disabled={!monthlyDishIds} className="h-5 w-5 accent-red-600" />
-                        <span>{t('dishCommunity.menuEatenFilter')}</span>
-                        {monthlyDishIds === null && <span className="text-xs text-gray-500">{t('dishCommunity.loading')}</span>}
-                    </label>}
+                    {(isAuthenticated || selectedType !== 'recommended') && <div className="mt-4 flex flex-wrap items-center gap-2 text-sm font-medium">
+                        {isAuthenticated && selectedType !== 'recommended' && <label className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 dark:border-gray-700">
+                            <input type="checkbox" checked={monthlyOnly} onChange={event => setMonthlyOnly(event.target.checked)} disabled={!monthlyDishIds} className="h-5 w-5 shrink-0 accent-red-600" />
+                            <span>{t('dishCommunity.menuEatenFilter')}</span>
+                            {monthlyDishIds === null && <span className="shrink-0 text-xs text-gray-500">{t('dishCommunity.loading')}</span>}
+                        </label>}
+                        {selectedType !== 'recommended' && <label className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 dark:border-gray-700">
+                            <input type="checkbox" checked={availableOnly} onChange={event => setAvailableOnly(event.target.checked)} className="h-5 w-5 shrink-0 accent-red-600" />
+                            <span>{t('dishCommunity.menuAvailableFilter')}</span>
+                        </label>}
+                    </div>}
                 </div>
 
                 {/* Dishes Grid */}

@@ -14,6 +14,7 @@ return new class extends Migration
             $table->foreign('order_id')->references('order_id')->on('orders')->onDelete('cascade');
             $table->foreignId('dish_id')->constrained('dishes', 'dish_id');
             $table->integer('quantity'); // Should be > 0 checked in code
+            $table->integer('prepared_quantity')->default(0);
             $table->decimal('unit_price', 10, 2)->default(30000);
             $table->string('price_tier', 16)->default('standard');
             $table->json('ingredient_quantities_snapshot')->nullable();

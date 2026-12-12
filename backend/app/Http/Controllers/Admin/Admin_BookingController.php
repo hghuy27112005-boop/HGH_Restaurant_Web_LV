@@ -13,7 +13,7 @@ class Admin_BookingController extends Controller
     use ParsesDateFilters;
 
     /** Các trạng thái đặt bàn đã thanh toán (không gồm waiting_info). */
-    private const STATUSES = ['awaiting_review', 'confirmed', 'preparing', 'guest_arrived', 'served', 'guest_left', 'no_show', 'completed', 'rejected', 'cancelled', 'transfer_requested', 'compensated'];
+    private const STATUSES = ['waiting_approval', 'scheduled', 'preparing', 'prepared', 'diner_arrived', 'dining', 'guest_left', 'no_show', 'completed', 'rejected', 'cancelled', 'cancellation_pending', 'transfer_requested', 'compensated'];
 
     /**
      * Query gốc: đơn đặt bàn đã có hóa đơn + đã qua bước chờ thanh toán,
@@ -33,7 +33,7 @@ class Admin_BookingController extends Controller
 
         $query = Order::where('order_type', 'booking_table')->whereDoesntHave('delivery')
             ->whereHas('bill')
-            ->whereHas('bookings', fn ($q) => $q->whereIn('booking_status', self::STATUSES));
+            ->whereHas('bookings', fn ($q) => $q->whereIn('booking_status', BookingTable::persistedStatuses(self::STATUSES)));
 
         // Ngày tạo đơn = ngày thanh toán (bills.created_at)
         if (!empty($created['dates']) || !empty($created['month'])) {
@@ -65,7 +65,7 @@ class Admin_BookingController extends Controller
 
         if ($withStatus && $request->filled('status')) {
             $statuses = array_intersect(explode(',', $request->status), self::STATUSES);
-            $query->whereHas('bookings', fn ($q) => $q->whereIn('booking_status', $statuses));
+            $query->whereHas('bookings', fn ($q) => $q->whereIn('booking_status', BookingTable::persistedStatuses($statuses)));
         }
 
         return $query;
@@ -98,6 +98,9 @@ class Admin_BookingController extends Controller
             'start_time' => $first ? substr((string) $first->start_time, 0, 5) : null,
             'end_time' => $first ? substr((string) $first->end_time, 0, 5) : null,
             'booking_status' => $first?->booking_status,
+            'kitchen_status' => $order->kitchenRun?->status,
+            'stock_deducted_at' => $order->stock_deducted_at,
+            'refund_request' => \App\Models\RefundRequest::where('order_id', $order->order_id)->first(['refund_request_id', 'status']),
             'customer_arrival_reported_at' => $first?->customer_arrival_reported_at,
             'customer_leave_reported_at' => $first?->customer_leave_reported_at,
             'no_show_food_handling' => $noShowHandling ? [
@@ -132,7 +135,7 @@ class Admin_BookingController extends Controller
         }
 
         $orders = $query
-            ->with(['user', 'bill', 'bookings', 'items.dish'])
+            ->with(['user', 'bill', 'bookings', 'items.dish', 'kitchenRun'])
             ->orderByDesc(
                 \App\Models\Bill::select('created_at')
                     ->whereColumn('bills.order_id', 'orders.order_id')
@@ -167,7 +170,7 @@ class Admin_BookingController extends Controller
         $data = ['total' => 0];
         foreach (self::STATUSES as $status) {
             $count = (clone $query)
-                ->whereHas('bookings', fn ($q) => $q->where('booking_status', $status))
+                ->whereHas('bookings', fn ($q) => $q->where('booking_status', BookingTable::persistedStatuses([$status])[0]))
                 ->count();
             $data[$status] = $count;
             $data['total'] += $count;

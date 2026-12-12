@@ -40,7 +40,7 @@ class ProcessAutomaticNotifications extends Command
 
     private function markBookingNoShows(): void
     {
-        $due = BookingTable::whereIn('booking_status', ['awaiting_review', 'confirmed', 'preparing'])
+        $due = BookingTable::whereIn('booking_status', BookingTable::persistedStatuses(['waiting_approval', 'scheduled', 'preparing', 'prepared']))
             ->where('B_payment_status', 'paid')->with('order.items')->get()->groupBy('order_id');
         foreach ($due as $orderId => $rows) {
             $first = $rows->first();
@@ -50,10 +50,11 @@ class ProcessAutomaticNotifications extends Command
                 $bookings = BookingTable::where('order_id', $orderId)->orderBy('booking_id')->lockForUpdate()->get();
                 $order = \App\Models\Order::whereKey($orderId)->lockForUpdate()->first();
                 if (!$order || $bookings->isEmpty() || $endAt->isFuture()
-                    || $bookings->contains(fn ($booking) => !in_array($booking->booking_status, ['awaiting_review', 'confirmed', 'preparing'], true)
+                    || $bookings->contains(fn ($booking) => !in_array($booking->booking_status, ['waiting_approval', 'scheduled', 'preparing', 'prepared'], true)
                         || ($booking->guest_arrived_at && $booking->customer_arrival_reported_at))) return;
                 $previousState = $bookings->first()->booking_status;
                 foreach ($bookings as $booking) { $booking->booking_status = 'no_show'; $booking->no_show_at = now(); $booking->save(); }
+                \App\Models\KitchenOrderRun::where('order_id', $orderId)->whereIn('status', ['queued', 'cooking'])->update(['status' => 'cancelled', 'updated_at' => now()]);
                 if (!$order->stock_deducted_at) \App\Models\Stock::releaseReservationForOrder($order, 'booking_no_show_before_cooking');
                 \App\Models\OrderWorkflowEvent::create(
                 ['order_id' => $orderId, 'target_type' => 'booking', 'target_id' => $orderId, 'action' => 'automatic_no_show',
@@ -74,7 +75,7 @@ class ProcessAutomaticNotifications extends Command
                 if (!$transfer || $transfer->status !== 'awaiting_dispatch' || !$transfer->deadline_at?->lte(now())) return;
                 $bookings = BookingTable::where('order_id', $transfer->order_id)->orderBy('booking_id')->lockForUpdate()->get();
                 if ($bookings->isEmpty() || $bookings->contains(fn ($booking) => $booking->booking_status !== 'transfer_requested')) return;
-                $previousStatus = $transfer->previous_booking_status ?: 'confirmed';
+            $previousStatus = $transfer->previous_booking_status ?: 'scheduled';
                 foreach ($bookings as $booking) {
                     $booking->booking_status = $previousStatus;
                     $booking->save();
@@ -100,12 +101,12 @@ class ProcessAutomaticNotifications extends Command
         if ($staff->isEmpty()) return;
 
         $bookings = BookingTable::where('B_payment_status', 'paid')
-            ->whereIn('booking_status', ['confirmed', 'preparing', 'guest_arrived', 'served'])
+            ->whereIn('booking_status', BookingTable::persistedStatuses(['scheduled', 'preparing', 'prepared', 'diner_arrived', 'dining']))
             ->whereDate('booking_date', '<=', today())->get();
         foreach ($bookings as $booking) {
             $endAt = $booking->startsAt()->setTimeFromTimeString((string) $booking->end_time);
             if ($endAt->gt(now())) continue;
-            $needsArrivalReview = in_array($booking->booking_status, ['confirmed', 'preparing'], true)
+            $needsArrivalReview = in_array($booking->booking_status, ['scheduled', 'preparing', 'prepared'], true)
                 && $booking->guest_arrived_at === null;
             $eventType = $needsArrivalReview ? 'booking_end_missed_reminder' : 'booking_end_overrun_reminder';
             foreach ($staff->filter(fn (User $user) => $user->hasOrderTaskPermission('kitchen')) as $user) {
@@ -153,7 +154,7 @@ class ProcessAutomaticNotifications extends Command
         $staff = User::where('role', 'admin')->get(['user_id', 'role', 'preferred_language']);
         if ($staff->isEmpty()) return;
 
-        $dueBookings = BookingTable::whereIn('booking_status', ['confirmed', 'guest_arrived'])
+        $dueBookings = BookingTable::whereIn('booking_status', BookingTable::persistedStatuses(['scheduled', 'diner_arrived']))
             ->where('B_payment_status', 'paid')->whereNotNull('preparation_estimated_at')
             ->whereNull('preparation_started_at')->where('preparation_estimated_at', '<=', now())
             ->with('order.items', 'order.bill', 'order.user')->get();
@@ -212,7 +213,7 @@ class ProcessAutomaticNotifications extends Command
         if ($dispatchers->isEmpty()) return;
 
         $now = now();
-        $bookingReviews = BookingTable::where('booking_status', 'awaiting_review')
+        $bookingReviews = BookingTable::where('booking_status', BookingTable::persistedStatuses(['waiting_approval'])[0])
             ->where('B_payment_status', 'paid')->whereNull('reviewed_at')
             ->with('order.bill')->get()->groupBy('order_id');
         foreach ($bookingReviews as $orderId => $bookings) {
@@ -233,7 +234,7 @@ class ProcessAutomaticNotifications extends Command
             );
         }
 
-        $deliveryReviews = Delivery::where('delivery_status', 'awaiting_review')
+        $deliveryReviews = Delivery::where('delivery_status', 'waiting_approval')
             ->where('D_payment_status', 'paid')->whereNull('reviewed_at')
             ->with('order.bill')->get();
         foreach ($deliveryReviews as $delivery) {
@@ -252,21 +253,7 @@ class ProcessAutomaticNotifications extends Command
             );
         }
 
-        $readyDeliveries = Delivery::where('delivery_status', 'ready_for_pickup')
-            ->where('D_payment_status', 'paid')->whereNotNull('ready_at')->whereNull('handoff_at')->get();
-        foreach ($readyDeliveries as $delivery) {
-            $this->notifyDispatchers(
-                $dispatchers,
-                'delivery_ready_dispatch_reminder',
-                "delivery-ready:{$delivery->delivery_id}:{$delivery->ready_at->format('YmdHi')}",
-                'Món ship đã sẵn sàng, cần điều phối',
-                'Delivery order is ready for dispatch',
-                "Đơn ship {$delivery->delivery_id} đã được bếp xác nhận sẵn sàng. Vui lòng phân công shipper và xác nhận bàn giao.",
-                "Delivery {$delivery->delivery_id} was marked ready by the kitchen. Please assign a courier and confirm the handoff.",
-            );
-        }
-
-        $readyBookings = BookingTable::whereIn('booking_status', ['preparing', 'guest_arrived'])
+        $readyBookings = BookingTable::whereIn('booking_status', BookingTable::persistedStatuses(['prepared', 'dining']))
             ->where('B_payment_status', 'paid')->whereNotNull('ready_at')
             ->whereNull('no_show_at')->whereNull('table_ready_at')
             ->with('order')->get()->groupBy('order_id');
@@ -318,7 +305,7 @@ class ProcessAutomaticNotifications extends Command
         $dueUntil = $now->copy()->addMinute();
 
         $bookings = BookingTable::whereDate('booking_date', today())
-            ->where('booking_status', 'confirmed')
+            ->whereIn('booking_status', BookingTable::persistedStatuses(['scheduled', 'preparing', 'prepared', 'diner_arrived', 'dining']))
             ->where('B_payment_status', 'paid')
             ->with('order.bill', 'order.user')
             ->get();
@@ -349,11 +336,16 @@ class ProcessAutomaticNotifications extends Command
             $startsAt = $first->startsAt();
             $startTime = $startsAt->format('H:i');
             $endTime = substr((string) $first->end_time, 0, 5);
-            $message = "Đơn đặt bàn của bạn vào lúc {$startTime}"
+            $language = PreferredLanguage::forUser($user);
+            $messageVi = "Đơn đặt bàn của bạn vào lúc {$startTime}"
                 . ($endTime !== '' ? " đến {$endTime}" : '')
                 . ' sẽ bắt đầu sau khoảng 60 phút nữa.';
-            $language = PreferredLanguage::forUser($user);
-            $mailMessage = $language === 'en'
+            $messageEn = "Your booking at {$startTime}" . ($endTime !== '' ? "–{$endTime}" : '')
+                . ' is scheduled to begin in about 60 minutes.';
+            $english = $language === 'en';
+            $message = $english ? $messageEn : $messageVi;
+            $title = $english ? 'Your booking is coming up' : 'Đơn đặt bàn sắp tới';
+            $mailMessage = $english
                 ? "Your booking at {$startTime}" . ($endTime !== '' ? "–{$endTime}" : '')
                     . ' is scheduled to begin in about 60 minutes.'
                 : $message;
@@ -363,7 +355,7 @@ class ProcessAutomaticNotifications extends Command
             $notifications->record(
                 $user,
                 'booking_reminder',
-                'Đơn đặt bàn sắp tới',
+                $title,
                 $message,
                 $eventKey
             );

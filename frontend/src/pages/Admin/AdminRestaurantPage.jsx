@@ -38,6 +38,7 @@ export default function AdminRestaurantPage() {
     const [tableNumber, setTableNumber] = useState(null);
     const [tableForm, setTableForm] = useState(null);
     const [newTableForm, setNewTableForm] = useState(null);
+    const [newTableError, setNewTableError] = useState('');
     const [typeForm, setTypeForm] = useState(null);
     const [deletingType, setDeletingType] = useState(null);
     const [photoForm, setPhotoForm] = useState(null);
@@ -64,7 +65,6 @@ export default function AdminRestaurantPage() {
     }, [gallery.data.tables]);
     const [deleting, setDeleting] = useState(null);
     const [busy, setBusy] = useState(false);
-    const [message, setMessage] = useState('');
     const [error, setError] = useState('');
     const table = gallery.data.tables.find((item) => item.table_number === tableNumber);
     const photos = tab === 'space' ? gallery.data.photos : table?.photos || [];
@@ -83,7 +83,7 @@ export default function AdminRestaurantPage() {
             && (floorFilter === '' || item.floor === Number(floorFilter))
             && (tableCapacityFilter === '' || item.table_type_id === Number(tableCapacityFilter));
     });
-    const clearNotice = () => { setMessage(''); setError(''); };
+    const clearNotice = () => setError('');
     const floorZones = (floor) => {
         const configured = gallery.data.zones?.[floor] || [];
         if (configured.length) return configured;
@@ -119,17 +119,16 @@ export default function AdminRestaurantPage() {
             </section>;
         })}</div>
     </div>;
-    const run = async (operation, close) => {
+    const run = async (operation, close, reportError = setError) => {
         setBusy(true);
         clearNotice();
         try {
             await operation();
             close?.();
             gallery.reload();
-            setMessage('restaurant.saved');
         } catch (exception) {
             const validation = Object.values(exception?.response?.data?.errors || {}).flat()[0];
-            setError(validation || 'restaurant.error');
+            reportError(validation || 'restaurant.error');
         } finally {
             setBusy(false);
         }
@@ -193,7 +192,6 @@ export default function AdminRestaurantPage() {
         <div className="my-5 flex flex-wrap gap-2" role="group" aria-label={t('restaurant.title')}>
             {['space', 'tables'].map((value) => <button type="button" key={value} aria-pressed={tab === value} onClick={() => { setTab(value); setTableNumber(null); clearNotice(); }} className={`rounded-lg border px-4 py-2 font-semibold ${tab === value ? 'border-red-600 bg-red-600 text-white' : 'border-gray-300 bg-white'}`}>{t(`restaurant.${value}`)}</button>)}
         </div>
-        {message && <p role="status" className="mb-4 rounded-lg border border-green-600 p-3">{t(message)}</p>}
         {error && !photoForm && !tableForm && !newTableForm && !typeForm && !deleting && !deletingType && <p role="alert" className="mb-4 text-red-600">{t(error, { defaultValue: error })}</p>}
         {gallery.loading ? <p role="status">{t('restaurant.loading')}</p> : gallery.error ? <div role="alert"><p>{t('restaurant.loadError')}</p><button type="button" onClick={gallery.reload} className={`${actionClass} mt-3`}>{t('restaurant.retry')}</button></div> : tab === 'space' ? renderPhotos() : <>
             <div className="mb-4 flex flex-wrap gap-2">{['table', 'type', 'availability'].map((level) => <button type="button" key={level} aria-pressed={photoLevel === level} onClick={() => { setPhotoLevel(level); clearNotice(); }} className={`${actionClass} ${photoLevel === level ? 'bg-red-600 text-white' : 'bg-white'}`}>{t(level === 'table' ? 'restaurant.tables' : level === 'type' ? 'restaurant.tableTypes' : 'restaurant.availability')}</button>)}</div>
@@ -250,7 +248,7 @@ export default function AdminRestaurantPage() {
         </>}
         {managerOpen && <Modal isOpen title={t('restaurant.manageTables')} onClose={() => { if (!busy) { setManagerOpen(false); setLayoutMode(false); setDeleteMode(false); setDeleteSelection([]); } }} showHeaderClose showFooterClose={false} className="max-w-6xl">
             <div className="restaurant-gallery space-y-4">
-                <div className="flex flex-wrap items-end gap-3"><label className="min-w-48 flex-1 text-sm font-semibold">{t('seating.floor')}<select value={managerFloor} onChange={(event) => { setManagerFloor(Number(event.target.value)); setDeleteSelection([]); }} className={inputClass}>{[0, 1, 2, 3].map((value) => <option key={value} value={value}>{t(`seating.floor${value}`)}</option>)}</select></label><button type="button" disabled={busy || !gallery.data.types?.length} onClick={() => { clearNotice(); const zones = floorZones(managerFloor); setNewTableForm({ table_type_id: gallery.data.types[0]?.id || '', floor: managerFloor, zone_code: zones[0]?.zone_code || 'A' }); }} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{t('restaurant.addTable')}</button></div>
+                <div className="flex flex-wrap items-end gap-3"><label className="min-w-48 flex-1 text-sm font-semibold">{t('seating.floor')}<select value={managerFloor} onChange={(event) => { setManagerFloor(Number(event.target.value)); setDeleteSelection([]); }} className={inputClass}>{[0, 1, 2, 3].map((value) => <option key={value} value={value}>{t(`seating.floor${value}`)}</option>)}</select></label><button type="button" disabled={busy || !gallery.data.types?.length} onClick={() => { clearNotice(); setNewTableError(''); const zones = floorZones(managerFloor); setNewTableForm({ table_type_id: gallery.data.types[0]?.id || '', floor: managerFloor, zone_code: zones[0]?.zone_code || 'A' }); }} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{t('restaurant.addTable')}</button></div>
                 {managerDiagram(managerFloor)}
                 {layoutMode && <p className="text-sm text-gray-600">{t('restaurant.dragInstruction')}</p>}
                 <div className="flex flex-wrap gap-2"><button type="button" disabled={busy || deleteMode} onClick={() => { setLayoutMode((value) => !value); setDraggedTable(null); }} className={`${actionClass} ${layoutMode ? 'bg-red-600 text-white' : 'bg-white'}`}>{t(layoutMode ? 'restaurant.finishEditing' : 'restaurant.editLayout')}</button><button type="button" disabled={busy || layoutMode || (deleteMode && !deleteSelection.length)} onClick={() => {
@@ -273,12 +271,12 @@ export default function AdminRestaurantPage() {
                 <div className="flex flex-wrap justify-end gap-2"><button type="button" disabled={busy} onClick={() => { setTypeForm(null); setFile(null); }} className={actionClass}>{t('restaurant.cancel')}</button><button type="submit" disabled={busy} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white disabled:opacity-50">{t(busy ? 'restaurant.busy' : 'restaurant.save')}</button></div>
             </fieldset></form>
         </Modal>}
-        {newTableForm && <Modal isOpen title={t('restaurant.addTable')} onClose={() => { if (!busy) setNewTableForm(null); }} showHeaderClose showFooterClose={false} className="max-w-xl">
-            <form className="restaurant-gallery space-y-4" onSubmit={(event) => { event.preventDefault(); run(async () => { const response = await restaurantAPI.createTable(newTableForm); setTableNumber(response.data.table_number); setSearch(''); return response; }, () => setNewTableForm(null)); }}><fieldset disabled={busy} className="space-y-4">
+        {newTableForm && <Modal isOpen title={t('restaurant.addTable')} onClose={() => { if (!busy) { setNewTableForm(null); setNewTableError(''); } }} showHeaderClose showFooterClose={false} className="max-w-xl">
+            <form className="restaurant-gallery space-y-4" onSubmit={(event) => { event.preventDefault(); setNewTableError(''); run(async () => { const response = await restaurantAPI.createTable(newTableForm); setTableNumber(response.data.table_number); setSearch(''); return response; }, () => { setNewTableForm(null); setNewTableError(''); }, setNewTableError); }}><fieldset disabled={busy} className="space-y-4">
                 <label className="block text-sm font-semibold">{t('seating.type')}<select required value={newTableForm.table_type_id} onChange={(event) => setNewTableForm({ ...newTableForm, table_type_id: Number(event.target.value) })} className={inputClass}>{(gallery.data.types || []).map((value) => <option key={value.id} value={value.id}>{i18n.language.startsWith('en') ? value.name_en : value.name_vi} · {t('restaurant.capacity', { count: value.capacity })}</option>)}</select></label>
                 <label className="block text-sm font-semibold">{t('seating.floor')}<select value={newTableForm.floor} onChange={(event) => setNewTableForm({ ...newTableForm, floor: Number(event.target.value) })} className={inputClass}>{[0, 1, 2, 3].map((value) => <option key={value} value={value}>{t(`seating.floor${value}`)}</option>)}</select></label>
                 <label className="block text-sm font-semibold">{t('seating.zoneCode')}<input required maxLength="20" pattern="[A-Z0-9-]{1,20}" value={newTableForm.zone_code} onChange={(event) => setNewTableForm({ ...newTableForm, zone_code: event.target.value.toUpperCase() })} className={inputClass} /></label>
-                <p className="text-sm text-gray-600">{t('restaurant.tableNumberAuto')}</p>{error && <p role="alert" className="text-red-600">{t(error, { defaultValue: error })}</p>}
+                <p className="text-sm text-gray-600">{t('restaurant.tableNumberAuto')}</p>{newTableError && <p role="alert" className="text-red-600">{t(newTableError, { defaultValue: newTableError })}</p>}
                 <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => setNewTableForm(null)} className={actionClass}>{t('restaurant.cancel')}</button><button type="submit" disabled={busy} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white">{t(busy ? 'restaurant.busy' : 'restaurant.addTable')}</button></div>
             </fieldset></form>
         </Modal>}

@@ -211,17 +211,8 @@ class DishProposalController extends Controller
 
         $payload = $response->getData(true);
         $ingredients = collect($payload['ingredients']);
-        $created = $ingredients->where('created_in_confirmation', true)->pluck('ingredient_id')->all();
-        if ($created) {
-            $ownedKey = 'dish-proposal-confirmed-ingredients:' . $request->user()->user_id;
-            Cache::lock($ownedKey . ':lock', 10)->block(5, function () use ($ownedKey, $created) {
-                $current = Cache::get($ownedKey, []);
-                Cache::put($ownedKey, array_values(array_unique([...$current, ...$created])), now()->addDay());
-            });
-        }
-
         $approved = $ingredients->map(fn (array $row) => [
-            'ingredient_id' => (int) $row['ingredient_id'],
+            'ingredient_id' => $row['ingredient_id'] ? (int) $row['ingredient_id'] : null,
             'name' => $row[$nameField],
         ])->all();
         $names = array_column($approved, 'name');
@@ -243,17 +234,8 @@ class DishProposalController extends Controller
     public function discardIngredients(Request $request)
     {
         if($request->user()->role==='admin')return response()->json(['message'=>'Customers only.'],403);
-        $data=$request->validate(['ingredient_ids'=>'required|array|max:40','ingredient_ids.*'=>'integer|distinct']);
-        $key='dish-proposal-confirmed-ingredients:'.$request->user()->user_id;
-        return Cache::lock($key . ':lock', 15)->block(5, function () use ($key, $data, $request) {
-            $owned = Cache::get($key, []);
-            $allowed = array_values(array_intersect(array_map('intval', $data['ingredient_ids']), array_map('intval', $owned)));
-            if (!$allowed) return response()->json(['success' => true, 'deleted_count' => 0]);
-            $request->merge(['ingredient_ids' => $allowed]);
-            $response = app(DishController::class)->discardConfirmedIngredients($request);
-            Cache::put($key, array_values(array_diff(array_map('intval', $owned), $allowed)), now()->addDay());
-            return $response;
-        });
+        $request->validate(['ingredient_ids' => 'required|array|max:40', 'ingredient_ids.*' => 'integer|distinct']);
+        return response()->json(['success' => true, 'deleted_count' => 0]);
     }
 
     public function previewRecipe(Request $request, GeminiChatbotService $gemini)
@@ -261,14 +243,14 @@ class DishProposalController extends Controller
         if ($request->user()->role === 'admin') return response()->json(['message' => 'Customers only.'], 403);
         $data = $request->validate(['draft_token' => 'required|uuid', 'confirmation_token' => 'required|uuid']);
         $draft = $this->confirmedProposalDraft($request, $data);
-        $request->merge([
-            'dish_id' => null,
-            'dish_name' => $draft['dish_name'],
-            'language' => $draft['language'],
-            'ingredient_ids' => array_column($draft['ingredients'], 'ingredient_id'),
-            'ingredient_names' => $draft['ingredients'],
-        ]);
-        return app(DishController::class)->previewDishRecipe($request, $gemini);
+        try {
+            $recipe = $gemini->generateRecipe($draft['dish_name'], array_column($draft['ingredients'], 'name'), $draft['language']);
+        } catch (\Illuminate\Http\Client\ConnectionException|\Illuminate\Http\Client\RequestException|\RuntimeException $exception) {
+            report($exception);
+            return response()->json(['code' => 'recipe_preview_unavailable', 'message' => $draft['language'] === 'en'
+                ? 'Recipe preview is unavailable. Please try again.' : 'Chưa thể tạo công thức lúc này. Vui lòng thử lại.'], 503);
+        }
+        return response()->json(['success' => true, 'ingredients' => $draft['ingredients'], 'recipe_instructions' => $recipe, 'source' => 'generated']);
     }
 
     public function vote(Request $request, int $proposalId)
@@ -346,7 +328,7 @@ class DishProposalController extends Controller
         }
     }
 
-    public function proposalDetail(int $id){$row=DB::table('dish_proposals as p')->join('dish_types as t','t.type_id','=','p.type_id')->where('p.id',$id)->where('p.cycle_key',$this->cycle())->select('p.id','p.dish_name','p.image_url','p.ingredients','p.recipe_instructions','t.type_name')->first();abort_unless($row,404);$row->image_url=request()->getSchemeAndHttpHost().'/'.ltrim($row->image_url,'/');return response()->json($row);}
+    public function proposalDetail(int $id){$row=DB::table('dish_proposals as p')->join('dish_types as t','t.type_id','=','p.type_id')->leftJoin('users as u','u.user_id','=','p.user_id')->where('p.id',$id)->where('p.cycle_key',$this->cycle())->select('p.id','p.dish_name','p.image_url','p.ingredients','p.recipe_instructions','t.type_name','u.username as proposer_username')->first();abort_unless($row,404);$row->image_url=request()->getSchemeAndHttpHost().'/'.ltrim($row->image_url,'/');return response()->json($row);}
 
     public function adminLeaders()
     {

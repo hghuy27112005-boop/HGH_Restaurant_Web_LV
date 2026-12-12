@@ -14,7 +14,7 @@ return new class extends Migration
             $table->foreign('order_id')->references('order_id')->on('orders')->onDelete('cascade');
             $table->foreignId('user_id')->constrained('users', 'user_id')->onDelete('cascade');
             $table->enum('refund_method', ['vnpay']);
-            $table->enum('status', ['pending', 'processing', 'refunded', 'refund_received', 'failed'])->default('pending');
+            $table->enum('status', ['cancellation_pending', 'pending', 'processing', 'refunded', 'refund_received', 'failed'])->default('pending');
             $table->decimal('amount', 12, 2);
             $table->boolean('customer_cancelled')->default(false);
             $table->string('source_payment_method', 50);

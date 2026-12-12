@@ -36,7 +36,7 @@ class BookingDeliveryTransferController extends Controller
                 throw ValidationException::withMessages(['order' => $this->localizedMessage($request, 'Đơn này đã có yêu cầu chuyển sang giao.', 'A delivery transfer already exists.')]);
             }
             // Once staff confirms guest arrival, this booking can no longer be converted to delivery.
-            $transferableStatuses = ['awaiting_review', 'confirmed', 'preparing'];
+            $transferableStatuses = ['waiting_approval', 'scheduled', 'preparing', 'prepared'];
             if ($bookings->isEmpty() || $bookings->contains(fn ($booking) => $booking->B_payment_status !== 'paid'
                 || !in_array($booking->booking_status, $transferableStatuses, true))) {
                 throw ValidationException::withMessages(['order' => $this->localizedMessage($request, 'Đơn đã ở trạng thái kết thúc hoặc không còn đủ điều kiện chuyển.', 'The booking is terminal or is no longer eligible for transfer.')]);
@@ -116,11 +116,22 @@ class BookingDeliveryTransferController extends Controller
             $from = $transfer->status;
             $deliveryId = $order->order_id;
             $first = $bookings->first();
+            // Accepting a transfer also accepts an awaiting booking into the scheduled delivery flow.
+            if ($order->stock_deducted_at === null) {
+                $plan = \App\Models\Stock::planOrder($order);
+                try {
+                    \App\Models\Stock::reserveForOrder($order, $plan['date'], (int) $request->user()->user_id);
+                } catch (\App\Exceptions\StockUnavailableException $exception) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'ingredients' => \App\Models\Stock::shortagePayload(['out_of_stock' => $exception->issues])['message'],
+                    ]);
+                }
+            }
             $bookingEnd = $bookings->map(fn ($booking) => $booking->startsAt()->setTimeFromTimeString((string) $booking->end_time))->max();
             $actualReadyAt = $bookings->max('ready_at');
             $estimatedDeliveryStart = $this->estimatedDeliveryStart($order, $first, now());
             $estimatedArrival = $estimatedDeliveryStart->copy()->addMinutes((int) $transfer->estimated_duration_minutes);
-            $deliveryStatus = $actualReadyAt !== null ? 'ready_for_pickup'
+            $deliveryStatus = $actualReadyAt !== null ? 'prepared'
                 : ($first->preparation_started_at !== null ? 'preparing' : 'scheduled');
             Delivery::create([
                 'delivery_id' => $deliveryId,

@@ -57,6 +57,31 @@ class VnpayRefundPendingTest extends TestCase
         $this->assertSame(2, (int) $user->fresh()->cancel_attempts_left);
     }
 
+    public function test_successful_payment_waits_for_admin_without_reserving_ingredients(): void
+    {
+        $user = User::factory()->create();
+        $order = Order::create(['order_id' => 'PAID-NO-HOLD', 'user_id' => $user->user_id, 'order_type' => 'delivery', 'subtotal_price' => 1000]);
+        $type = DishType::create(['type_name' => 'Payment hold timing', 'supports_tiered_portions' => false]);
+        $dish = Dish::create(['dish_name' => 'Payment rice', 'image_url' => '00.jpg', 'type_id' => $type->type_id, 'price' => 1000]);
+        $ingredient = Ingredient::create([
+            'ingredient_key' => 'payment-hold-rice', 'ingredient_name' => 'Rice', 'ingredient_name_vi' => 'Gạo',
+            'quantity_unit' => 'g', 'approval_status' => 'approved', 'purchase_unit' => 'kg',
+            'purchase_to_stock_factor' => 1000, 'preparation_basis' => 'input_weight',
+        ]);
+        $this->publishFixtureRecipe($dish, $ingredient);
+        app(\App\Services\InventoryLedgerService::class)->receivePurchase($ingredient->ingredient_id, 1, 'kg', 20000, null);
+        OrderItem::create(['order_id' => $order->order_id, 'dish_id' => $dish->dish_id, 'quantity' => 1, 'unit_price' => 1000,
+            'ingredient_quantities_snapshot' => [['ingredient_id' => $ingredient->ingredient_id, 'ingredient_name' => 'Rice', 'quantity' => 100, 'unit' => 'g']]]);
+        $delivery = Delivery::create(['delivery_id' => 'D-PAID-NO-HOLD', 'order_id' => $order->order_id, 'address' => 'Test address',
+            'D_payment_status' => 'unpaid', 'delivery_status' => 'waiting_payment', 'estimated_duration_minutes' => 20]);
+        $this->signedPaymentIpn($order->order_id)->assertOk()->assertJsonPath('RspCode', '00');
+        $this->assertSame('waiting_approval', $delivery->fresh()->delivery_status);
+        $this->assertSame('paid', $delivery->fresh()->D_payment_status);
+        $this->assertFalse(\App\Models\IngredientReservation::where('order_id', $order->order_id)->exists());
+        $this->assertNull($order->fresh()->stock_deducted_at);
+        $this->assertSame('1000.000', \App\Models\IngredientStock::where('ingredient_id', $ingredient->ingredient_id)->value('quantity_left'));
+    }
+
     public function test_successful_charge_with_shortage_creates_one_refund_queue_item_without_paid_benefits(): void
     {
         $user = User::create(['username' => 'shortage-customer', 'email' => 'shortage-customer@example.test']);
@@ -122,7 +147,7 @@ class VnpayRefundPendingTest extends TestCase
         $bill = Bill::where('order_id', $order->order_id)->firstOrFail();
         $this->assertSame('vnpay', $bill->payment_method);
         $this->assertNull($bill->payment_confirmed_at);
-        $this->assertDatabaseHas('booking_tables', ['order_id' => $order->order_id, 'booking_status' => 'rejected', 'B_payment_status' => 'refund_pending']);
+        $this->assertDatabaseHas('booking_tables', ['order_id' => $order->order_id, 'booking_status' => 'Rejected', 'B_payment_status' => 'refund_pending']);
         $this->assertDatabaseHas('refund_requests', ['order_id' => $order->order_id, 'status' => 'pending', 'request_reason' => 'Món đặt trước không còn đủ thời gian chuẩn bị trước giờ khách đến.']);
         $this->assertSame(0, IngredientReservation::where('order_id', $order->order_id)->count());
 
@@ -220,17 +245,20 @@ class VnpayRefundPendingTest extends TestCase
             'delivery_orders' => 1, 'total_spent' => 1000,
         ]);
 
+        $admin = User::create(['username' => 'refund-customer-admin', 'email' => 'refund-customer-admin@example.test', 'role' => 'admin']);
         \Laravel\Sanctum\Sanctum::actingAs($user);
         $response = $this->postJson('/api/orders/' . $order->order_id . '/refund-request', [
             'request_reason' => 'Cannot attend', 'bank_account_number' => '1234567890',
             'bank_name' => 'Test Bank', 'account_holder_name' => 'Test Customer',
         ])
-            ->assertOk()->assertJsonPath('data.status', 'pending');
+            ->assertOk()->assertJsonPath('data.status', 'cancellation_pending');
         $refundId = $response->json('data.refund_request_id');
-        $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'delivery_status' => 'cancelled', 'D_payment_status' => 'refund_pending']);
+        $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'delivery_status' => 'cancellation_pending', 'D_payment_status' => 'paid']);
+        $this->assertDatabaseHas('user_notifications', ['user_id' => $admin->user_id, 'type' => 'cancellation_request']);
         $this->assertSame(2, (int) $user->fresh()->cancel_attempts_left);
-        $admin = User::create(['username' => 'refund-customer-admin', 'email' => 'refund-customer-admin@example.test', 'role' => 'admin']);
         \Laravel\Sanctum\Sanctum::actingAs($admin);
+        $this->postJson('/api/admin/refunds/' . $refundId . '/approve-cancellation')->assertOk()->assertJsonPath('data.status', 'pending');
+        $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'delivery_status' => 'cancelled', 'D_payment_status' => 'refund_pending']);
         $this->postJson('/api/admin/refunds/' . $refundId . '/complete')->assertStatus(503)
             ->assertJsonPath('code', 'vnpay_refund_configuration_incomplete');
         $this->postJson('/api/admin/refunds/' . $refundId . '/processing')->assertOk()->assertJsonPath('data.status', 'processing');

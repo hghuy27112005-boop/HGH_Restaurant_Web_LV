@@ -1,13 +1,14 @@
-import i18n from '../../../i18n.js';
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { adminAPI } from '../../../services/api';
 import { ErrorMessage, TableLoading } from '../../../components/Shared';
 import { YEAR_OPTIONS, MONTH_OPTIONS, fmtMoney, extractError } from './helpers';
 
 const TopUsersSection = () => {
+    const { t } = useTranslation();
     const now = new Date();
     const [year, setYear] = useState(now.getFullYear());
-    const [month, setMonth] = useState(0); // 0 = cả năm
+    const [month, setMonth] = useState(now.getMonth() + 1);
     const [rows, setRows] = useState([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
@@ -18,11 +19,11 @@ const TopUsersSection = () => {
             try {
                 setError(null);
                 setLoading(true);
-                const res = await adminAPI.dashboard.topUsers({ year, month });
-                if (!cancelled) setRows(res?.data?.data || []);
+                const response = await adminAPI.dashboard.topUsers({ year, month });
+                if (!cancelled) setRows(response?.data?.data || []);
             } catch (err) {
                 if (!cancelled) {
-                    setError(extractError(err, i18n.t("Lỗi tải xếp hạng người dùng", { ns: 'legacy', keySeparator: false })));
+                    setError(extractError(err, t('dashboardMetrics.topUsersLoadFailed')));
                     setRows([]);
                 }
             } finally {
@@ -30,53 +31,50 @@ const TopUsersSection = () => {
             }
         })();
         return () => { cancelled = true; };
-    }, [year, month]);
+    }, [year, month, t]);
 
-    const selectCls = 'border rounded px-3 py-1 bg-white';
-
+    const selectClass = 'min-h-10 rounded-lg border border-gray-300 bg-white px-3 text-sm';
     return (
         <div>
             {error && <ErrorMessage message={error} onClose={() => setError(null)} />}
-
-            <div className="flex items-center gap-2 mb-4 flex-wrap">
-                <select value={year} onChange={(e) => setYear(Number(e.target.value))} className={selectCls}>
-                    {YEAR_OPTIONS.map((y) => <option key={y} value={y}>{y}</option>)}
+            <div className="mb-4 flex flex-wrap items-center gap-2">
+                <select value={year} onChange={(e) => setYear(Number(e.target.value))} className={selectClass} aria-label={t('dashboardMetrics.year')}>
+                    {YEAR_OPTIONS.map((value) => <option key={value} value={value}>{value}</option>)}
                 </select>
-                <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className={selectCls}>
-                    <option value={0}>{i18n.t("Cả năm", { ns: 'legacy', keySeparator: false })}</option>
-                    {MONTH_OPTIONS.map((m) => <option key={m} value={m}>{i18n.t("Tháng", { ns: 'legacy', keySeparator: false }) + " "}{m}</option>)}
+                <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className={selectClass} aria-label={t('dashboardMetrics.month')}>
+                    {MONTH_OPTIONS.map((value) => <option key={value} value={value}>{t('dashboardMetrics.monthShort', { month: String(value).padStart(2, '0') })}</option>)}
                 </select>
             </div>
 
-            {loading ? (
-                <TableLoading />
-            ) : rows.length > 0 ? (
+            {loading ? <TableLoading /> : rows.length ? (
                 <div className="overflow-x-auto">
                     <table className="w-full text-sm">
                         <thead className="bg-red-600 text-white">
                             <tr>
-                                <th className="px-3 py-2 text-left">STT</th>
-                                <th className="px-3 py-2 text-left">{i18n.t("Tên", { ns: 'legacy', keySeparator: false })}</th>
-                                <th className="px-3 py-2 text-left">Gmail</th>
-                                <th className="px-3 py-2 text-left">{i18n.t("Số điện thoại", { ns: 'legacy', keySeparator: false })}</th>
-                                <th className="px-3 py-2 text-right">{i18n.t("Chi tiêu", { ns: 'legacy', keySeparator: false })}</th>
+                                <th className="whitespace-nowrap px-3 py-2 text-left">{t('dashboardMetrics.customerId')}</th>
+                                <th className="whitespace-nowrap px-3 py-2 text-left">{t('dashboardMetrics.customerName')}</th>
+                                <th className="whitespace-nowrap px-3 py-2 text-left">{t('dashboardMetrics.phone')}</th>
+                                <th className="whitespace-nowrap px-3 py-2 text-right">{t('dashboardMetrics.bookingSpend')}</th>
+                                <th className="whitespace-nowrap px-3 py-2 text-right">{t('dashboardMetrics.deliverySpend')}</th>
+                                <th className="whitespace-nowrap px-3 py-2 text-right">{t('dashboardMetrics.totalSpend')}</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {rows.map((r, idx) => (
-                                <tr key={r.user_id} className="border-b hover:bg-gray-50">
-                                    <td className="px-3 py-2 font-bold text-red-600">{idx + 1}</td>
-                                    <td className="px-3 py-2 font-semibold">{r.username}</td>
-                                    <td className="px-3 py-2">{r.email}</td>
-                                    <td className="px-3 py-2">{r.phone || '—'}</td>
-                                    <td className="px-3 py-2 text-right font-bold">{fmtMoney(r.spent)}</td>
+                            {rows.map((row) => (
+                                <tr key={row.user_id} className="border-b hover:bg-gray-50">
+                                    <td className="px-3 py-2">{row.user_id}</td>
+                                    <td className="px-3 py-2 font-semibold">{row.username}</td>
+                                    <td className="px-3 py-2">{row.phone || '—'}</td>
+                                    <td className="px-3 py-2 text-right">{fmtMoney(row.booking_spent)}</td>
+                                    <td className="px-3 py-2 text-right">{fmtMoney(row.delivery_spent)}</td>
+                                    <td className="px-3 py-2 text-right font-bold">{fmtMoney(row.total_spent)}</td>
                                 </tr>
                             ))}
                         </tbody>
                     </table>
                 </div>
             ) : (
-                <div className="p-6 text-center text-gray-500">{i18n.t("Không có dữ liệu", { ns: 'legacy', keySeparator: false })}</div>
+                <div className="p-6 text-center text-gray-500">{t('dashboardMetrics.noData')}</div>
             )}
         </div>
     );

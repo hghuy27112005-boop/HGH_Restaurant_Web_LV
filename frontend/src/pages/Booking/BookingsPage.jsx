@@ -22,17 +22,17 @@ const MAX_ITEM_QUANTITY = 50; // giới hạn số lượng mỗi dòng trong gi
 // Trạng thái đơn đặt bàn (khớp enum booking_status ở backend)
 const BOOKING_STATUS_INFO = {
     waiting_info: { get label() { return i18n.t("⏳ Chờ thanh toán", { ns: 'legacy', keySeparator: false }); }, variant: 'warning' },
-    awaiting_review: { get label() { return i18n.t("Chờ nhà hàng xác nhận", { ns: 'legacy', keySeparator: false }); }, variant: 'warning' },
-    confirmed: { get label() { return i18n.t("Đã nhận đơn", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
-    scheduled: { get label() { return i18n.t('orders.status.booking.confirmed'); }, variant: 'info' },
+    waiting_approval: { get label() { return i18n.t('orders.status.booking.waiting_approval'); }, variant: 'warning' },
+    scheduled: { get label() { return i18n.t('orders.status.booking.scheduled'); }, variant: 'info' },
     preparing: { get label() { return i18n.t("🍳 Đang chuẩn bị", { ns: 'legacy', keySeparator: false }); }, variant: 'info' },
+    prepared: { get label() { return i18n.t('orders.status.booking.prepared'); }, variant: 'success' },
     completed: { get label() { return i18n.t("✓ Đã hoàn thành", { ns: 'legacy', keySeparator: false }); }, variant: 'success' },
-    guest_arrived: { get label() { return i18n.t('orders.status.booking.guest_arrived'); }, variant: 'success' },
-    served: { get label() { return i18n.t('orders.status.booking.served'); }, variant: 'success' },
-    guest_left: { get label() { return i18n.t('orders.status.booking.guest_left'); }, variant: 'info' },
+    diner_arrived: { get label() { return i18n.t('orders.status.booking.diner_arrived'); }, variant: 'success' },
+    dining: { get label() { return i18n.t('orders.status.booking.dining'); }, variant: 'success' },
     no_show: { get label() { return i18n.t("Khách bỏ đơn", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
     compensated: { get label() { return i18n.t('orders.status.booking.compensated'); }, variant: 'danger' },
     transfer_requested: { get label() { return i18n.t('orders.status.booking.transfer_requested'); }, variant: 'warning' },
+    cancellation_pending: { get label() { return i18n.t('orders.status.booking.cancellation_pending'); }, variant: 'warning' },
     rejected: { get label() { return i18n.t("Đã từ chối", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
     cancelled: { get label() { return i18n.t("✕ Đã hủy", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
 };
@@ -40,19 +40,22 @@ const BOOKING_STATUS_INFO = {
 const BOOKING_STATUS_FILTERS = [
     { id: 'all', get label() { return i18n.t("Tất cả", { ns: 'legacy', keySeparator: false }); } },
     // Không có nút "Chờ thanh toán": đơn chưa thanh toán chưa có Bill nên không hiện ở danh sách của khách.
-    { id: 'awaiting_review', get label() { return i18n.t("Chờ nhà hàng xác nhận", { ns: 'legacy', keySeparator: false }); } },
-    { id: 'confirmed', get label() { return i18n.t("Đã nhận đơn", { ns: 'legacy', keySeparator: false }); } },
+    { id: 'waiting_approval', get label() { return i18n.t('orders.status.booking.waiting_approval'); } },
+    { id: 'scheduled', get label() { return i18n.t('orders.status.booking.scheduled'); } },
     { id: 'preparing', get label() { return i18n.t('orders.status.booking.preparing'); } },
-    { id: 'preorder_ready', get label() { return i18n.t('orders.status.booking.preorder_ready'); } },
-    { id: 'guest_arrived', get label() { return i18n.t('orders.status.booking.guest_arrived'); } },
-    { id: 'served', get label() { return i18n.t('orders.status.booking.served'); } },
+    { id: 'prepared', get label() { return i18n.t('orders.status.booking.prepared'); } },
+    { id: 'diner_arrived', get label() { return i18n.t('orders.status.booking.diner_arrived'); } },
+    { id: 'dining', get label() { return i18n.t('orders.status.booking.dining'); } },
     { id: 'no_show', get label() { return i18n.t('orders.status.booking.no_show'); } },
     { id: 'compensated', get label() { return i18n.t('orders.status.booking.compensated'); } },
     { id: 'transfer_requested', get label() { return i18n.t('orders.status.booking.transfer_requested'); } },
     { id: 'completed', get label() { return i18n.t('orders.status.booking.completed'); } },
     { id: 'rejected', get label() { return i18n.t('orders.status.booking.rejected'); } },
     { id: 'cancelled', get label() { return i18n.t('orders.status.booking.cancelled'); } },
+    { id: 'cancellation_pending', get label() { return i18n.t('orders.status.booking.cancellation_pending'); } },
 ];
+
+const bookingDisplayStatus = (booking) => booking?.booking_status === 'guest_left' ? 'diner_arrived' : booking?.booking_status;
 
 const getTodayDateKey = () => {
     const today = new Date();
@@ -69,7 +72,6 @@ const BookingsPage = () => {
     const [bookingCart, setBookingCart] = useState([]);
 
     const [wizardStep, setWizardStep] = useState(1);
-    const [bookingScheduleLocked, setBookingScheduleLocked] = useState(false);
 
     // Checkout uses VNPay only.
     const [payingWith, setPayingWith] = useState(null);
@@ -109,6 +111,8 @@ const BookingsPage = () => {
     const [transferBusy, setTransferBusy] = useState(false);
     const [transferLocationBusy, setTransferLocationBusy] = useState(false);
     const [transferLocationMessage, setTransferLocationMessage] = useState('');
+    const [presenceBusyOrderId, setPresenceBusyOrderId] = useState(null);
+    const [presenceError, setPresenceError] = useState({ orderId: null, message: '' });
 
     // Thông báo / xác nhận dạng modal (thay cho alert / window.confirm)
     const [alertMessage, setAlertMessage] = useState('');
@@ -301,7 +305,7 @@ const BookingsPage = () => {
         ? new Date(`${bookingDate}T${String(Number(startH)).padStart(2, '0')}:${String(Number(startM)).padStart(2, '0')}:00`)
         : null;
     const bookingStartTooEarly = selectedBookingStart && selectedBookingStart < earliestBookingStart;
-    const lockBookingCartQuantities = bookingScheduleLocked || !!createdOrderId;
+    const lockBookingCartQuantities = wizardStep !== 1 || !!createdOrderId;
 
     const handleNextStep = async () => {
         if (bookingCart.length === 0) {
@@ -364,7 +368,6 @@ const BookingsPage = () => {
                 return;
             }
 
-            setBookingScheduleLocked(true);
             setWizardStep(2);
         } else if (wizardStep === 2) {
             const details = selectionDetails(selectedTables, restaurantGallery.data.tables, seatingPreferences.guest_count, seatingPreferences.together, seatingPreferences.floor_mode === 'required' ? seatingPreferences.floor : null);
@@ -516,7 +519,6 @@ const BookingsPage = () => {
 
         clearCheckoutSession();
         setWizardStep(1);
-        setBookingScheduleLocked(false);
         setCreatedOrderId(null);
         setCreatedBillId(null);
         setSelectedTables([]);
@@ -592,17 +594,52 @@ const BookingsPage = () => {
         const booking = bill.booking_table;
         if (!booking) return false;
         if (booking.B_payment_status === 'refund_pending') return false;
-        if (!['awaiting_review', 'confirmed'].includes(booking.booking_status)) return false;
+        if (!['waiting_approval', 'scheduled'].includes(booking.booking_status)) return false;
         if (booking.transfer_requested_at || bill.booking_delivery_transfer || bill.delivery) return false;
-        if (booking.preparation_started_at || bill.refund_request) return false;
+        if (booking.preparation_started_at || bill.stock_deducted_at || bill.refund_request) return false;
         return true;
     };
 
     const canTransferBooking = (bill) => {
         const booking = bill.booking_table;
-        return !!booking && bill.is_paid && ['awaiting_review', 'confirmed', 'preparing'].includes(booking.booking_status)
+        return !!booking && bill.is_paid && ['waiting_approval', 'scheduled', 'preparing', 'prepared'].includes(booking.booking_status)
             && !booking.transfer_requested_at && !bill.booking_delivery_transfer && !bill.delivery
             && new Date(booking.delivery_transfer_deadline_at) > getServerNow();
+    };
+
+    const canReportBookingArrival = (bill) => {
+        const booking = bill.booking_table;
+        return !!booking && bill.is_paid
+            && ['scheduled', 'preparing', 'prepared', 'diner_arrived', 'dining'].includes(booking.booking_status)
+            && getDateKey(booking.booking_date) === getTodayDateKey()
+            && !booking.customer_arrival_reported_at && !booking.guest_arrived_at
+            && !bill.booking_delivery_transfer && !bill.delivery;
+    };
+
+    const canReportBookingLeave = (bill) => {
+        const booking = bill.booking_table;
+        return !!booking && bill.is_paid && !!booking.guest_arrived_at
+            && !booking.customer_leave_reported_at
+            && getDateKey(booking.booking_date) === getTodayDateKey()
+            && ['scheduled', 'preparing', 'prepared', 'diner_arrived', 'dining'].includes(booking.booking_status)
+            && !bill.booking_delivery_transfer && !bill.delivery;
+    };
+
+    const hasPendingLeaveReport = (bill) => bill.booking_table?.booking_status === 'dining'
+        && !!bill.booking_table?.customer_leave_reported_at;
+
+    const reportBookingPresence = async (bill, action) => {
+        if (!bill?.order_id || presenceBusyOrderId) return;
+        setPresenceBusyOrderId(bill.order_id);
+        setPresenceError({ orderId: null, message: '' });
+        try {
+            await bookingService.presence(bill.order_id, action);
+            await fetchBookings();
+        } catch (err) {
+            setPresenceError({ orderId: bill.order_id, message: err.response?.data?.message || i18n.t('orders.presenceFailed') });
+        } finally {
+            setPresenceBusyOrderId(null);
+        }
     };
 
     const handleDeleteOrderClick = () => {
@@ -625,7 +662,6 @@ const BookingsPage = () => {
                 localStorage.removeItem(getCartKey('booking'));
                 clearCheckoutSession();
                 setBookingCart([]);
-                setBookingScheduleLocked(false);
                 setCreatedOrderId(null);
                 setCreatedBillId(null);
                 setSelectedTables([]);
@@ -780,7 +816,7 @@ const BookingsPage = () => {
     const formatted = bookings.filter(bill =>
         (!searchBillId.trim() || [bill.bill_id, bill.order_id].some(code => String(code || '').includes(searchBillId.trim()))) &&
         (!arrivalDateFilter || getDateKey(bill.booking_table?.booking_date) === arrivalDateFilter) &&
-        !bill.delivery && (filter === 'all' || (filter === 'preorder_ready' ? bill.booking_table?.booking_status === 'preparing' && !!bill.booking_table?.ready_at : bill.booking_table?.booking_status === filter))
+        !bill.delivery && (filter === 'all' || bill.booking_table?.booking_status === filter)
     );
 
     return (
@@ -1190,11 +1226,14 @@ const BookingsPage = () => {
                                     )}
 
                                     <div className="mt-4 flex flex-wrap justify-between items-center gap-3">
-                                        <Badge variant={booking?.B_payment_status === 'refund_pending' ? 'warning' : (BOOKING_STATUS_INFO[booking?.booking_status]?.variant ?? 'warning')}>
-                                            {booking?.B_payment_status === 'refund_pending' ? i18n.t('Đang chờ hoàn tiền', { ns: 'legacy', keySeparator: false }) : (BOOKING_STATUS_INFO[booking?.booking_status]?.label ?? i18n.t("⏳ Chờ thanh toán", { ns: 'legacy', keySeparator: false }))}
-                                        </Badge>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <Badge variant={BOOKING_STATUS_INFO[bookingDisplayStatus(booking)]?.variant ?? 'warning'}>
+                                                {BOOKING_STATUS_INFO[bookingDisplayStatus(booking)]?.label ?? i18n.t("⏳ Chờ thanh toán", { ns: 'legacy', keySeparator: false })}
+                                            </Badge>
+                                            {booking?.B_payment_status && booking.B_payment_status !== 'paid' && <Badge variant="warning">{i18n.t(`orders.paymentStatus.${booking.B_payment_status}`, { defaultValue: booking.B_payment_status })}</Badge>}
+                                        </div>
 
-                                        {(canCancelBooking(bill) || canTransferBooking(bill)) && (
+                                        {(canCancelBooking(bill) || canTransferBooking(bill) || canReportBookingArrival(bill) || canReportBookingLeave(bill) || hasPendingLeaveReport(bill)) && (
                                             <div className="ml-auto flex flex-wrap justify-end gap-2">
                                                 {canCancelBooking(bill) && <>
                                                 <button
@@ -1209,8 +1248,12 @@ const BookingsPage = () => {
                                                 >{i18n.t(booking?.B_payment_status === 'refund_pending' ? 'Yêu cầu hoàn tiền' : "Hủy đơn hàng", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                                 </>}
                                                 {canTransferBooking(bill) && <button type="button" onClick={() => { setTransferRequestBill(bill); setTransferAddress(''); setTransferReason(''); }} className="min-h-11 rounded bg-red-600 px-4 font-bold text-white hover:bg-red-700">{i18n.t('orders.transfer')}</button>}
+                                                {canReportBookingLeave(bill) && <button type="button" disabled={presenceBusyOrderId === bill.order_id} onClick={() => reportBookingPresence(bill, 'wants_to_leave')} className="min-h-11 rounded border border-gray-700 bg-white px-4 font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-wait disabled:opacity-60 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800">{presenceBusyOrderId === bill.order_id ? i18n.t('refunds.loading') : i18n.t('orders.wantsToLeave')}</button>}
+                                                {canReportBookingArrival(bill) && <button type="button" disabled={presenceBusyOrderId === bill.order_id} onClick={() => reportBookingPresence(bill, 'arrived')} className="min-h-11 rounded border border-green-700 bg-white px-4 font-semibold text-green-700 hover:bg-green-50 disabled:cursor-wait disabled:opacity-60 dark:bg-gray-900 dark:hover:bg-green-950">{presenceBusyOrderId === bill.order_id ? i18n.t('refunds.loading') : i18n.t('orders.arrived')}</button>}
+                                                {hasPendingLeaveReport(bill) && <p role="status" className="self-center text-sm text-gray-700 dark:text-gray-300">{i18n.t('orders.leaveReported')}</p>}
                                             </div>
                                         )}
+                                        {presenceError.orderId === bill.order_id && presenceError.message && <p role="alert" className="w-full text-right text-sm text-red-700 dark:text-red-300">{presenceError.message}</p>}
                                     </div>
                                 </Card>
                             );

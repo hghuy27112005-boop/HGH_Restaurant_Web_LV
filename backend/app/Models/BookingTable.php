@@ -6,6 +6,21 @@ use Illuminate\Database\Eloquent\Model;
 
 class BookingTable extends Model
 {
+    /** Canonical booking state names persisted in booking_tables.booking_status. */
+    private const CANONICAL_STATUS = [
+        'waiting_approval' => 'Waiting_approval',
+        'rejected' => 'Rejected',
+        'scheduled' => 'Scheduled',
+        'preparing' => 'Preparing',
+        'prepared' => 'Prepared',
+        'diner_arrived' => 'Diner_arrived',
+        'dining' => 'Dining',
+        'completed' => 'Completed',
+        'guest_left' => 'Guest_left',
+        'compensated' => 'Compensated',
+        'no_show' => 'No_show',
+    ];
+
     protected $table = 'booking_tables';
 
     protected $primaryKey = 'booking_id';
@@ -41,6 +56,28 @@ class BookingTable extends Model
         'ready_at' => 'datetime', 'prep_confirmed_at' => 'datetime', 'guest_arrived_at' => 'datetime', 'customer_arrival_reported_at' => 'datetime', 'customer_leave_reported_at' => 'datetime', 'transfer_requested_at' => 'datetime', 'no_show_at' => 'datetime', 'served_at' => 'datetime',
         'guest_left_at' => 'datetime', 'table_ready_at' => 'datetime', 'reviewed_at' => 'datetime',
     ];
+
+    /** Keep application/API slugs stable while storing the requested canonical names in the database. */
+    public function getBookingStatusAttribute($value): ?string
+    {
+        if ($value === null) return null;
+        $lower = array_change_key_case(array_flip(self::CANONICAL_STATUS), CASE_LOWER);
+        return $lower[strtolower((string) $value)] ?? (string) $value;
+    }
+
+    public function setBookingStatusAttribute($value): void
+    {
+        if ($value === null) {
+            $this->attributes['booking_status'] = null;
+            return;
+        }
+        $this->attributes['booking_status'] = self::CANONICAL_STATUS[strtolower((string) $value)] ?? $value;
+    }
+
+    public static function persistedStatuses(array $statuses): array
+    {
+        return array_map(fn ($status) => self::CANONICAL_STATUS[strtolower((string) $status)] ?? $status, $statuses);
+    }
 
     /*
     |--------------------------------------------------------------------------

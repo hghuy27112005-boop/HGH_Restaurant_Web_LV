@@ -9,8 +9,8 @@ use App\Models\Delivery;
 use App\Models\Order;
 use App\Models\OrderWorkflowEvent;
 use App\Models\RefundRequest;
-use App\Models\Stock;
 use App\Models\User;
+use App\Models\UserNotification;
 use App\Support\PreferredLanguage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -63,8 +63,8 @@ class RefundController extends Controller
                 $paymentStatus = $linkedDelivery?->D_payment_status ?? $delivery?->D_payment_status ?? $bookings->first()?->B_payment_status;
                 $physicalStatus = $linkedDelivery?->delivery_status ?? $delivery?->delivery_status ?? $bookings->first()?->booking_status;
                 $eligibleStates = $order->order_type === 'delivery'
-                    ? ['awaiting_review', 'scheduled']
-                    : ($linkedDelivery ? ['awaiting_review', 'scheduled'] : ['awaiting_review', 'confirmed', 'transfer_requested']);
+                    ? ['waiting_approval', 'scheduled']
+                    : ($linkedDelivery ? ['waiting_approval', 'scheduled'] : ['waiting_approval', 'scheduled', 'transfer_requested']);
                 if ($paymentStatus !== 'paid' || !in_array($physicalStatus, $eligibleStates, true)) {
                     throw ValidationException::withMessages(['order' => 'Đơn không ở trạng thái có thể yêu cầu hủy và hoàn tiền.']);
                 }
@@ -78,14 +78,14 @@ class RefundController extends Controller
                     throw ValidationException::withMessages(['refund' => $blocked['message']]);
                 }
                 $anotherPending = RefundRequest::where('user_id', $actorId)->where('customer_cancelled', true)
-                    ->whereIn('status', ['pending', 'processing', 'refunded'])->exists();
+                    ->whereIn('status', ['cancellation_pending', 'pending', 'processing', 'refunded'])->exists();
                 if ($anotherPending) {
                     throw ValidationException::withMessages(['refund' => 'Bạn đang có yêu cầu hoàn tiền khác cần hoàn tất trước.']);
                 }
 
                 $now = now();
                 $refund = RefundRequest::create([
-                    'order_id' => $orderId, 'user_id' => $actorId, 'refund_method' => 'vnpay', 'status' => 'pending',
+                    'order_id' => $orderId, 'user_id' => $actorId, 'refund_method' => 'vnpay', 'status' => 'cancellation_pending',
                     'amount' => round((float) ($bill->sale_off_total_price ?? $bill->total_price), 2),
                     'customer_cancelled' => true, 'source_payment_method' => 'vnpay',
                     'request_reason' => trim((string) ($data['request_reason'] ?? '')) ?: null,
@@ -99,20 +99,17 @@ class RefundController extends Controller
                 $user->refund_pending_until = $now->copy()->addDays(30);
                 $user->save();
                 if ($delivery) {
-                    $delivery->delivery_status = 'cancelled';
-                    $delivery->D_payment_status = 'refund_pending';
+                    $delivery->delivery_status = 'cancellation_pending';
                     $delivery->save();
                 }
                 if ($bookings->isNotEmpty()) {
                     foreach ($bookings as $booking) {
-                        $booking->booking_status = 'cancelled';
-                        $booking->B_payment_status = 'refund_pending';
+                        $booking->booking_status = 'cancellation_pending';
                         $booking->save();
                     }
                 }
                 if ($linkedDelivery) {
-                    $linkedDelivery->delivery_status = 'cancelled';
-                    $linkedDelivery->D_payment_status = 'refund_pending';
+                    $linkedDelivery->delivery_status = 'cancellation_pending';
                     $linkedDelivery->save();
                 }
                 if ($transfer && in_array($transfer->status, ['awaiting_dispatch', 'accepted'], true)) {
@@ -128,17 +125,35 @@ class RefundController extends Controller
                         'reason' => 'Customer cancelled the booking.', 'actor_id' => $actorId, 'created_at' => $now,
                     ]);
                 }
-                Stock::releaseReservationForOrder($order, 'customer_vnpay_refund_requested_before_cooking', $actorId);
                 OrderWorkflowEvent::create([
                     'order_id' => $orderId, 'target_type' => 'order', 'target_id' => $orderId,
-                    'action' => 'customer_requested_refund', 'from_state' => 'paid', 'to_state' => 'refund_pending',
+                    'action' => 'customer_requested_cancellation', 'from_state' => $physicalStatus, 'to_state' => 'cancellation_pending',
                     'reason' => $refund->request_reason, 'actor_id' => $actorId, 'created_at' => $now,
                 ]);
+                $admins = User::query()->get()->filter(fn (User $candidate) => $candidate->hasOrderTaskPermission('dispatch'));
+                $billCode = (string) ($order->bill?->bill_id ?? $orderId);
+                foreach ($admins as $admin) {
+                    $english = $admin->preferred_language === 'en';
+                    UserNotification::firstOrCreate(
+                        ['event_key' => "customer-cancellation-request:{$orderId}:{$admin->user_id}"],
+                        [
+                            'user_id' => $admin->user_id,
+                            'type' => 'cancellation_request',
+                            'title' => $english ? 'Order cancellation requested' : 'Khách yêu cầu hủy đơn',
+                            'message' => json_encode([
+                                'kind' => 'cancellation_request',
+                                'order_type' => $order->order_type,
+                                'bill_id' => $billCode,
+                                'username' => (string) $order->user->username,
+                            ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                        ]
+                    );
+                }
                 return $refund;
             });
             $message = PreferredLanguage::fromRequest($request) === 'en'
-                ? 'Your refund request was submitted and is pending review.'
-                : 'Yêu cầu hoàn tiền đã được gửi và đang chờ xử lý.';
+                ? 'Your cancellation request was sent and is awaiting restaurant approval.'
+                : 'Yêu cầu hủy đơn đã được gửi và đang chờ nhà hàng chấp nhận.';
             return response()->json(['data' => $refund, 'message' => $message]);
         } catch (ValidationException $exception) {
             return response()->json(['message' => $exception->validator->errors()->first(), 'errors' => $exception->errors()], 422);

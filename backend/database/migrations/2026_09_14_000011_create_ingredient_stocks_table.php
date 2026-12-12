@@ -10,11 +10,11 @@ return new class extends Migration
     {
         Schema::create('ingredient_stocks', function (Blueprint $table) {
             $table->id('ingredient_stock_id');
-            $table->foreignId('ingredient_id')->constrained('ingredients', 'ingredient_id')->cascadeOnDelete();
+            $table->foreignId('ingredient_id')->constrained('ingredients', 'ingredient_id')->restrictOnDelete();
             $table->string('unit_code', 12);
             $table->string('ingredient_key', 255);
             $table->string('ingredient_name', 255)->nullable();
-            $table->decimal('quantity_left', 14, 3)->default(0);
+            $table->decimal('quantity_left', 18, 3)->default(0);
             $table->timestamps();
             $table->unique(['ingredient_id', 'unit_code'], 'uq_ingredient_stock_unit');
         });

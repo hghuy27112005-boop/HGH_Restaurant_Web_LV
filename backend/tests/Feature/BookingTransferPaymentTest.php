@@ -4,194 +4,114 @@ namespace Tests\Feature;
 
 use App\Models\Bill;
 use App\Models\BookingDeliveryTransfer;
-use App\Models\BookingDeliveryTransferPayment;
 use App\Models\BookingTable;
 use App\Models\Delivery;
 use App\Models\Order;
+use App\Models\OrderWorkflowEvent;
 use App\Models\User;
+use App\Services\DeliveryDistanceService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
+/** Transfer no longer creates packaging charges or separate VNPay payments. */
 class BookingTransferPaymentTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_packaging_vnpay_ipn_settles_once_and_only_opens_dispatch_review(): void
+    protected function setUp(): void
     {
-        config(['vnpay.hash_secret' => 'transfer-test-secret']);
-        [$transfer, $payment] = $this->pendingTransfer('TRANSFER-PAY-1', 10000);
-
-        $this->sendIpn($payment->txn_ref, 1000000)->assertOk()->assertJsonPath('RspCode', '00');
-        $this->assertSame('paid', $payment->fresh()->status);
-        $this->assertSame(10000, $payment->fresh()->provider_amount);
-        $this->assertSame('awaiting_dispatch', $transfer->fresh()->status);
-        $this->assertSame('paid', $transfer->fresh()->additional_payment_status);
-        $this->assertDatabaseHas('booking_tables', ['order_id' => $transfer->order_id, 'booking_status' => 'awaiting_review', 'B_payment_status' => 'paid']);
-        $this->assertDatabaseCount('bills', 0);
-
-        $this->sendIpn($payment->txn_ref, 1000000)->assertOk()->assertJsonPath('Message', 'Payment already processed');
-        $this->assertDatabaseCount('order_workflow_events', 1);
-        $this->assertSame('awaiting_dispatch', $transfer->fresh()->status);
+        parent::setUp();
+        $this->travelTo(Carbon::parse('2026-12-04 10:00:00'));
+        Mail::fake();
+        Http::preventStrayRequests();
     }
 
-    public function test_local_return_settles_packaging_attempt_and_later_ipn_is_idempotent(): void
+    public function test_request_and_accept_transfer_keep_original_paid_bill_without_extra_payment(): void
     {
-        config([
-            'app.env' => 'local', 'app.frontend_url' => 'http://localhost:8000',
-            'vnpay.local_return_settlement' => true, 'vnpay.tmn_code' => 'TESTCODE',
-            'vnpay.hash_secret' => 'transfer-test-secret',
-        ]);
-        [$transfer, $payment] = $this->pendingTransfer('LOCALRET', 10000);
-        $query = $this->signedCallbackQuery($payment->txn_ref, 1000000);
-
-        $this->get('/vnpay/return?' . http_build_query($query))->assertRedirect();
-        $this->assertSame('paid', $payment->fresh()->status);
-        $this->assertSame('paid', $transfer->fresh()->additional_payment_status);
-        $this->assertSame('awaiting_dispatch', $transfer->fresh()->status);
-        $this->assertDatabaseCount('bills', 0);
-
-        $this->getJson('/api/vnpay/ipn?' . http_build_query($query))
-            ->assertOk()->assertJsonPath('Message', 'Payment already processed');
-        $this->assertSame(1, \App\Models\OrderWorkflowEvent::where('order_id', $transfer->order_id)->where('action', 'packaging_fee_paid')->count());
-    }
-
-    public function test_late_or_wrong_amount_packaging_charge_becomes_refund_pending_and_simulation_is_idempotent(): void
-    {
-        config(['vnpay.hash_secret' => 'transfer-test-secret']);
-        [$transfer, $payment, $admin] = $this->pendingTransfer('TRANSFER-PAY-2', 10000, true);
-
-        $this->sendIpn($payment->txn_ref, 900000)->assertOk()->assertJsonPath('RspCode', '00');
-        $this->assertSame('refund_pending', $payment->fresh()->status);
-        $this->assertSame(9000, $payment->fresh()->provider_amount);
-        $this->assertSame('refund_pending', $transfer->fresh()->additional_payment_status);
-        $this->assertSame('cancelled', $transfer->fresh()->status);
-
+        [$transfer, $order, $admin] = $this->requestTransfer('NOCHARGE');
         Sanctum::actingAs($admin);
-        $path = "/api/admin/booking-delivery-transfers/{$transfer->transfer_id}/packaging-refund";
-        $this->postJson($path)->assertOk();
-        $this->postJson($path)->assertOk();
-        $this->assertSame('refunded', $payment->fresh()->status);
-        $this->assertSame('SIM-PACKAGING-REFUND-' . $payment->transfer_payment_id, $payment->fresh()->refund_reference);
-        $this->assertSame(1, $transfer->payments()->where('status', 'refunded')->count());
-        $this->assertSame(1, \App\Models\OrderWorkflowEvent::where('action', 'packaging_fee_refunded')->count());
+        $this->postJson("/api/booking-delivery-transfers/{$transfer->transfer_id}/review", ['action' => 'accept'])->assertOk();
+        $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'delivery_status' => 'scheduled', 'D_payment_status' => 'paid', 'shipping_fee' => 0]);
+        $this->assertDatabaseHas('booking_tables', ['order_id' => $order->order_id, 'booking_status' => 'converted_to_delivery']);
+        $this->assertSame('booking_table', $order->fresh()->order_type);
+        $this->assertDatabaseCount('bills', 1);
+        $this->assertDatabaseCount('booking_delivery_transfer_payments', 0);
     }
 
-    public function test_failed_transfer_payment_attempt_does_not_consume_or_cancel_transfer(): void
+    public function test_repeated_acceptance_does_not_duplicate_delivery_or_charge(): void
     {
-        config(['vnpay.hash_secret' => 'transfer-test-secret']);
-        [$transfer, $payment] = $this->pendingTransfer('TRANSFER-PAY-3', 10000);
-
-        $this->sendIpn($payment->txn_ref, 1000000, '24', '02')->assertOk();
-        $this->assertSame('failed', $payment->fresh()->status);
-        $this->assertSame('awaiting_additional_payment', $transfer->fresh()->status);
-        $this->assertSame('pending', $transfer->fresh()->additional_payment_status);
-    }
-
-    public function test_no_show_expires_packaging_attempt_and_late_success_is_refund_pending_not_transfer(): void
-    {
-        config(['vnpay.hash_secret' => 'transfer-test-secret']);
-        [$transfer, $payment, $admin] = $this->pendingTransfer('TRANSFER-NOSHOW-1', 10000, true);
+        [$transfer, $order, $admin] = $this->requestTransfer('REPEAT');
         Sanctum::actingAs($admin);
-        $this->postJson("/api/admin/bookings/{$transfer->order_id}/workflow", ['action' => 'accept'])->assertOk();
-
-        Carbon::setTestNow(now()->addHours(3));
-        $this->postJson("/api/admin/bookings/{$transfer->order_id}/workflow", ['action' => 'no_show'])->assertOk();
-        $this->assertSame('expired', $transfer->fresh()->status);
-        $this->assertSame('failed', $payment->fresh()->status);
-        $this->assertSame('failed', $transfer->fresh()->additional_payment_status);
-
-        $this->sendIpn($payment->txn_ref, 1000000)->assertOk()->assertJsonPath('RspCode', '00');
-        $this->assertSame('cancelled', $transfer->fresh()->status);
-        $this->assertSame('refund_pending', $transfer->fresh()->additional_payment_status);
-        $this->assertSame('refund_pending', $payment->fresh()->status);
-        $this->assertDatabaseMissing('deliveries', ['order_id' => $transfer->order_id]);
-
-        $this->sendIpn($payment->txn_ref, 1000000)->assertOk()->assertJsonPath('Message', 'Payment already processed');
-        $this->assertSame(1, \App\Models\OrderWorkflowEvent::where('order_id', $transfer->order_id)->where('action', 'packaging_payment_refund_pending')->count());
-        Carbon::setTestNow();
+        $url = "/api/booking-delivery-transfers/{$transfer->transfer_id}/review";
+        $this->postJson($url, ['action' => 'accept'])->assertOk();
+        $this->postJson($url, ['action' => 'accept'])->assertOk();
+        $this->assertSame(1, Delivery::where('order_id', $order->order_id)->count());
+        $this->assertSame(1, OrderWorkflowEvent::where('order_id', $order->order_id)->where('action', 'transfer_accepted')->count());
+        $this->assertDatabaseCount('booking_delivery_transfer_payments', 0);
     }
 
-    public function test_customer_cancellation_of_accepted_transfer_cancels_delivery_and_flags_packaging_refund(): void
+    public function test_invalid_review_action_leaves_transfer_pending_without_payment(): void
     {
-        [$transfer, $payment, $admin] = $this->pendingTransfer('TRANSFER-CANCEL-1', 10000, true);
-        $payment->update(['status' => 'paid', 'provider_amount' => 10000, 'provider_transaction_no' => 'PACKAGING-TXN', 'paid_at' => now()]);
-        $transfer->update(['status' => 'accepted', 'additional_payment_status' => 'paid']);
-        BookingTable::where('order_id', $transfer->order_id)->update(['booking_status' => 'converted_to_delivery', 'preparation_estimated_at' => now()->addMinutes(30)]);
-        Delivery::create([
-            'delivery_id' => 'TRANSFER-CANCEL-D', 'order_id' => $transfer->order_id, 'address' => $transfer->address,
-            'D_payment_status' => 'paid', 'delivery_status' => 'scheduled',
-            'preparation_estimated_at' => now()->addMinutes(30), 'cooking_at' => now()->addMinutes(30),
-        ]);
-        Bill::create([
-            'bill_id' => 'TRANSFER-CANCEL-B', 'order_id' => $transfer->order_id, 'user_id' => $transfer->requested_by,
-            'total_price' => 1000, 'payment_method' => 'vnpay', 'payment_confirmed_at' => now(),
-            'vnp_transaction_no' => 'MAIN-TXN', 'vnp_paid_at' => now(),
-        ]);
-
-        $user = User::findOrFail($transfer->requested_by);
-        Sanctum::actingAs($user);
-        $this->postJson('/api/orders/' . $transfer->order_id . '/refund-request', ['request_reason' => 'Unable to attend'])->assertOk()
-            ->assertJsonPath('data.status', 'pending');
-
-        $this->assertSame('cancelled', $transfer->fresh()->status);
-        $this->assertSame('refund_pending', $transfer->fresh()->additional_payment_status);
-        $this->assertSame('refund_pending', $payment->fresh()->status);
-        $this->assertDatabaseHas('deliveries', ['order_id' => $transfer->order_id, 'delivery_status' => 'cancelled', 'D_payment_status' => 'refund_pending']);
-        $this->assertDatabaseHas('booking_tables', ['order_id' => $transfer->order_id, 'booking_status' => 'cancelled', 'B_payment_status' => 'refund_pending']);
-        $this->assertDatabaseHas('refund_requests', ['order_id' => $transfer->order_id, 'status' => 'pending', 'customer_cancelled' => true]);
+        [$transfer, $order, $admin] = $this->requestTransfer('INVALID');
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/booking-delivery-transfers/{$transfer->transfer_id}/review", ['action' => 'pay_packaging'])->assertUnprocessable();
+        $this->assertSame('awaiting_dispatch', $transfer->fresh()->status);
+        $this->assertDatabaseMissing('deliveries', ['order_id' => $order->order_id]);
+        $this->assertDatabaseCount('booking_delivery_transfer_payments', 0);
     }
 
-    private function pendingTransfer(string $suffix, int $amount, bool $makeAdmin = false): array
+    public function test_expired_transfer_cannot_be_accepted_or_create_delivery(): void
     {
-        $user = User::create(['username' => $suffix . '-user', 'email' => strtolower($suffix) . '@example.test']);
-        $order = Order::create(['order_id' => $suffix, 'user_id' => $user->user_id, 'order_type' => 'booking_table', 'subtotal_price' => 1000]);
-        $end = now()->addHours(2);
-        BookingTable::create([
-            'booking_id' => 'B-' . $suffix, 'order_id' => $order->order_id, 'table_number' => 1,
-            'booking_date' => $end->toDateString(), 'start_time' => $end->copy()->subHour()->format('H:i:s'), 'end_time' => $end->format('H:i:s'),
-            'B_payment_status' => 'paid', 'booking_status' => 'awaiting_review',
-        ]);
-        $transfer = BookingDeliveryTransfer::create([
-            'order_id' => $order->order_id, 'requested_by' => $user->user_id, 'status' => 'awaiting_additional_payment',
-            'address' => '10 Test Road', 'estimated_duration_minutes' => 25, 'shipping_fee' => 0,
-            'packaging_fee' => 10000, 'packaging_payment_method' => 'vnpay', 'additional_payment_status' => 'pending',
-            'deadline_at' => $end, 'requested_at' => now(),
-        ]);
-        $payment = BookingDeliveryTransferPayment::create([
-            'transfer_id' => $transfer->transfer_id, 'payment_method' => 'vnpay', 'payment_type' => 'packaging_fee',
-            'amount' => $amount, 'status' => 'pending', 'idempotency_key' => 'vnpay-test:' . $suffix,
-            'txn_ref' => 'BDT-' . $transfer->transfer_id . '_' . time() . $suffix,
-            'expires_at' => now()->addMinutes(15),
-        ]);
-        $admin = $makeAdmin ? User::create(['username' => $suffix . '-admin', 'email' => $suffix . '-admin@example.test', 'role' => 'admin']) : null;
-        return [$transfer, $payment, $admin];
+        [$transfer, $order, $admin] = $this->requestTransfer('EXPIRED');
+        $transfer->update(['deadline_at' => now()->subMinute()]);
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/booking-delivery-transfers/{$transfer->transfer_id}/review", ['action' => 'accept'])->assertConflict();
+        $this->assertDatabaseMissing('deliveries', ['order_id' => $order->order_id]);
+        $this->assertDatabaseCount('booking_delivery_transfer_payments', 0);
+        $this->assertDatabaseCount('refund_requests', 0);
     }
 
-    private function sendIpn(string $txnRef, int $providerAmount, string $responseCode = '00', string $transactionStatus = '00')
+    public function test_other_customer_cannot_request_transfer_of_paid_booking(): void
     {
-        $query = $this->signedCallbackQuery($txnRef, $providerAmount, $responseCode, $transactionStatus);
-        return $this->getJson('/api/vnpay/ipn?' . http_build_query($query));
+        [$transfer, $order] = $this->requestTransfer('OWNER');
+        Sanctum::actingAs(User::factory()->create(['role' => 'user']));
+        $this->postJson('/api/booking-delivery-transfers', ['order_id' => $order->order_id, 'address' => 'Other address', 'reason' => 'Try another account'])->assertForbidden();
+        $this->assertSame(1, BookingDeliveryTransfer::where('order_id', $order->order_id)->count());
+        $this->assertDatabaseCount('booking_delivery_transfer_payments', 0);
     }
 
-    private function signedCallbackQuery(string $txnRef, int $providerAmount, string $responseCode = '00', string $transactionStatus = '00'): array
+    public function test_customer_cancellation_after_transfer_waits_for_admin_and_refunds_only_original_bill(): void
     {
-        $query = [
-            'vnp_TxnRef' => $txnRef,
-            'vnp_Amount' => (string) $providerAmount,
-            'vnp_TmnCode' => 'TESTCODE',
-            'vnp_OrderInfo' => 'Phi phat sinh chuyen giao booking ' . (preg_match('/^BDT-(\d+)_/', $txnRef, $m) ? $m[1] : '0'),
-            'vnp_ResponseCode' => $responseCode,
-            'vnp_TransactionStatus' => $transactionStatus,
-            'vnp_TransactionNo' => 'PROVIDER-' . substr(hash('sha256', $txnRef . $responseCode), 0, 12),
-            'vnp_PayDate' => now()->format('YmdHis'),
-        ];
-        ksort($query);
-        $parts = [];
-        foreach ($query as $key => $value) $parts[] = urlencode($key) . '=' . urlencode($value);
-        $query['vnp_SecureHash'] = hash_hmac('sha512', implode('&', $parts), 'transfer-test-secret');
-        config(['vnpay.tmn_code' => 'TESTCODE', 'vnpay.hash_secret' => 'transfer-test-secret']);
-        return $query;
+        [$transfer, $order, $admin] = $this->requestTransfer('CANCEL');
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/booking-delivery-transfers/{$transfer->transfer_id}/review", ['action' => 'accept'])->assertOk();
+        Sanctum::actingAs($order->user);
+        $id = $this->postJson("/api/orders/{$order->order_id}/refund-request", ['request_reason' => 'Unable to attend', 'bank_account_number' => '1234567890', 'bank_name' => 'Test Bank', 'account_holder_name' => 'Test Customer'])->assertOk()->assertJsonPath('data.status', 'cancellation_pending')->json('data.refund_request_id');
+        $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'delivery_status' => 'cancellation_pending', 'D_payment_status' => 'paid']);
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/admin/refunds/{$id}/approve-cancellation")->assertOk();
+        $this->assertDatabaseHas('refund_requests', ['order_id' => $order->order_id, 'status' => 'pending', 'amount' => 1000]);
+        $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'delivery_status' => 'cancelled', 'D_payment_status' => 'refund_pending']);
+        $this->assertDatabaseCount('booking_delivery_transfer_payments', 0);
+    }
+
+    private function requestTransfer(string $id): array
+    {
+        $customer = User::factory()->create(['role' => 'user']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $order = Order::create(['order_id' => $id, 'user_id' => $customer->user_id, 'order_type' => 'booking_table', 'subtotal_price' => 1000]);
+        Bill::create(['bill_id' => 'B-'.$id, 'order_id' => $id, 'user_id' => $customer->user_id, 'total_price' => 1000, 'payment_method' => 'vnpay', 'payment_confirmed_at' => now()]);
+        BookingTable::create(['booking_id' => 'BK-'.$id, 'order_id' => $id, 'table_number' => 1, 'booking_date' => today()->toDateString(), 'start_time' => '12:00:00', 'end_time' => '13:00:00', 'B_payment_status' => 'paid', 'booking_status' => 'scheduled']);
+        $route = \Mockery::mock(DeliveryDistanceService::class);
+        $route->shouldReceive('calculateForAddress')->once()->andReturn(['lat' => 10.1, 'lng' => 106.1, 'distance_km' => 3.5, 'duration_minutes' => 25]);
+        $this->app->instance(DeliveryDistanceService::class, $route);
+        Sanctum::actingAs($customer);
+        $response = $this->postJson('/api/booking-delivery-transfers', ['order_id' => $id, 'address' => '10 Test Road', 'reason' => 'Please deliver instead'])->assertOk()->assertJsonPath('data.status', 'awaiting_dispatch');
+
+        return [BookingDeliveryTransfer::findOrFail($response->json('data.transfer_id')), $order, $admin];
     }
 }

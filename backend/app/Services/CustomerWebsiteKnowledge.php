@@ -10,14 +10,14 @@ class CustomerWebsiteKnowledge
 {
     public const PAGE_TOPICS = [
         '/' => ['contact', 'menu', 'settings'],
-        '/menu' => ['menu', 'pricing', 'recipes', 'stock'],
+        '/menu' => ['menu', 'pricing', 'recipes', 'stock', 'stock_documents'],
         '/updates' => ['seating', 'space', 'booking', 'promotion'],
         '/dish-details' => ['recipes', 'menu', 'pricing', 'rating', 'stock'],
-        '/cart' => ['pricing', 'booking', 'delivery', 'modify', 'cancel', 'payment'],
+        '/cart' => ['pricing', 'booking', 'delivery', 'modify', 'cancel', 'payment', 'stock_documents'],
         '/cart/bookings' => ['seating', 'space', 'pricing', 'booking', 'modify', 'cancel', 'payment', 'stock'],
         '/cart/deliveries' => ['pricing', 'delivery', 'modify', 'cancel', 'payment', 'stock'],
         '/profile' => ['profile', 'access', 'settings', 'ballot', 'cancel', 'modify', 'booking', 'delivery'],
-        '/profile/orders' => ['pricing', 'history', 'payment', 'modify', 'cancel', 'booking', 'delivery', 'delivery_receipt'],
+        '/profile/orders' => ['pricing', 'history', 'payment', 'modify', 'cancel', 'booking', 'delivery'],
         '/profile/ratings' => ['rating', 'menu', 'ballot'],
         '/login' => ['access'],
         '/forgot-password' => ['access'],
@@ -34,7 +34,6 @@ class CustomerWebsiteKnowledge
             '{{otp_wrong_attempts}}' => (string) PasswordResetOtp::MAX_WRONG_ATTEMPTS,
             '{{otp_block_hours}}' => (string) PasswordResetOtp::BLOCK_HOURS,
             '{{reset_minutes}}' => (string) PasswordResetOtp::RESET_TOKEN_MINUTES,
-            '{{receipt_minutes}}' => (string) \App\Models\DeliveryReceiptCode::TTL_MINUTES,
         ]);
         $key = is_string($page) && preg_match('#^/dish-details/\d+$#', $page) ? '/dish-details' : $page;
         // Focus is only an index into the complete facts, never a keyword-based answer.

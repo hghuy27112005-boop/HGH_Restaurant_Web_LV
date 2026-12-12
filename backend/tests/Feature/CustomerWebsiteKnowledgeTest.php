@@ -49,7 +49,8 @@ class CustomerWebsiteKnowledgeTest extends TestCase
     {
         $app = file_get_contents(base_path('../frontend/src/App.jsx'));
         preg_match_all('/<Route path="(\/[^"*]*)"/', $app, $absolute);
-        $routes = array_filter($absolute[1], fn ($route) => !str_starts_with($route, '/admin'));
+        $routes = array_filter($absolute[1], fn ($route) => !str_starts_with($route, '/admin')
+            && !str_starts_with($route, '/courier') && $route !== '/kitchen');
         foreach (['/profile', '/cart'] as $parent) {
             preg_match('/<Route path="' . preg_quote($parent, '/') . '"[^\n]*>\s*([\s\S]*?)<\/Route>/', $app, $group);
             $this->assertNotEmpty($group, 'Cannot inspect frontend route group ' . $parent);
@@ -65,7 +66,7 @@ class CustomerWebsiteKnowledgeTest extends TestCase
             $this->assertNotEmpty($knowledge->load($route)['focus'], 'Missing facts for ' . $route);
         }
         $this->assertSame('/dish-details/29', $visual->page('/dish-details/29'));
-        foreach (['/admin/menu', '/settings', '/notifications', '/dish-details/not-an-id', '/menu?secret=123'] as $route) {
+        foreach (['/admin/menu', '/courier/deliveries', '/kitchen', '/settings', '/notifications', '/dish-details/not-an-id', '/menu?secret=123'] as $route) {
             $this->assertNull($visual->page($route));
             $this->assertSame('', $knowledge->load($route)['focus']);
         }
@@ -98,8 +99,8 @@ class CustomerWebsiteKnowledgeTest extends TestCase
         $this->assertStringContainsString('20 phút + 10 phút cho mỗi phần', $knowledge['rules']);
         $this->assertStringContainsString('không phải khách hủy', $knowledge['rules']);
         $this->assertStringContainsString('Admin ghi nhận đang xử lý rồi ghi nhận đã hoàn', $knowledge['rules']);
-        $this->assertStringContainsString('no-show sau end_time', $knowledge['rules']);
-        $this->assertStringContainsString('không phát sinh phí đóng gói', $knowledge['rules']);
+        $this->assertStringContainsString('Nếu đến end_time mà chưa có đủ cả khách báo đến lẫn admin xác nhận đến', $knowledge['rules']);
+        $this->assertStringContainsString('không có phí đóng gói hoặc bước thanh toán thêm', $knowledge['rules']);
     }
 
     public function test_page_focus_contains_cross_page_prerequisites_without_losing_the_complete_map(): void

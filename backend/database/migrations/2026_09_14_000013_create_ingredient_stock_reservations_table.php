@@ -12,9 +12,9 @@ return new class extends Migration
             $table->id('reservation_id');
             $table->string('order_id', 20);
             $table->foreign('order_id')->references('order_id')->on('orders')->restrictOnDelete();
-            $table->foreignId('ingredient_id')->constrained('ingredients', 'ingredient_id')->cascadeOnDelete();
+            $table->foreignId('ingredient_id')->constrained('ingredients', 'ingredient_id')->restrictOnDelete();
             $table->string('unit_code', 12);
-            $table->decimal('quantity', 14, 3);
+            $table->decimal('quantity', 18, 3);
             $table->string('status', 16)->default('active')->index();
             $table->foreignId('reserved_by')->nullable()->constrained('users', 'user_id')->nullOnDelete();
             $table->string('release_reason', 500)->nullable();

@@ -23,6 +23,9 @@ class ChatbotFunctionCallingTest extends TestCase
 
         foreach ([
             [CustomerChatbotTools::GET_ACTIVE_PROMOTIONS, ['date' => '2026-12-01']],
+            [CustomerChatbotTools::GET_MY_ORDERS, ['user_id' => $authenticatedUser->user_id + 1]],
+            [CustomerChatbotTools::GET_MY_ORDERS, ['order_id' => 'OTHER-ORDER']],
+            [CustomerChatbotTools::GET_MY_ORDERS, ['fields' => ['address', 'tele_number']]],
         ] as [$toolName, $arguments]) {
             $rejected = false;
 
@@ -176,7 +179,7 @@ class ChatbotFunctionCallingTest extends TestCase
             'role' => 'model',
             'parts' => [[
                 'functionCall' => [
-                    'name' => CustomerChatbotTools::GET_ACTIVE_PROMOTIONS,
+                    'name' => CustomerChatbotTools::GET_MY_ORDERS,
                     'args' => (object) [],
                 ],
                 'thought_signature' => 'opaque-signature',
@@ -186,13 +189,13 @@ class ChatbotFunctionCallingTest extends TestCase
         $requests = [];
         $this->fakeGeminiResponses([
             ['candidates' => [['content' => $modelContent]]],
-            ['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => 'Promotions retrieved.']]]]]],
-            $this->freeformAnswerResponse('There are no active promotions.'),
+            ['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => 'Orders retrieved.']]]]]],
+            $this->freeformAnswerResponse('There are no orders in your account.'),
         ], $requests);
 
         $result = $this->answerFor($user);
 
-        $this->assertSame('There are no active promotions.', $result['reply']);
+        $this->assertSame('There are no orders in your account.', $result['reply']);
         $this->assertCount(3, $requests);
         $this->assertArrayHasKey('tools', $requests[0]);
         $this->assertArrayNotHasKey('generationConfig', $requests[0]);
@@ -201,8 +204,8 @@ class ChatbotFunctionCallingTest extends TestCase
         $this->assertSame(
             [
                 'functionResponse' => [
-                    'name' => CustomerChatbotTools::GET_ACTIVE_PROMOTIONS,
-                    'response' => ['result' => ['promotions' => [], 'upcoming_this_month' => [], 'range_note' => '']],
+                    'name' => CustomerChatbotTools::GET_MY_ORDERS,
+                    'response' => ['result' => ['orders' => [], 'has_more' => false]],
                 ],
             ],
             $requests[1]['contents'][2]['parts'][0]
@@ -260,7 +263,7 @@ class ChatbotFunctionCallingTest extends TestCase
                     'role' => 'model',
                     'parts' => [[
                         'functionCall' => [
-                        'name' => CustomerChatbotTools::GET_ACTIVE_PROMOTIONS,
+                        'name' => CustomerChatbotTools::GET_MY_ORDERS,
                             'args' => (object) [],
                         ],
                     ]],
@@ -272,12 +275,12 @@ class ChatbotFunctionCallingTest extends TestCase
             $toolRoundResponse,
             $toolRoundResponse,
             $toolRoundResponse,
-            $this->freeformAnswerResponse('There are no active promotions.'),
+            $this->freeformAnswerResponse('There are no orders in your account.'),
         ], $requests);
 
         $result = $this->answerFor($user);
 
-        $this->assertSame('There are no active promotions.', $result['reply']);
+        $this->assertSame('There are no orders in your account.', $result['reply']);
         $this->assertCount(4, $requests);
         $this->assertCount(3, array_filter($requests, static fn (array $request): bool => isset($request['tools'])));
         $this->assertArrayNotHasKey('tools', $requests[3]);
@@ -287,7 +290,7 @@ class ChatbotFunctionCallingTest extends TestCase
     private function answerFor(User $user): array
     {
         return app(GeminiChatbotService::class)->answerFreeform(
-            'What promotions are active?',
+            'What is the status of my latest order?',
             'en',
             authenticatedUser: $user
         );
@@ -325,7 +328,7 @@ class ChatbotFunctionCallingTest extends TestCase
             $requests[] = $request->data();
             $response = array_shift($responses);
 
-            return $response instanceof \Illuminate\Http\Client\Response
+            return $response instanceof \Illuminate\Http\Client\Response || $response instanceof \GuzzleHttp\Promise\PromiseInterface
                 ? $response
                 : Http::response($response);
         });

@@ -25,7 +25,7 @@ class SellableDishService
             ->leftJoin('ingredients', 'ingredients.ingredient_id', '=', 'rules.ingredient_id')
             ->whereIn('rules.dish_id', $ids)
             ->select([
-                'rules.dish_id', 'rules.ingredient_id', 'ingredients.approval_status', 'ingredients.quantity_unit as stock_unit',
+                'rules.dish_id', 'rules.ingredient_id', 'ingredients.approval_status', 'ingredients.is_discontinued', 'ingredients.quantity_unit as stock_unit',
                 'measurements.quantity_unit as recipe_unit', 'measurements.quantity_standard',
             ])->get()->groupBy('dish_id');
         $ingredientIds = $rows->flatten()->pluck('ingredient_id')->unique()->values()->all();
@@ -36,7 +36,7 @@ class SellableDishService
             $dishRows = $rows->get($id, collect());
             $result[$id] = $dishRows->isNotEmpty() && $dishRows->every(function ($row) use ($available): bool {
                 $quantity = is_numeric($row->quantity_standard) ? (float) $row->quantity_standard : 0.0;
-                return $row->approval_status === 'approved'
+                return !$row->is_discontinued && $row->approval_status === 'approved'
                     && in_array($row->stock_unit, ['g', 'ml'], true)
                     && $row->recipe_unit === $row->stock_unit
                     && $quantity > 0

@@ -55,7 +55,7 @@ class RestaurantTableBookingGuardTest extends TestCase
     public function test_position_change_and_hiding_are_blocked_by_an_unfinished_booking_even_if_its_date_is_past(): void
     {
         $table = $this->createTable();
-        $booking = $this->createBooking($table, 'confirmed', now()->subDay()->toDateString());
+        $booking = $this->createBooking($table, 'scheduled', now()->subDay()->toDateString());
         $this->signInAsAdmin();
 
         $this->putJson('/api/admin/restaurant/tables/12', ['map_x' => 1, 'map_y' => 0])->assertStatus(409);
@@ -63,7 +63,7 @@ class RestaurantTableBookingGuardTest extends TestCase
 
         $this->assertSame(0, $table->fresh()->map_x);
         $this->assertTrue($table->fresh()->is_active);
-        $this->assertSame('confirmed', $booking->fresh()->booking_status);
+        $this->assertSame('scheduled', $booking->fresh()->booking_status);
     }
 
     public function test_position_change_and_hiding_are_allowed_when_only_a_completed_booking_remains(): void
@@ -103,7 +103,7 @@ class RestaurantTableBookingGuardTest extends TestCase
                 'booking_id' => 'REL-' . $suffix, 'order_id' => $order->order_id,
                 'table_number' => $table->table_number, 'restaurant_table_id' => $table->restaurant_table_id,
                 'booking_date' => now()->toDateString(), 'start_time' => '12:00', 'end_time' => '13:00',
-                'booking_status' => 'confirmed', 'B_payment_status' => 'paid',
+                'booking_status' => 'scheduled', 'B_payment_status' => 'paid',
             ]);
             $replacement->booking_status = 'cancelled';
             $replacement->save();

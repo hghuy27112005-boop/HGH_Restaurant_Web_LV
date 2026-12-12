@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import Sidebar from './Sidebar';
 import Navbar from './Navbar';
@@ -15,37 +15,65 @@ const Layout = ({ children }) => {
     const { user, isAuthenticated } = useAuthContext();
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [chatbotOpen, setChatbotOpen] = useState(false);
-    const [theme, setTheme] = useState(() => {
+    const isAdmin = isAuthenticated && user?.role === 'admin';
+    const isKitchen = isAuthenticated && user?.role === 'kitchen';
+    const isCourier = isAuthenticated && user?.role === 'staff' && (user?.is_courier === true || user?.order_task_permissions?.includes('courier'));
+    const themeStorageKey = isAdmin ? 'hgh-theme-admin' : 'hgh-theme-user';
+    const [themePreference, setThemePreference] = useState(() => {
         try {
-            return window.localStorage.getItem('hgh-theme') === 'dark' ? 'dark' : 'light';
+            const key = isAdmin ? 'hgh-theme-admin' : 'hgh-theme-user';
+            const roleTheme = window.localStorage.getItem(key);
+            const legacyTheme = window.localStorage.getItem('hgh-theme');
+            return { key, value: (roleTheme || legacyTheme) === 'dark' ? 'dark' : 'light' };
         } catch (error) {
             console.error('Không thể đọc tùy chọn giao diện:', error);
-            return 'light';
+            return { key: isAdmin ? 'hgh-theme-admin' : 'hgh-theme-user', value: 'light' };
         }
     });
 
     // Admin dùng Sidebar bên trái; khách và người dùng thường dùng Navbar trên cùng
     const location = useLocation();
-    const isAdmin = isAuthenticated && user?.role === 'admin';
     const isHome = location.pathname === '/';
-    const isThemeExcludedPage = isHome
-        || location.pathname === '/login'
-        || location.pathname === '/forgot-password';
-    const isDarkMode = !isThemeExcludedPage && theme === 'dark';
+    let theme = themePreference.value;
+    if (themePreference.key !== themeStorageKey) {
+        try {
+            theme = window.localStorage.getItem(themeStorageKey) === 'dark' ? 'dark' : 'light';
+        } catch (error) {
+            console.error('Không thể đọc tùy chọn giao diện:', error);
+            theme = 'light';
+        }
+    }
+    const isDarkMode = theme === 'dark';
 
     useLayoutEffect(() => {
         const activeTheme = isDarkMode ? 'dark' : 'light';
         document.documentElement.dataset.theme = activeTheme;
         document.documentElement.style.colorScheme = activeTheme;
 
+        if (themePreference.key !== themeStorageKey) {
+            setThemePreference({ key: themeStorageKey, value: theme });
+            return;
+        }
         try {
-            window.localStorage.setItem('hgh-theme', theme);
+            window.localStorage.setItem(themeStorageKey, theme);
         } catch (error) {
             console.error('Không thể lưu tùy chọn giao diện:', error);
         }
-    }, [isDarkMode, theme]);
+    }, [isDarkMode, theme, themeStorageKey, themePreference.key]);
 
-    const toggleTheme = () => setTheme((current) => current === 'dark' ? 'light' : 'dark');
+    const toggleTheme = () => setThemePreference({ key: themeStorageKey, value: theme === 'dark' ? 'light' : 'dark' });
+
+    if (isKitchen) {
+        return location.pathname === '/kitchen'
+            ? <div className="min-h-screen bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100">{children}</div>
+            : <Navigate to="/kitchen" replace />;
+    }
+
+    if (isCourier) {
+        return location.pathname === '/courier/deliveries'
+            ? <div className="min-h-screen bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100">{children}</div>
+            : <Navigate to="/courier/deliveries" replace />;
+    }
 
     return (
         <div className={`flex min-h-screen ${isAdmin ? '' : 'customer-layout'}`} data-chatbot-open={!isAdmin && chatbotOpen ? 'true' : 'false'}>
@@ -84,9 +112,9 @@ const Layout = ({ children }) => {
             {isAdmin && (
                 <SettingsMenu
                     isDarkMode={isDarkMode}
-                    isDarkAppearance={isDarkMode || isHome}
-                    showThemeToggle={!isThemeExcludedPage}
-                    showNotificationSettings={false}
+                    isDarkAppearance={isDarkMode}
+                    showThemeToggle
+                    showNotificationSettings
                     onToggleTheme={toggleTheme}
                     isAuthenticated={isAuthenticated}
                     placementClass="fixed right-3 top-3 z-30"

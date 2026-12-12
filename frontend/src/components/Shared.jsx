@@ -79,7 +79,7 @@ const translateModalContent = (node) => {
     return node;
 };
 
-export const Modal = ({ isOpen, title, titleClassName = '', className = '', children, onClose, onConfirm, confirmText = 'Xác nhận', cancelText = 'Đóng', onSecondary, secondaryText = 'Quay lại', secondaryClassName = '', onTertiary, tertiaryText = 'Quay lại', tertiaryClassName = '', showHeaderClose = false, showFooterClose = true, confirmDisabled = false, footerStart = null, dialogLabel, zIndexOverride = null }) => {
+export const Modal = ({ isOpen, title, titleClassName = '', className = '', children, onClose, onConfirm, confirmText = 'Xác nhận', cancelText = 'Đóng', onSecondary, secondaryText = 'Quay lại', secondaryClassName = '', onTertiary, tertiaryText = 'Quay lại', tertiaryClassName = '', showHeaderClose = false, showFooterClose = true, confirmDisabled = false, footerStart = null, footerAlign = 'end', dialogLabel, zIndexOverride = null }) => {
     const [zIndex, setZIndex] = useState(50);
     const mouseDownOnBackdrop = useRef(false);
 
@@ -118,13 +118,13 @@ export const Modal = ({ isOpen, title, titleClassName = '', className = '', chil
                 <h2 className={`-mx-6 -mt-6 mb-4 flex shrink-0 items-center justify-between gap-4 rounded-t-lg bg-red-600 px-6 py-4 text-xl font-bold ${titleClassName} text-white`}>
                     <span>{i18n.t(title, { ns: 'legacy', keySeparator: false })}</span>
                     {showHeaderClose && (
-                        <button type="button" onClick={onClose} aria-label={i18n.t("Đóng", { ns: 'legacy', keySeparator: false })} className="text-2xl leading-none text-white hover:text-red-100">
+                        <button type="button" onClick={onClose} aria-label={i18n.t("Đóng", { ns: 'legacy', keySeparator: false })} className="page-modal-close text-2xl leading-none text-white hover:text-red-100" style={{ background: 'transparent', border: 0, color: '#fff', padding: '4px 8px', minHeight: 40 }}>
                             ×
                         </button>
                     )}
                 </h2>
-                <div className="mb-6 min-h-0 flex-1 overflow-y-auto">{translateModalContent(children)}</div>
-                <div className="flex flex-wrap shrink-0 gap-2 justify-end">
+                <div className="page-modal-body mb-6 min-h-0 flex-1 overflow-y-auto">{translateModalContent(children)}</div>
+                <div className={`page-modal-footer flex flex-wrap shrink-0 gap-2 ${footerAlign === 'start' ? 'justify-start' : 'justify-end'}`}>
                     {footerStart && <div className="mr-auto flex items-center">{footerStart}</div>}
                     {onSecondary && (
                         <button
@@ -142,6 +142,7 @@ export const Modal = ({ isOpen, title, titleClassName = '', className = '', chil
                             {i18n.t(tertiaryText, { ns: 'legacy', keySeparator: false })}
                         </button>
                     )}
+                    <div className="page-modal-primary-actions flex min-w-0 items-center justify-end gap-2">
                     {showFooterClose && (
                         <button
                             onClick={onClose}
@@ -159,6 +160,7 @@ export const Modal = ({ isOpen, title, titleClassName = '', className = '', chil
                             {i18n.t(confirmText, { ns: 'legacy', keySeparator: false })}
                         </button>
                     )}
+                    </div>
                 </div>
             </div>
         </div>

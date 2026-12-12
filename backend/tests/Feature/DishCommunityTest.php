@@ -145,14 +145,14 @@ class DishCommunityTest extends TestCase
             'start_time' => '10:00:00',
             'end_time' => '11:30:00',
             'B_payment_status' => 'paid',
-            'booking_status' => 'scheduled',
+            'booking_status' => 'Scheduled',
         ]);
 
-        $this->assertSame('scheduled', DB::table('booking_tables')->where('booking_id', $bookingId)->value('booking_status'));
+        $this->assertSame('Scheduled', DB::table('booking_tables')->where('booking_id', $bookingId)->value('booking_status'));
         $this->travelTo(now()->setTime(10, 1));
         $this->getJson('/api/ratings/eligible-dishes')->assertOk()
             ->assertJsonPath('data.0.dish_id', $this->dish->dish_id);
-        $this->assertSame('scheduled', DB::table('booking_tables')->where('booking_id', $bookingId)->value('booking_status'));
+        $this->assertSame('Scheduled', DB::table('booking_tables')->where('booking_id', $bookingId)->value('booking_status'));
         $this->travelTo(now()->setTime(11, 1));
         $this->getJson('/api/ratings/eligible-dishes')->assertOk()
             ->assertJsonPath('data.0.dish_id', $this->dish->dish_id);

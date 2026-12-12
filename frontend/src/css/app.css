@@ -368,6 +368,11 @@ html[data-theme='dark'] .recharts-cartesian-grid line {
     min-width: 0;
     max-height: min(90dvh, calc(100dvh - var(--page-modal-bottom, 0px) - 2rem));
 }
+.proposal-detail-modal > .page-modal-body {
+    margin-right: -1.5rem;
+    padding-right: 1.5rem;
+    overscroll-behavior: contain;
+}
 @media (prefers-reduced-motion: reduce) {
     .page-modal-backdrop { transition: none; }
 }
@@ -474,3 +479,16 @@ html[data-theme='dark'] .restaurant-availability-view .table-zone h4 { color: #a
 html[data-theme='dark'] .restaurant-availability-view .map-table.is-available { border-color: #166534; background: #143125; color: #a7f3d0; }
 html[data-theme='dark'] .restaurant-availability-view .map-table.is-occupied,
 html[data-theme='dark'] .restaurant-availability-view .map-table.is-pending { border-color: #525866; background: #292d35; color: #cbd5e1; }
+
+/* Shared modal controls must remain independent of feature-specific button styles. */
+.page-modal-close { background:transparent !important; border:0 !important; color:#fff !important; box-shadow:none !important; }
+.page-modal-footer button { min-height:44px; }
+
+/* Admin recipe quantities follow the application's explicit theme setting. */
+html[data-theme='dark'] .dish-quantity-panel { background: #301d23; border-color: #f87171; color: #f3f4f6; }
+html[data-theme='dark'] .dish-quantity-panel h3 { color: #fca5a5; }
+html[data-theme='dark'] .dish-quantity-panel .text-gray-600 { color: #cbd5e1; }
+html[data-theme='dark'] .dish-quantity-panel tr { border-color: #71323e; }
+
+/* Reallocate menu columns without changing the table or container width. */
+.admin-menu-dish-table td:last-child button { min-height:44px; }

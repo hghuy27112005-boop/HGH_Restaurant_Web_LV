@@ -57,7 +57,18 @@ class DishController extends Controller
                 ->whereColumn('dish_id', 'dishes.dish_id')->where('status', 'published')->limit(1)])
             ->whereNotIn('dish_id', $pending)->orderBy('dish_id', 'asc')->get();
         $availability = $sellableDishes->availabilityByDishIds($dishes->pluck('dish_id')->all());
-        $dishes->each(function (Dish $dish) use ($availability): void {
+        $drafts = \App\Models\DishRecipeVersion::whereIn('dish_id', $dishes->pluck('dish_id'))
+            ->where('status', 'draft')->orderByDesc('version')->get()->unique('dish_id')->keyBy('dish_id');
+        $published = \App\Models\DishRecipeVersion::whereIn('dish_id', $dishes->pluck('dish_id'))
+            ->where('status', 'published')->orderByDesc('version')->get()->unique('dish_id')->keyBy('dish_id');
+        $dishes->each(function (Dish $dish) use ($availability, $drafts, $published): void {
+            $dish->setAttribute('recipe_quantity_categories', collect($published->get($dish->dish_id)?->snapshot['ingredients'] ?? [])->pluck('quantity_category', 'ingredient_id'));
+            if (!$dish->has_published_recipe && isset($drafts[$dish->dish_id])) {
+                $snapshot = $drafts[$dish->dish_id]->snapshot;
+                foreach (['dish_name', 'dish_name_en', 'type_id', 'price', 'image_url'] as $field) {
+                    if (array_key_exists($field, $snapshot)) $dish->setAttribute($field, $snapshot[$field]);
+                }
+            }
             $dish->setAttribute('inventory_available', (bool) ($availability[(int) $dish->dish_id] ?? false));
         });
         return response()->json($dishes);
@@ -301,24 +312,35 @@ class DishController extends Controller
             if (RestaurantContentPolicy::containsKnownAbuse($analysisDishName)) {
                 return $this->dishNameInvalidResponse();
             }
-            if ($dish) {
+            $storedDraft = $dish ? \App\Models\DishRecipeVersion::where('dish_id', $dish->dish_id)->where('status', 'draft')->latest('version')->first() : null;
+            $isCreated = $dish && \App\Models\DishRecipeVersion::where('dish_id', $dish->dish_id)->where('status', 'published')->exists();
+            if ($storedDraft && !$isCreated && !$request->hasFile('image')) {
+                $snapshot = $storedDraft->snapshot;
+                $storedDraftName = trim((string) ($snapshot[$language === 'en' ? 'dish_name_en' : 'dish_name'] ?? ''));
+                if ($analysisDishName === $storedDraftName && !empty($snapshot['ingredients'])) {
+                    $rows = app(\App\Services\DraftIngredientResolver::class)->resolve($snapshot['ingredients']);
+                    return response()->json(['success' => true, 'language' => $language, 'ingredients' => $rows, 'source' => 'draft']);
+                }
+            }
+            if ($isCreated) {
                 $storedName = trim((string) $dish->getRawOriginal($language === 'en' ? 'dish_name_en' : 'dish_name'));
                 if ($storedName === '' || $analysisDishName !== $storedName) {
                     return $this->dishNameInvalidResponse();
                 }
             }
-            if ($dish && trim((string) $dish->ingredients) !== '' && trim((string) $dish->recipe_instructions) !== '') {
-                $service = app(\App\Services\DishIngredientRuleService::class);
-                $service->createRequiredRulesFromDishIngredients($dish);
+            if ($dish && !$request->hasFile('image') && $dish->ingredientRules()->exists() && trim((string) $dish->ingredients) !== '' && trim((string) $dish->recipe_instructions) !== '') {
                 $sourceNames = array_map('trim', explode(',', (string) ($language === 'en' ? $dish->ingredients_en : $dish->ingredients)));
                 $measurements = $dish->recipeMeasurements()->get()->keyBy('ingredient_id');
-                $ingredients = $dish->ingredientRules()->with(['ingredient' => fn ($query) => $query->withExists('dishRules')])->orderBy('sort_order')->get()->values()->map(function ($rule, $index) use ($language, $sourceNames, $measurements) {
+                $publishedRecipe = \App\Models\DishRecipeVersion::where('dish_id', $dish->dish_id)->where('status', 'published')->latest('version')->first();
+                $savedCategories = collect($publishedRecipe?->snapshot['ingredients'] ?? [])->pluck('quantity_category', 'ingredient_id');
+                $ingredients = $dish->ingredientRules()->with(['ingredient' => fn ($query) => $query->withExists('dishRules')])->orderBy('sort_order')->get()->values()->map(function ($rule, $index) use ($language, $sourceNames, $measurements, $savedCategories) {
                     $name = $sourceNames[$index] ?? $this->canonicalIngredientName($rule->ingredient, $language);
                     $measurement = $measurements->get((int) $rule->ingredient_id);
                     return ['ingredient_id' => (int) $rule->ingredient_id, 'name' => $name,
                         'name_vi' => $rule->ingredient->ingredient_name_vi, 'name_en' => $rule->ingredient->ingredient_name,
                         $language === 'en' ? 'name_en' : 'name_vi' => $name, 'role' => $rule->role,
                         ...$this->stockQuantityFields($rule->ingredient),
+                        'quantity_category' => $savedCategories[$rule->ingredient_id] ?? ($measurement ? ($measurement->is_variable ? ($rule->ingredient->quantity_category !== 'fixed' ? $rule->ingredient->quantity_category : 'other') : 'fixed') : $rule->ingredient->quantity_category),
                         'minimum_quantity' => $measurement?->minimum_quantity, 'maximum_quantity' => $measurement?->maximum_quantity,
                         'fixed_stock_quantity' => $measurement?->quantity_unit === $rule->ingredient->quantity_unit ? $measurement?->quantity_standard : null];
                 });
@@ -326,7 +348,7 @@ class DishController extends Controller
             }
             $image = $request->file('image');
             if (!$image && $dish) {
-                $imagePath = public_path('dishes/' . basename((string) $dish->getRawOriginal('image_url')));
+                $imagePath = public_path('dishes/' . basename((string) ($storedDraft?->snapshot['image_url'] ?? $dish->getRawOriginal('image_url'))));
                 if (!is_file($imagePath)) {
                     throw new \RuntimeException('The current dish image is missing.');
                 }
@@ -357,12 +379,9 @@ class DishController extends Controller
                 ])
                 ->all();
 
-            $analysis = $gemini->analyzeDishIngredients(
-                $analysisDishName,
-                $image,
-                $language,
-                $pantryIngredients
-            );
+            $analysis = app(\App\Services\DishAiDraftCache::class)->remember('analysis', [
+                $analysisDishName, $language, hash_file('sha256', $image->getRealPath()),
+            ], fn () => $gemini->analyzeDishIngredients($analysisDishName, $image, $language, $pantryIngredients));
             if (!$analysis['valid']) {
                 if (($analysis['reason'] ?? null) === 'dish_name_invalid') {
                     return $this->dishNameInvalidResponse();
@@ -451,7 +470,6 @@ class DishController extends Controller
             $resolved = [];
             foreach ($data['ingredients'] as $item) {
                 $sourceName = trim($item[$nameField]);
-                $createdForConfirmation = false;
                 $match = isset($item['ingredient_id'])
                     ? $catalog->first(fn (Ingredient $ingredient): bool =>
                         (int) $ingredient->ingredient_id === (int) $item['ingredient_id']
@@ -459,17 +477,16 @@ class DishController extends Controller
                     : $this->findIngredientByName($catalog, $sourceName);
 
                 if (!$match) {
-                    $match = Ingredient::firstOrCreate(['ingredient_key' => IngredientStock::keyFor($sourceName)], [
-                        'ingredient_name' => $language === 'en' ? $sourceName : null,
-                        'ingredient_name_vi' => $language === 'vi' ? $sourceName : null,
-                        'ingredient_group' => 'other',
-                        'aliases' => [$sourceName],
-                        'is_add_on' => $item['role'] === 'optional',
-                        'approval_status' => 'pending',
-                        'is_active' => false,
-                    ]);
-                    $catalog->push($match);
-                    $createdForConfirmation = $match->wasRecentlyCreated;
+                    // Unrecognized ingredients belong to the draft, never to the stock catalog.
+                    $key = 'draft_' . IngredientStock::keyFor($sourceName);
+                    $resolved[$key] = [
+                        'ingredient_id' => null, 'name' => $sourceName, $nameField => $sourceName,
+                        'role' => $item['role'], 'created_in_confirmation' => false,
+                        'approval_status' => 'pending', 'stock_settings_locked' => false,
+                        'quantity_category' => $item['quantity_category'] ?? 'fixed',
+                        'quantity_unit' => null, 'stock_quantity_unit' => null,
+                    ];
+                    continue;
                 }
 
                 $id = (int) $match->ingredient_id;
@@ -486,7 +503,7 @@ class DishController extends Controller
                     $nameField => $this->canonicalIngredientName($match, $language) ?: $sourceName,
                     'name' => $sourceName,
                     'role' => $item['role'],
-                    'created_in_confirmation' => $createdForConfirmation,
+                    'created_in_confirmation' => false,
                     ...$this->stockQuantityFields($match, $item['quantity_category'] ?? 'fixed'),
                 ];
             }
@@ -532,8 +549,9 @@ class DishController extends Controller
             'stock_settings_locked' => $locked,
             'approval_status' => $ingredient->approval_status,
             'stock_kind' => $ingredient->stock_kind,
-            'quantity_category' => $locked ? $ingredient->quantity_category : $suggestedCategory,
+            'quantity_category' => $suggestedCategory ?? $ingredient->quantity_category,
             'quantity_unit' => $ingredient->quantity_unit,
+            'stock_quantity_unit' => $ingredient->quantity_unit,
             'cost_per_unit' => $ingredient->cost_per_unit,
             'quantity_step' => $ingredient->quantity_step ?? ($locked ? 1 : null),
         ];
@@ -541,7 +559,7 @@ class DishController extends Controller
 
     private function assertIngredientsApprovedForRecipe(Collection $ingredients, string $language): void
     {
-        $invalid = $ingredients->filter(fn (Ingredient $ingredient) => $ingredient->approval_status !== 'approved'
+        $invalid = $ingredients->filter(fn (Ingredient $ingredient) => $ingredient->is_discontinued || $ingredient->approval_status !== 'approved'
             || !in_array($ingredient->quantity_unit, ['g', 'ml'], true));
         if ($invalid->isEmpty()) return;
         $names = $invalid->map(fn (Ingredient $ingredient) => $language === 'en'
@@ -558,35 +576,7 @@ class DishController extends Controller
             'ingredient_ids' => 'required|array|max:40',
             'ingredient_ids.*' => 'integer|distinct',
         ]);
-        $ingredientIds = array_map('intval', $data['ingredient_ids']);
-        $deleted = DB::transaction(function () use ($ingredientIds): int {
-            $discardableIds = Ingredient::query()
-                ->whereIn('ingredient_id', $ingredientIds)
-                ->where('is_active', false)
-                ->orderBy('ingredient_id')
-                ->lockForUpdate()
-                ->pluck('ingredient_id')->all();
-            if ($discardableIds === []) return 0;
-
-            $usedByDish = DishIngredientRule::query()
-                ->whereIn('ingredient_id', $discardableIds)
-                ->pluck('ingredient_id')->all();
-            $hasStock = IngredientStock::query()
-                ->whereIn('ingredient_id', $discardableIds)
-                ->pluck('ingredient_id')->all();
-            $hasReservation = IngredientReservation::query()
-                ->whereIn('ingredient_id', $discardableIds)
-                ->pluck('ingredient_id')->all();
-            $protectedIds = array_unique([...$usedByDish, ...$hasStock, ...$hasReservation]);
-            $discardableIds = array_values(array_diff($discardableIds, $protectedIds));
-
-            return $discardableIds === [] ? 0 : Ingredient::query()
-                ->whereIn('ingredient_id', $discardableIds)
-                ->where('is_active', false)
-                ->delete();
-        });
-
-        return response()->json(['success' => true, 'deleted_count' => $deleted]);
+        return response()->json(['success' => true, 'deleted_count' => 0]);
     }
 
     public function previewDishRecipe(Request $request, GeminiChatbotService $gemini)
@@ -666,12 +656,15 @@ class DishController extends Controller
     public function previewTieredDishRecipe(Request $request, GeminiChatbotService $gemini)
     {
         $data = $request->validate([
+            'type_id' => 'nullable|integer|exists:dish_types,type_id',
             'dish_id' => 'nullable|integer|exists:dishes,dish_id',
             'dish_name' => 'required|string|max:255', 'language' => 'required|in:vi,en',
             'ingredients' => 'required|array|min:1|max:40', 'ingredients.*.ingredient_id' => 'required|integer|distinct|exists:ingredients,ingredient_id',
             'ingredients.*.name' => 'required|string|max:255',
+            'ingredients.*.quantity_category' => 'nullable|in:fixed,starch,protein,mushroom,other',
         ]);
         $language = $data['language'];
+        $selectedCategories = collect($data['ingredients'])->keyBy('ingredient_id');
         $ids = collect($data['ingredients'])->pluck('ingredient_id')->map(fn ($id) => (int) $id)->all();
         $catalog = Ingredient::whereIn('ingredient_id', $ids)->orderBy('ingredient_id')->get()->keyBy('ingredient_id');
         if ($catalog->count() !== count(array_unique($ids))) {
@@ -686,21 +679,24 @@ class DishController extends Controller
         })->all();
         $typeId = $data['type_id'] ?? (!empty($data['dish_id']) ? Dish::whereKey($data['dish_id'])->value('type_id') : null);
         $supportsTiers = $typeId === null || (bool) DB::table('dish_types')->where('type_id', $typeId)->value('supports_tiered_portions');
-        $approvedIngredients = collect($ids)->map(function (int $id) use ($catalog, $language, $supportsTiers): ?array {
+        $approvedIngredients = collect($ids)->map(function (int $id) use ($catalog, $language, $supportsTiers, $selectedCategories): ?array {
             $ingredient = $catalog->get($id);
-            if ($ingredient->approval_status !== 'approved' || !in_array($ingredient->quantity_unit, ['g', 'ml'], true)) return null;
+            if ($ingredient->is_discontinued || $ingredient->approval_status !== 'approved' || !in_array($ingredient->quantity_unit, ['g', 'ml'], true)) return null;
             return [
                 'ingredient_id' => $id,
                 'name' => trim((string) ($language === 'en' ? ($ingredient->ingredient_name ?: $ingredient->ingredient_name_vi) : ($ingredient->ingredient_name_vi ?: $ingredient->ingredient_name))),
                 'quantity_unit' => $ingredient->quantity_unit,
-                'portion_rule' => !$supportsTiers || $ingredient->quantity_category === 'fixed' ? 'fixed' : 'variable',
+                'portion_rule' => !$supportsTiers || ($selectedCategories[$id]['quantity_category'] ?? $ingredient->quantity_category) === 'fixed' ? 'fixed' : 'variable',
             ];
         })->filter()->values()->all();
 
         $recipe = null;
         $rawSuggestions = null;
         try {
-            $draft = $gemini->generateRecipeDraftWithQuantities(trim($data['dish_name']), $recipeIngredients, $approvedIngredients, $language);
+            $draft = app(\App\Services\DishAiDraftCache::class)->remember('recipe-quantities', [
+                trim($data['dish_name']), $language, collect($recipeIngredients)->sortBy('ingredient_id')->values()->all(),
+                collect($approvedIngredients)->sortBy('ingredient_id')->values()->all(),
+            ], fn () => $gemini->generateRecipeDraftWithQuantities(trim($data['dish_name']), $recipeIngredients, $approvedIngredients, $language));
             $recipe = $draft['recipe_instructions'];
             $rawSuggestions = $draft['quantity_suggestions'];
         } catch (\Illuminate\Http\Client\ConnectionException|\Illuminate\Http\Client\RequestException|\RuntimeException $exception) {
@@ -737,7 +733,7 @@ class DishController extends Controller
             'quantity_suggestions_status' => $quantityStatus,
             'quantity_suggestions_are_draft' => true,
             'quantity_message' => $recipe === null
-                ? ($language === 'en' ? 'AI is unavailable. Write the recipe instructions manually; nothing has been saved.' : 'AI hiện không khả dụng. Hãy tự viết hướng dẫn; chưa có dữ liệu nào được lưu.')
+                ? ($language === 'en' ? 'AI is unavailable. You can still enter the recipe instructions and quantities manually.' : 'AI hiện không khả dụng. Bạn vẫn có thể nhập công thức và định lượng thủ công.')
                 : $quantityMessage,
         ]);
     }
@@ -1047,6 +1043,8 @@ class DishController extends Controller
     public function validateRecipeInstructions(string $recipe, string $language): void
     {
         $en = $language === 'en';
+        $reviewKey = 'dish-recipe-review:v1:'.auth()->id().':'.hash('sha256', $language.'\n'.$recipe);
+        if (cache()->has($reviewKey)) return;
         try {
             $gemini = app(GeminiChatbotService::class);
             $validLanguage = $gemini->validateDishContentLanguage([
@@ -1075,6 +1073,7 @@ class DishController extends Controller
                 throw ValidationException::withMessages(['recipe_instructions' => $en
                     ? 'Write coherent, actionable cooking instructions.' : 'Hãy viết các bước nấu có nghĩa và có thể thực hiện.']);
             }
+            cache()->put($reviewKey, true, now()->addHours(24));
         } catch (\Illuminate\Http\Client\ConnectionException|\Illuminate\Http\Client\RequestException|\RuntimeException $exception) {
             report($exception);
             throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
@@ -1137,6 +1136,9 @@ class DishController extends Controller
         }
         if ($errors) {
             throw ValidationException::withMessages($errors);
+        }
+        foreach ($ingredients as $item) {
+            cache()->put($this->ingredientReviewKey(trim($item[$nameField]), $language, $item['ingredient_id'] ?? null), true, now()->addHours(24));
         }
     }
 
@@ -1627,6 +1629,8 @@ class DishController extends Controller
                     $tieredService->persist($lockedDish, $tieredConfig['input'], $tieredConfig['ingredient_ids'], $tieredConfig['group'], $tieredConfig['prices'], $tieredConfig['normalized'], $tieredConfig['measurements'], $tieredConfig['margin'], $tieredConfig['tax'], $tieredConfig['fixed_cost']);
                 }
 
+                $this->recordEditedRecipeRevision($lockedDish, $fixedPriceDish ? [] : $tieredConfig['normalized']);
+
                 app(DishIngredientAvailabilityService::class)->syncForIngredientIds([
                     ...$oldIngredientIds,
                     ...$newIngredientIds,
@@ -1742,6 +1746,8 @@ class DishController extends Controller
                 return null;
             }
 
+            $this->assertDishFormallyCreated($dish);
+
             if (!$dish->is_active) {
                 $this->assertWinningDishCompleted($dish->dish_id);
                 if (!\App\Models\DishRecipeVersion::where('dish_id', $dish->dish_id)->where('status', 'published')->exists()) {
@@ -1792,16 +1798,28 @@ class DishController extends Controller
             'type_id' => 'required|integer|exists:dish_types,type_id', 'price' => 'required|numeric|min:0',
             'image_url' => 'nullable|string|max:255', 'ingredients_text' => 'nullable|string',
             'ingredients_text_en' => 'nullable|string', 'instructions' => 'nullable|string', 'instructions_en' => 'nullable|string',
-            'ingredients' => 'required|array|min:1|max:40', 'ingredients.*.ingredient_id' => 'required|integer|distinct|exists:ingredients,ingredient_id',
+            'ingredients' => 'required|array|min:1|max:40', 'ingredients.*.ingredient_id' => 'nullable|integer',
             'ingredients.*.role' => 'required|in:required_replaceable,required_fixed,optional',
             'ingredients.*.name_vi' => 'nullable|string|max:255', 'ingredients.*.name_en' => 'nullable|string|max:255',
             'ingredients.*.approval_status' => 'nullable|in:pending,approved,rejected',
+            'ingredients.*.quantity_category' => 'nullable|in:fixed,starch,protein,mushroom,other',
             'ingredients.*.quantities.is_variable' => 'nullable|boolean',
             'ingredients.*.quantities' => 'nullable|array', 'ingredients.*.quantities.unit' => 'nullable|string',
             'ingredients.*.quantities.low' => 'nullable|numeric|min:0.01', 'ingredients.*.quantities.standard' => 'nullable|numeric|min:0.01',
             'ingredients.*.quantities.high' => 'nullable|numeric|min:0.01', 'price_profile' => 'nullable|array',
         ]);
         $request->validate(['image' => 'nullable|image|mimes:jpeg,jpg|max:5120']);
+        foreach ($data['ingredients'] as $row) {
+            if (empty($row['ingredient_id']) && !trim((string) ($row['name_vi'] ?? '')) && !trim((string) ($row['name_en'] ?? ''))) {
+                throw ValidationException::withMessages(['ingredients' => \App\Support\PreferredLanguage::fromRequest($request) === 'en' ? 'Each draft ingredient needs a name.' : 'Hãy điền tên cho mọi nguyên liệu trong bản nháp.']);
+            }
+        }
+
+        if (!app(\App\Services\DishRecipeDraftCompleteness::class)->isComplete($data)) {
+            throw ValidationException::withMessages(['recipe' => \App\Support\PreferredLanguage::fromRequest($request) === 'en'
+                ? 'Complete the ingredient list, recipe instructions and quantities for every ingredient before saving a draft.'
+                : 'Hoàn thiện danh sách nguyên liệu, công thức và định lượng cho mọi nguyên liệu trước khi lưu bản nháp.']);
+        }
         $language = $data['language'] ?? 'vi';
         $sourceName = trim($data['dish_name']);
         $sourceIngredients = trim((string) ($language === 'en' ? ($data['ingredients_text_en'] ?? $data['ingredients_text'] ?? '') : ($data['ingredients_text'] ?? '')));
@@ -1816,26 +1834,6 @@ class DishController extends Controller
             $data['instructions_en'] = $sourceInstructions;
             $data['dish_name'] = trim((string) ($data['dish_name_vi'] ?? ''));
         }
-        $translationMissing = !trim((string) ($language === 'vi' ? ($data['dish_name_en'] ?? '') : ($data['dish_name'] ?? '')))
-            || !trim((string) ($language === 'vi' ? ($data['instructions_en'] ?? '') : ($data['instructions'] ?? '')))
-            || !trim((string) ($language === 'vi' ? ($data['ingredients_text_en'] ?? '') : ($data['ingredients_text'] ?? '')));
-        if ($translationMissing && $sourceName !== '' && $sourceInstructions !== '' && $sourceIngredients !== '') {
-            try {
-                $translation = app(GeminiChatbotService::class)->translateDishContent($sourceName, $sourceIngredients, $sourceInstructions, $language);
-                if ($language === 'vi') {
-                    $data['dish_name_en'] = $translation['dish_name'];
-                    $data['ingredients_text_en'] = $translation['ingredients'];
-                    $data['instructions_en'] = $translation['recipe_instructions'];
-                } else {
-                    $data['dish_name'] = $translation['dish_name'];
-                    $data['ingredients_text'] = $translation['ingredients'];
-                    $data['instructions'] = $translation['recipe_instructions'];
-                }
-            } catch (\Throwable $exception) {
-                report($exception);
-                // Drafts remain saveable; publish validation requires both translations.
-            }
-        }
         $dish = isset($data['dish_id']) ? Dish::findOrFail($data['dish_id']) : null;
         $suggestionId = $data['suggestion_id'] ?? null;
         if ($suggestionId && $dish) {
@@ -1843,7 +1841,7 @@ class DishController extends Controller
         }
         $draftImagePath = null;
         try {
-        $version = DB::transaction(function () use ($data, $dish, $request, $suggestionId, &$draftImagePath) {
+        $version = DB::transaction(function () use ($data, $dish, $request, $suggestionId, $language, &$draftImagePath) {
             $suggestion = $suggestionId
                 ? DB::table('admin_dish_suggestions')->where('id', $suggestionId)->where('status', 'pending')
                     ->whereNull('dish_id')->lockForUpdate()->first()
@@ -1864,13 +1862,17 @@ class DishController extends Controller
                 $target = Dish::create([
                     'dish_name' => $data['dish_name'], 'dish_name_en' => $data['dish_name_en'] ?? '',
                     'type_id' => $data['type_id'], 'price' => $data['price'],
-                    'image_url' => $data['image_url'] ?? '00.jpg', 'is_active' => false,
+                    'image_url' => $data['image_url'] ?? '', 'is_active' => false,
                     'ingredients' => $data['ingredients_text'] ?? '', 'ingredients_en' => $data['ingredients_text_en'] ?? '',
                     'recipe_instructions' => $data['instructions'] ?? '', 'recipe_instructions_en' => $data['instructions_en'] ?? '',
                 ]);
             }
             $number = (int) \App\Models\DishRecipeVersion::where('dish_id', $target->dish_id)->max('version') + 1;
             $snapshot = $data;
+            if (empty($snapshot['image_url'])) {
+                $previous = \App\Models\DishRecipeVersion::where('dish_id', $target->dish_id)->latest('version')->first();
+                $snapshot['image_url'] = $previous?->snapshot['image_url'] ?? $target->image_url;
+            }
             if ($request->hasFile('image')) {
                 $directory = public_path('dishes');
                 if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) throw new \RuntimeException('Unable to create the dishes image directory.');
@@ -1899,24 +1901,12 @@ class DishController extends Controller
 
     public function latestRecipeDraft($id)
     {
-        $draft = \App\Models\DishRecipeVersion::where('dish_id', $id)->where('status', 'draft')->latest('version')->first();
+        $publishedVersion = (int) \App\Models\DishRecipeVersion::where('dish_id', $id)->where('status', 'published')->max('version');
+        $draft = \App\Models\DishRecipeVersion::where('dish_id', $id)->where('status', 'draft')
+            ->where('version', '>', $publishedVersion)->latest('version')->first();
         if ($draft) {
             $snapshot = $draft->snapshot;
-            $ids = collect($snapshot['ingredients'] ?? [])->pluck('ingredient_id')->map(fn ($value) => (int) $value)->all();
-            $catalog = Ingredient::whereIn('ingredient_id', $ids)->get()->keyBy('ingredient_id');
-            $snapshot['ingredients'] = collect($snapshot['ingredients'] ?? [])->map(function ($row) use ($catalog) {
-                $ingredient = $catalog->get((int) ($row['ingredient_id'] ?? 0));
-                if (!$ingredient) return $row;
-                return [...$row,
-                    'name_vi' => $ingredient->ingredient_name_vi,
-                    'name_en' => $ingredient->ingredient_name,
-                    'approval_status' => $ingredient->approval_status,
-                    'quantity_unit' => $ingredient->quantity_unit,
-                    'quantity_category' => $ingredient->quantity_category,
-                    'preparation_basis' => $ingredient->preparation_basis,
-                    'yield_percent' => $ingredient->yield_percent,
-                ];
-            })->all();
+            $snapshot['ingredients'] = app(\App\Services\DraftIngredientResolver::class)->resolve($snapshot['ingredients'] ?? []);
             $draft->setAttribute('snapshot', $snapshot);
         }
         return response()->json(['data' => $draft]);
@@ -1930,22 +1920,38 @@ class DishController extends Controller
         }
         $draft = \App\Models\DishRecipeVersion::where('dish_id', $id)->where('version', $version)->where('status', 'draft')->firstOrFail();
         $snapshot = $draft->snapshot;
+        $snapshot['ingredients'] = app(\App\Services\DraftIngredientResolver::class)->resolve($snapshot['ingredients'] ?? []);
         $english = \App\Support\PreferredLanguage::fromRequest($request) === 'en';
-        if (!trim((string) ($snapshot['dish_name'] ?? '')) || !trim((string) ($snapshot['dish_name_en'] ?? ''))
-            || !trim((string) ($snapshot['ingredients_text'] ?? '')) || !trim((string) ($snapshot['ingredients_text_en'] ?? ''))
-            || !trim((string) ($snapshot['instructions'] ?? '')) || !trim((string) ($snapshot['instructions_en'] ?? ''))) {
-            throw ValidationException::withMessages(['recipe' => $english
-                ? 'Complete both Vietnamese and English dish names, ingredient descriptions, and recipe instructions before publishing.'
-                : 'Hãy hoàn tất tên món, mô tả nguyên liệu và hướng dẫn nấu bằng cả tiếng Việt lẫn tiếng Anh trước khi duyệt bán.']);
+        $sourceLanguage = $snapshot['language'] ?? ($english ? 'en' : 'vi');
+        $sourceKeys = $sourceLanguage === 'en' ? ['dish_name_en', 'ingredients_text_en', 'instructions_en'] : ['dish_name', 'ingredients_text', 'instructions'];
+        foreach ($sourceKeys as $key) {
+            if (!trim((string) ($snapshot[$key] ?? ''))) {
+                throw ValidationException::withMessages(['recipe' => $english ? 'Complete the dish name, ingredients and recipe instructions before creating the dish.' : 'Hoàn thiện tên món, nguyên liệu và công thức trước khi tạo món.']);
+            }
         }
+        $translationAdded = false;
         $rows = collect($snapshot['ingredients'] ?? []);
         $ids = $rows->pluck('ingredient_id')->map(fn ($v) => (int) $v)->all();
         $catalog = Ingredient::whereIn('ingredient_id', $ids)->get()->keyBy('ingredient_id');
+        $hasUnavailableIngredient = $rows->contains(function ($row) use ($catalog): bool {
+            $ingredient = $catalog->get((int) ($row['ingredient_id'] ?? 0));
+            return !$ingredient || $ingredient->is_discontinued || $ingredient->approval_status !== 'approved'
+                || !in_array($ingredient->quantity_unit, ['g', 'ml'], true)
+                || !in_array($ingredient->preparation_basis, ['input_weight', 'edible_weight'], true)
+                || ($ingredient->preparation_basis === 'edible_weight' && (float) $ingredient->yield_percent <= 0);
+        });
+        if ($hasUnavailableIngredient) {
+            throw ValidationException::withMessages(['recipe' => $english
+                ? 'The dish contains ingredients that do not exist in inventory.'
+                : 'Món ăn có nguyên liệu không tồn tại trong kho']);
+        }
         $issues = [];
+        if ($rows->isEmpty() || count(array_unique($ids)) !== count($ids)) $issues[] = $english ? 'Every ingredient must exist exactly once in the catalog.' : 'Mỗi nguyên liệu phải có trong Kho và chỉ xuất hiện một lần trong công thức.';
         foreach ($rows as $row) {
             $ingredient = $catalog->get((int) $row['ingredient_id']);
             $q = $row['quantities'] ?? [];
-            if (!$ingredient || $ingredient->approval_status !== 'approved' || !in_array($ingredient->quantity_unit, ['g', 'ml'], true)) $issues[] = $english ? 'Ingredient is pending approval or missing a standard unit.' : 'Nguyên liệu chưa được duyệt hoặc chưa có đơn vị chuẩn.';
+            if (!$ingredient) $issues[] = ($english ? 'Ingredient missing from Inventory: ' : 'Nguyên liệu chưa có trong Kho: ') . ($row[$english ? 'name_en' : 'name_vi'] ?? $row['name_vi'] ?? $row['name_en'] ?? '');
+            if (!$ingredient || $ingredient->is_discontinued || $ingredient->approval_status !== 'approved' || !in_array($ingredient->quantity_unit, ['g', 'ml'], true)) $issues[] = $english ? 'Ingredient is pending approval or missing a standard unit.' : 'Nguyên liệu chưa được duyệt hoặc chưa có đơn vị chuẩn.';
             if (!$ingredient || !in_array($ingredient->preparation_basis, ['input_weight', 'edible_weight'], true)
                 || ($ingredient->preparation_basis === 'edible_weight' && (!is_numeric($ingredient->yield_percent) || (float) $ingredient->yield_percent <= 0 || (float) $ingredient->yield_percent > 100))) {
                 $issues[] = $english ? 'Ingredient preparation basis or edible yield is not confirmed.' : 'Chưa xác nhận cơ sở cân hoặc tỷ lệ phần ăn được của nguyên liệu.';
@@ -1954,9 +1960,107 @@ class DishController extends Controller
             if ($q && (!is_numeric($q['low'] ?? null) || !is_numeric($q['high'] ?? null) || (float) $q['low'] > (float) $q['standard'] || (float) $q['standard'] > (float) $q['high'])) $issues[] = $english ? 'Portion amounts must satisfy low ≤ standard ≤ high.' : 'Lượng các cỡ khẩu phần phải thỏa mãn ít ≤ chuẩn ≤ nhiều.';
         }
         if ($issues) throw ValidationException::withMessages(['recipe' => array_values(array_unique($issues))]);
-        DB::transaction(function () use ($draft, $snapshot, $rows, $request, $id) {
+        $language = $snapshot['language'] ?? ($english ? 'en' : 'vi');
+        $contentEnglish = $language === 'en';
+        $image = (string) ($snapshot['image_url'] ?? '');
+        $imagePath = public_path('dishes/' . basename($image));
+        if ($image === '' || basename($image) !== $image || basename($image) === '00.jpg' || !is_file($imagePath) || !@getimagesize($imagePath)) {
+            throw ValidationException::withMessages(['image' => $english ? 'Upload a dish photo before creating the dish.' : 'Hãy tải ảnh món ăn trước khi tạo món.']);
+        }
+        \Illuminate\Support\Facades\Validator::make($snapshot, [
+            'dish_name' => 'nullable|string|max:255', 'dish_name_en' => 'nullable|string|max:255',
+            'type_id' => 'required|exists:dish_types,type_id', 'price' => 'required|numeric|gt:0',
+            'ingredients' => 'required|array|min:1|max:40',
+            'ingredients.*.ingredient_id' => 'required|integer|distinct|exists:ingredients,ingredient_id',
+            'ingredients.*.role' => 'required|in:required_replaceable,required_fixed,optional',
+        ])->validate();
+        $service = app(\App\Services\TieredRecipeService::class);
+        $tiered = $this->dishTypeSupportsTieredPortions($snapshot['type_id']);
+        $profile = $snapshot['price_profile'] ?? [];
+        $config = null;
+        $measurements = $rows->mapWithKeys(fn ($row) => [(int) $row['ingredient_id'] => $row['quantities']])->all();
+        if ($tiered) {
+            $settings = $rows->map(function ($row) use ($catalog) {
+                $ingredient = $catalog->get((int) $row['ingredient_id']);
+                return ['ingredient_id' => (int) $row['ingredient_id'], 'category' => $row['quantity_category'] ?? $ingredient->quantity_category,
+                    'unit' => $ingredient->quantity_unit, 'fixed_stock_quantity' => $row['quantities']['standard']];
+            })->all();
+            $config = $this->validateTieredRecipePayload(json_encode([
+                ...$profile, 'quantities' => $settings, 'measurements' => $measurements,
+            ]), $ids, $service, $language);
+            $service->validateFixedIngredientCost($config['fixed_cost'], collect($config['normalized'])->contains(fn ($row) => !$row['is_variable']), $language);
+            if ((float) $snapshot['price'] !== (float) $config['prices']['standard']) {
+                throw ValidationException::withMessages(['price' => $english ? 'Price must match the standard portion.' : 'Giá món phải khớp khẩu phần vừa.']);
+            }
+        } else {
+            if (!in_array((float) $snapshot['price'], [15000.0, 30000.0, 40000.0], true)) {
+                throw ValidationException::withMessages(['price' => $english ? 'Select a supported fixed price.' : 'Hãy chọn mức giá cố định hợp lệ.']);
+            }
+            foreach ($measurements as $q) {
+                if ((float) $q['low'] !== (float) $q['standard'] || (float) $q['standard'] !== (float) $q['high']) {
+                    throw ValidationException::withMessages(['recipe' => $english ? 'Fixed-price dishes use the same amount at every size.' : 'Món giá cố định dùng cùng lượng ở cả ba cỡ.']);
+                }
+            }
+        }
+        $targetKeys = $sourceLanguage === 'en' ? ['dish_name', 'ingredients_text', 'instructions'] : ['dish_name_en', 'ingredients_text_en', 'instructions_en'];
+        if (collect($targetKeys)->contains(fn ($key) => !trim((string) ($snapshot[$key] ?? '')))) {
+            try {
+                $translation = app(\App\Services\DishAiDraftCache::class)->remember('translation', [
+                    $snapshot[$sourceKeys[0]], $snapshot[$sourceKeys[1]], $snapshot[$sourceKeys[2]], $sourceLanguage,
+                ], function () use ($snapshot, $sourceKeys, $sourceLanguage) {
+                    $result = app(GeminiChatbotService::class)->translateDishContent($snapshot[$sourceKeys[0]], $snapshot[$sourceKeys[1]], $snapshot[$sourceKeys[2]], $sourceLanguage);
+                    foreach (['dish_name', 'ingredients', 'recipe_instructions'] as $field) {
+                        if (!trim((string) ($result[$field] ?? ''))) throw new \RuntimeException('The dish translation is incomplete.');
+                    }
+                    return $result;
+                });
+                $snapshot[$targetKeys[0]] = $translation['dish_name'];
+                $snapshot[$targetKeys[1]] = $translation['ingredients'];
+                $snapshot[$targetKeys[2]] = $translation['recipe_instructions'];
+                $translationAdded = true;
+            } catch (\Throwable $exception) {
+                report($exception);
+                return response()->json(['code' => 'translation_unavailable', 'message' => $english
+                    ? 'Translation is unavailable. The draft is retained and the dish has not been created.'
+                    : 'Chưa thể dịch nội dung. Bản nháp vẫn được giữ và món chưa được tạo.'], 503);
+            }
+        }
+        \Illuminate\Support\Facades\Validator::make($snapshot, ['dish_name' => 'required|string|max:255', 'dish_name_en' => 'required|string|max:255'])->validate();
+        if ($this->hasDuplicateDishName($snapshot['dish_name'], (int) $id)) return $this->dishNameDuplicateResponse();
+        app(\App\Services\DishAiDraftCache::class)->remember('name-review', [$snapshot[$contentEnglish ? 'dish_name_en' : 'dish_name'], $language], function () use ($snapshot, $contentEnglish, $language) {
+            app(ContentModerationService::class)->requireAppropriateName($snapshot[$contentEnglish ? 'dish_name_en' : 'dish_name'], 'dish_name', $language);
+            return ['valid' => true];
+        });
+        $this->validateRecipeInstructions($snapshot[$contentEnglish ? 'instructions_en' : 'instructions'], $language);
+        $analysis = app(\App\Services\DishAiDraftCache::class)->remember('analysis', [
+            trim($snapshot[$contentEnglish ? 'dish_name_en' : 'dish_name']), $language, hash_file('sha256', $imagePath),
+        ], fn () => app(GeminiChatbotService::class)->analyzeDishIngredients(
+            $snapshot[$contentEnglish ? 'dish_name_en' : 'dish_name'],
+            new \Illuminate\Http\UploadedFile($imagePath, basename($image), 'image/jpeg', null, true), $language,
+            $catalog->values()->map(fn ($ingredient) => ['ingredient_id' => (int) $ingredient->ingredient_id,
+                'name_vi' => $ingredient->ingredient_name_vi, 'name_en' => $ingredient->ingredient_name])->all()
+        ));
+        if (empty($analysis['valid'])) {
+            throw ValidationException::withMessages(['image' => $english ? 'The dish name or photo is invalid. Check both before creating the dish.' : 'Tên hoặc hình ảnh món không hợp lệ. Hãy kiểm tra trước khi tạo món.']);
+        }
+
+
+        $publishedVersion = (int) $version;
+        DB::transaction(function () use ($draft, $snapshot, $rows, $request, $id, $service, $tiered, $config, $ids, $measurements, $language, $translationAdded, &$publishedVersion) {
+            // Use the same name-check lock as ordinary creation, including concurrent draft approvals.
+            DB::table('dish_types')->orderBy('type_id')->lockForUpdate()->first();
+            if ($this->hasDuplicateDishName($snapshot['dish_name'], (int) $id)) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException($this->dishNameDuplicateResponse());
+            }
             $dish = Dish::query()->lockForUpdate()->findOrFail($id);
             $this->assertDishHiddenForEdit($dish, $request);
+            $lockedDraft = \App\Models\DishRecipeVersion::whereKey($draft->id)->lockForUpdate()->firstOrFail();
+            if ($lockedDraft->status !== 'draft') abort(409);
+            // Recheck the catalog while holding the same locks used for persistence.
+            $lockedIngredients = Ingredient::whereIn('ingredient_id', $ids)->orderBy('ingredient_id')->lockForUpdate()->get();
+            if ($lockedIngredients->count() !== count($ids) || $lockedIngredients->contains(fn ($ingredient) => $ingredient->approval_status !== 'approved' || $ingredient->is_discontinued)) {
+                throw ValidationException::withMessages(['ingredients' => $language === 'en' ? 'The ingredient catalog changed. Reopen the draft.' : 'Danh mục nguyên liệu đã thay đổi. Hãy mở lại bản nháp.']);
+            }
             $dish->update([
                 'dish_name' => $snapshot['dish_name'], 'dish_name_en' => $snapshot['dish_name_en'] ?? '',
                 'type_id' => $snapshot['type_id'], 'price' => $snapshot['price'],
@@ -1969,29 +2073,27 @@ class DishController extends Controller
             foreach ($rows->values() as $index => $row) {
                 $ingredientId = (int) $row['ingredient_id']; $q = $row['quantities'];
                 DishIngredientRule::create(['dish_id' => $id, 'ingredient_id' => $ingredientId, 'role' => $row['role'], 'slot_key' => 'ingredient_' . $ingredientId, 'sort_order' => $index]);
-                \App\Models\DishRecipeMeasurement::create(['dish_id' => $id, 'ingredient_id' => $ingredientId, 'quantity_unit' => $q['unit'], 'quantity_low' => $q['low'] ?? $q['standard'], 'quantity_standard' => $q['standard'], 'quantity_high' => $q['high'] ?? $q['standard'], 'is_variable' => (bool) ($q['is_variable'] ?? false)]);
             }
-            $profile = $snapshot['price_profile'] ?? null;
-            if (is_array($profile) && is_array($profile['prices'] ?? null)) {
-                \App\Models\DishPriceProfile::updateOrCreate(['dish_id' => $id], [
-                    'price_group' => $profile['price_group'] ?? 'fixed',
-                    'price_low' => $profile['prices']['low'] ?? $snapshot['price'],
-                    'price_standard' => $profile['prices']['standard'] ?? $snapshot['price'],
-                    'price_high' => $profile['prices']['high'] ?? $snapshot['price'],
-                    'minimum_gross_margin_percent' => $profile['minimum_gross_margin_percent'] ?? 0,
-                    'tax_percent_included' => $profile['tax_percent_included'] ?? 0,
-                    'fixed_cost_per_serving' => $profile['fixed_cost_per_serving'] ?? 0,
-                ]);
+            if ($tiered) {
+                $service->persist($dish, $config['input'], $ids, $config['group'], $config['prices'], $config['normalized'], $config['measurements'], $config['margin'], $config['tax'], $config['fixed_cost']);
+            } else {
+                $service->persistFixedPriceDish($dish, $ids, (int) $snapshot['price'], array_map(fn ($q) => $q['standard'], $measurements), $language);
             }
             $dish->is_active = false;
             $dish->save();
-            $this->assertDishReadyToSell($dish->fresh());
-            $dish->is_active = true;
-            $dish->save();
             \App\Models\DishRecipeVersion::where('dish_id', $id)->where('status', 'published')->update(['status' => 'superseded']);
-            $draft->update(['status' => 'published', 'published_by' => $request->user()?->getAuthIdentifier(), 'published_at' => now()]);
+            if ($translationAdded) {
+                // Keep the saved source-language draft immutable; retain the bilingual creation as a new revision.
+                $publishedVersion = (int) \App\Models\DishRecipeVersion::where('dish_id', $id)->max('version') + 1;
+                $draft->update(['status' => 'superseded']);
+                \App\Models\DishRecipeVersion::create(['dish_id' => $id, 'version' => $publishedVersion, 'status' => 'published',
+                    'snapshot' => $snapshot, 'created_by' => $request->user()?->getAuthIdentifier(),
+                    'published_by' => $request->user()?->getAuthIdentifier(), 'published_at' => now()]);
+            } else {
+                $draft->update(['status' => 'published', 'published_by' => $request->user()?->getAuthIdentifier(), 'published_at' => now()]);
+            }
         });
-        return response()->json(['success' => true, 'dish_id' => (int) $id, 'version' => (int) $version, 'is_active' => true]);
+        return response()->json(['success' => true, 'dish_id' => (int) $id, 'version' => $publishedVersion, 'is_active' => false]);
     }
 
     private function assertWinningDishCompleted(int $dishId): void
@@ -2000,6 +2102,42 @@ class DishController extends Controller
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'dish_id' => 'Hãy hoàn thiện món trúng giải trong mục đề xuất trước khi đưa ra bán.',
             ]);
+        }
+    }
+
+    private function recordEditedRecipeRevision(Dish $dish, array $categories): void
+    {
+        if (!\App\Models\DishRecipeVersion::where('dish_id', $dish->dish_id)->where('status', 'published')->exists()) return;
+        $measurements = $dish->recipeMeasurements()->get()->keyBy('ingredient_id');
+        $rows = $dish->ingredientRules()->with('ingredient')->orderBy('sort_order')->get()->map(function ($rule) use ($measurements, $categories) {
+            $amount = $measurements->get($rule->ingredient_id);
+            return ['ingredient_id' => (int) $rule->ingredient_id, 'role' => $rule->role,
+                'name_vi' => $rule->ingredient->ingredient_name_vi, 'name_en' => $rule->ingredient->ingredient_name,
+                'quantity_category' => $categories[$rule->ingredient_id]['category'] ?? 'fixed',
+                'quantities' => ['unit' => $amount?->quantity_unit, 'is_variable' => (bool) $amount?->is_variable,
+                    'low' => $amount?->quantity_low, 'standard' => $amount?->quantity_standard, 'high' => $amount?->quantity_high]];
+        })->all();
+        $profile = $dish->priceProfile()->first();
+        $snapshot = ['dish_id' => $dish->dish_id, 'dish_name' => $dish->dish_name, 'dish_name_en' => $dish->dish_name_en,
+            'type_id' => $dish->type_id, 'price' => $dish->price, 'image_url' => $dish->image_url,
+            'ingredients_text' => $dish->ingredients, 'ingredients_text_en' => $dish->ingredients_en,
+            'instructions' => $dish->recipe_instructions, 'instructions_en' => $dish->recipe_instructions_en, 'ingredients' => $rows,
+            'price_profile' => $profile ? ['price_group' => $profile->price_group,
+                'prices' => ['low' => $profile->price_low, 'standard' => $profile->price_standard, 'high' => $profile->price_high],
+                'minimum_gross_margin_percent' => $profile->minimum_gross_margin_percent,
+                'tax_percent_included' => $profile->tax_percent_included, 'fixed_cost_per_serving' => $profile->fixed_cost_per_serving] : null];
+        $version = (int) \App\Models\DishRecipeVersion::where('dish_id', $dish->dish_id)->max('version') + 1;
+        \App\Models\DishRecipeVersion::where('dish_id', $dish->dish_id)->where('status', 'published')->update(['status' => 'superseded']);
+        \App\Models\DishRecipeVersion::create(['dish_id' => $dish->dish_id, 'version' => $version, 'status' => 'published',
+            'snapshot' => $snapshot, 'created_by' => auth()->id(), 'published_by' => auth()->id(), 'published_at' => now()]);
+    }
+
+    private function assertDishFormallyCreated(Dish $dish): void
+    {
+        if (!\App\Models\DishRecipeVersion::where('dish_id', $dish->dish_id)->where('status', 'published')->exists()) {
+            throw ValidationException::withMessages(['dish' => \App\Support\PreferredLanguage::fromRequest(request()) === 'en'
+                ? 'Create this draft dish before showing, hiding or deleting it.'
+                : 'Món đang là bản nháp chưa duyệt. Hãy tạo món chính thức trước khi ẩn, hiện hoặc xóa.']);
         }
     }
 
@@ -2014,7 +2152,7 @@ class DishController extends Controller
             $ingredient = $rule->ingredient;
             $measurement = $measurements->get($rule->ingredient_id);
             $name = $english ? ($ingredient?->ingredient_name ?: $ingredient?->ingredient_key) : ($ingredient?->ingredient_name_vi ?: $ingredient?->ingredient_name ?: $ingredient?->ingredient_key);
-            if (!$ingredient || $ingredient->approval_status !== 'approved') {
+            if (!$ingredient || $ingredient->is_discontinued || $ingredient->approval_status !== 'approved') {
                 $issues[] = ($english ? 'Ingredient awaiting approval: ' : 'Nguyên liệu chưa được duyệt: ') . $name;
                 continue;
             }
@@ -2038,6 +2176,17 @@ class DishController extends Controller
      * chặn bằng lỗi vi phạm khóa ngoại -> bắt lỗi đó và trả thông báo dễ hiểu,
      * gợi ý dùng toggleStatus() để ẩn món thay vì xóa.
      */
+    private function assertDishHiddenBeforeDeletion(Dish $dish): void
+    {
+        if ($dish->is_active) {
+            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                'success' => false, 'code' => 'dish_must_be_hidden',
+                'message' => \App\Support\PreferredLanguage::fromRequest(request()) === 'en'
+                    ? 'Please hide the dish before deleting it.' : 'Vui lòng cho ẩn món trước khi xóa',
+            ], 409));
+        }
+    }
+
     public function deleteDish($id)
     {
         $dish = Dish::find($id);
@@ -2049,6 +2198,9 @@ class DishController extends Controller
                 'message' => 'Không tìm thấy món ăn này (có thể đã bị xóa trước đó).'
             ], 404);
         }
+
+        $this->assertDishHiddenBeforeDeletion($dish);
+        $this->assertDishFormallyCreated($dish);
 
         // Nếu món đã từng thực sự được đặt hàng (có mặt trong order_items) thì
         // không cho xóa cứng, chỉ gợi ý ẩn. Nếu chưa từng đặt, cho phép xóa hẳn.
@@ -2072,6 +2224,8 @@ class DishController extends Controller
             $ingredientIds = [];
             DB::transaction(function () use ($id, &$ingredientIds): void {
                 $dish = Dish::query()->lockForUpdate()->findOrFail($id);
+                $this->assertDishHiddenBeforeDeletion($dish);
+                $this->assertDishFormallyCreated($dish);
                 $ingredientIds = $dish->ingredientRules()->pluck('ingredient_id')->all();
                 $dish->delete();
 
@@ -2090,6 +2244,8 @@ class DishController extends Controller
                 'success' => true,
                 'message' => 'Đã xóa món ăn thành công!'
             ]);
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            return $e->getResponse();
         } catch (\Illuminate\Database\QueryException $e) {
             // 23503 = mã lỗi vi phạm khóa ngoại của PostgreSQL, 23000 = mã chung của MySQL
             // (món đang bị tham chiếu bởi bảng khác, vd: stocks, order_items...)

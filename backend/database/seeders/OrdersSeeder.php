@@ -4,6 +4,11 @@ namespace Database\Seeders;
 
 use App\Models\Dish;
 use App\Models\Delivery;
+use App\Models\Order;
+use App\Models\Stock;
+use App\Models\BookingTable;
+use App\Models\RefundRequest;
+use App\Exceptions\StockUnavailableException;
 use App\Services\OrderCodeGenerator;
 use App\Services\SellableDishService;
 use App\Services\TieredRecipeService;
@@ -14,9 +19,8 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Seed dữ liệu đơn minh họa cho dashboard/lịch sử; đây không phải mẫu tiến trình nghiệp vụ
- * và tuyệt đối không dùng làm hàng đợi vận hành. Seeder bulk-insert payment/status giả lập,
- * bỏ qua duyệt đơn, refund request và inventory ledger; có thể tạo cả trạng thái tương lai.
+ * Seed lịch sử đơn minh họa cho dashboard và một tập đơn đang chờ duyệt theo workflow.
+ * Đơn lịch sử được tổng hợp trực tiếp; đơn chờ duyệt chưa giữ, chỉ đơn đã được nhận mới giữ nguyên liệu.
  * - Ship: giờ chuẩn bị dự tính dùng 20 + 10 × tổng phần; giờ đến dự tính gồm thêm thời lượng giao.
  * - Booking có món: giờ chuẩn bị dự tính = giờ khách đến - thời lượng chuẩn bị.
  * Số dư/giữ chỗ/tiêu thụ kho thật chỉ được tạo qua nghiệp vụ ledger.
@@ -24,7 +28,7 @@ use Illuminate\Validation\ValidationException;
 class OrdersSeeder extends Seeder
 {
     private const IMMEDIATE_WINDOW = 10;
-    private const OPEN_MINUTE = 450;    // 7:30
+    private const OPEN_MINUTE = 420;    // 7:00
     private const CLOSE_MINUTE = 1320;  // 22:00
 
     public function run(): void
@@ -46,9 +50,8 @@ class OrdersSeeder extends Seeder
         $fmt = fn (?Carbon $c) => $c?->format('Y-m-d H:i:s');
 
         // ===== 1) Người dùng =====
-        // User đã do DatabaseSeeder tạo sẵn (admin + 5 tài khoản demo + 100 user seed);
-        // đơn hàng được chia đều cho mọi tài khoản không phải admin.
-        $users = DB::table('users')->where('role', '<>', 'admin')->orderBy('user_id')->pluck('user_id')->toArray();
+        // User đặt mẫu chỉ gồm khách; tài khoản staff/courier/kitchen giữ riêng cho tác vụ vận hành.
+        $users = DB::table('users')->where('role', 'user')->orderBy('user_id')->pluck('user_id')->toArray();
 
         if (count($users) < 1) {
             $this->command->error('No non-admin users available to seed orders.');
@@ -61,7 +64,9 @@ class OrdersSeeder extends Seeder
             return;
         }
 
-        $seatingTables = \App\Models\RestaurantTable::where('is_active', true)->with('tableType')->get()->keyBy('table_number');
+        // Eloquent Collection::only() selects by model primary key, not keyBy().
+        // Table numbers can differ from stable IDs after tables are replaced.
+        $seatingTables = \App\Models\RestaurantTable::where('is_active', true)->with('tableType')->get()->keyBy('table_number')->toBase();
         $tableNumbers = $seatingTables->keys()->all();
         $seatingAreas = $seatingTables->filter(fn ($table) => $table->floor !== null && $table->zone_code)
             ->groupBy(fn ($table) => $table->floor . ':' . $table->zone_code, preserveKeys: true);
@@ -218,15 +223,19 @@ class OrdersSeeder extends Seeder
                     if ($lead === 0 && rand(1, 100) <= 12) {
                         $candidate = $paidAt->copy()->addMinutes($prepMinutes + 1 + rand(0, 9))->startOfMinute();
                         $cm = $candidate->hour * 60 + $candidate->minute;
-                        if ($candidate->isSameDay($createdAt) && $cm >= 420 && $cm <= 1290) {
+                        if ($candidate->isSameDay($createdAt) && $cm >= self::OPEN_MINUTE + $prepMinutes && $cm <= 1290) {
                             $startAt = $candidate;
                         }
                     }
 
                     if ($startAt === null) {
-                        $minMinute = $lead === 0
-                            ? (int) (ceil(($paidAt->hour * 60 + $paidAt->minute + $prepMinutes + 1) / 15) * 15)
-                            : 420;
+                        $minMinute = self::OPEN_MINUTE + $prepMinutes;
+                        if ($lead === 0) {
+                            $minMinute = max(
+                                $minMinute,
+                                (int) (ceil(($paidAt->hour * 60 + $paidAt->minute + $prepMinutes + 1) / 15) * 15)
+                            );
+                        }
                         $slot = $pickSlot($minMinute);
                         if ($slot === null) {
                             continue;
@@ -248,9 +257,11 @@ class OrdersSeeder extends Seeder
                     if ($areas->isNotEmpty() && rand(1, 100) <= 80) $pool = $areas->random()->keys()->all();
                     $tables = (array) array_rand(array_flip($pool), $want);
                     $selected = $seatingTables->only($tables);
-                    // Capacities are multiples of 5: spare 0–4 seats cannot be
-                    // replaced with a lower-capacity arrangement that still fits.
-                    $guests = max(1, $selected->sum(fn ($table) => $table->tableType->capacity) - rand(0, 4));
+                    // Spare seats must not make even the smallest table removable.
+                    // The layout also includes two-seat tables, not only multiples of five.
+                    $capacities = $selected->map(fn ($table) => (int) $table->tableType->capacity);
+                    $guests = max(1, $capacities->sum() - rand(0, min(4, $capacities->min() - 1)));
+                    if ($guests > 40) continue;
                     $together = app(\App\Services\SeatingPlanner::class)->sameArea($selected);
                     $conflict = false;
                     foreach ($tables as $t) {
@@ -270,17 +281,13 @@ class OrdersSeeder extends Seeder
                     }
 
                     $cookAt = $startAt->copy()->subMinutes($prepMinutes);
-                    $jobAt = $cookAt->copy()->addSeconds(rand(0, 59));
                     $endAt = $startAt->copy()->startOfDay()->addMinutes($endMinute);
 
                     if ($now->gte($startAt)) {
                         $status = 'completed';
                         $updatedAt = $startAt;
-                    } elseif ($now->gte($jobAt)) {
-                        $status = 'preparing';
-                        $updatedAt = $jobAt;
                     } else {
-                        $status = 'scheduled';
+                        $status = 'waiting_approval';
                         $updatedAt = $paidAt;
                     }
 
@@ -349,7 +356,7 @@ class OrdersSeeder extends Seeder
                         $preferredTime = sprintf('%02d:%02d:00', intdiv($arrivalMinute, 60), $arrivalMinute % 60);
                     } else {
                         $cookAt = $paidAt->copy();
-                        $open = $cookAt->copy()->setTime(7, 30, 0);
+                        $open = $cookAt->copy()->setTime(7, 0, 0);
                         if ($cookAt->lt($open)) {
                             $cookAt = $open;
                         }
@@ -362,24 +369,13 @@ class OrdersSeeder extends Seeder
                     }
 
                     $stockDate = $cookAt->toDateString();
-                    $jobAt = $cookAt->copy()->addSeconds(rand(0, 59));
-                    if ($jobAt->lte($paidAt)) {
-                        $jobAt = $paidAt->copy()->startOfMinute()->addMinute()->addSeconds(rand(0, 5));
-                    }
-                    $shipJobAt = $shipAt->copy()->addSeconds(rand(0, 59));
                     $doneAt = $arrival->copy()->addSeconds(rand(0, 59));
 
                     if ($now->gte($doneAt)) {
                         $status = 'completed';
                         $updatedAt = $doneAt;
-                    } elseif ($now->gte($shipJobAt)) {
-                        $status = 'shipping';
-                        $updatedAt = $shipJobAt;
-                    } elseif ($now->gte($jobAt)) {
-                        $status = 'preparing';
-                        $updatedAt = $jobAt;
                     } else {
-                        $status = 'scheduled';
+                        $status = 'waiting_approval';
                         $updatedAt = $paidAt;
                     }
 
@@ -539,7 +535,7 @@ class OrdersSeeder extends Seeder
                         'end_time' => $b['end'],
                             'preparation_estimated_at' => $fmt($b['preparation_estimated_at']),
                         'B_payment_status' => 'paid',
-                        'booking_status' => $b['status'],
+                        'booking_status' => \App\Models\BookingTable::persistedStatuses([$b['status']])[0],
                         'created_at' => $fmt($createdAt),
                         'updated_at' => $fmt($b['updated_at']),
                     ];
@@ -550,8 +546,6 @@ class OrdersSeeder extends Seeder
                 $dl = $d['delivery'];
                 $deliverySeq[$createdKey] = ($deliverySeq[$createdKey] ?? 0) + 1;
                 $deliveryId = $generator->generateDeliveryId($createdKey, $deliverySeq[$createdKey]);
-                $started = in_array($dl['status'], ['shipping', 'completed'], true);
-
                 $deliveryRows[] = [
                     'delivery_id' => $deliveryId,
                     'order_id' => $orderId,
@@ -565,11 +559,11 @@ class OrdersSeeder extends Seeder
                     'D_payment_status' => $d['cancelled'] ? 'refunded' : 'paid',
                     'delivery_status' => $dl['status'],
                     'paid_at' => $fmt($d['paid_at']),
-                    'preparation_estimated_at' => $fmt($dl['cook_at']),
-                    'cooking_at' => $fmt($dl['cook_at']),
-                    'ship_at' => $fmt($dl['ship_at']),
-                    'delivery_started_at' => $started ? $fmt($dl['ship_at']) : null,
-                    'estimated_completion_at' => $fmt($dl['arrival']),
+                    'preparation_estimated_at' => $dl['preferred'] !== null ? $fmt($dl['cook_at']) : null,
+                    'cooking_at' => null,
+                    'ship_at' => $dl['preferred'] !== null ? $fmt($dl['ship_at']) : null,
+                    'delivery_started_at' => null,
+                    'estimated_completion_at' => $dl['preferred'] !== null ? $fmt($dl['arrival']) : null,
                     'delivered_at' => $dl['status'] === 'completed' ? $fmt($dl['done_at']) : null,
                     'created_at' => $fmt($createdAt),
                     'updated_at' => $fmt($dl['updated_at']),
@@ -599,15 +593,84 @@ class OrdersSeeder extends Seeder
             }
         };
 
-        $this->command->info('Inserting ' . count($orderRows) . ' illustrative orders (no inventory movements)...');
+        $this->command->info('Inserting ' . count($orderRows) . ' illustrative orders...');
         $insert('orders', $orderRows);
         $insert('order_items', $itemRows);
         $insert('bills', $billRows);
         $insert('deliveries', $deliveryRows, 300);
         $insert('booking_tables', $bookingRows);
+
+        $openOrders = Order::query()
+            ->with(['items', 'bookings', 'delivery', 'bill'])
+            ->whereHas('bill', fn ($bill) => $bill->whereNotNull('payment_confirmed_at'))
+            ->where(function ($query) {
+                $query->whereHas('bookings', fn ($booking) => $booking->whereIn(
+                    'booking_status', BookingTable::persistedStatuses(['scheduled'])
+                ))->orWhereHas('delivery', fn ($delivery) => $delivery
+                    ->where('delivery_status', 'scheduled')
+                    ->where('D_payment_status', 'paid'));
+            })
+            ->orderBy('created_at')
+            ->get();
+
+        $reserved = 0;
+        $refundPending = 0;
+        foreach ($openOrders as $order) {
+            try {
+                $plan = Stock::planOrder($order);
+                Stock::reserveForOrder($order, $plan['date'], (int) $order->user_id);
+                $reserved++;
+            } catch (StockUnavailableException $exception) {
+                $this->markSeedOrderRefundPending($order, $exception->getMessage());
+                $refundPending++;
+            } catch (ValidationException $exception) {
+                $this->markSeedOrderRefundPending($order, 'The paid order recipe could not be reserved.');
+                $refundPending++;
+            }
+        }
+
         unset($orderRows, $itemRows, $billRows, $deliveryRows, $bookingRows);
 
         $this->command->info('Seeding orders completed. Skipped orders: ' . $skipped);
         $this->command->info('Orders with sale-off discount: ' . $saleOffCount);
+        $this->command->info("Approved orders reserved: {$reserved}; rejected/refund pending for insufficient or invalid inventory: {$refundPending}.");
+    }
+
+    private function markSeedOrderRefundPending(Order $order, string $reason): void
+    {
+        DB::transaction(function () use ($order, $reason): void {
+            $lockedOrder = Order::whereKey($order->order_id)->lockForUpdate()->firstOrFail();
+            $bill = $lockedOrder->bill;
+            if (!$bill || !$bill->payment_confirmed_at) return;
+
+            if ($lockedOrder->order_type === 'booking_table') {
+                BookingTable::where('order_id', $lockedOrder->order_id)->update([
+                    'booking_status' => 'Rejected',
+                    'B_payment_status' => 'refund_pending',
+                ]);
+            } else {
+                Delivery::where('order_id', $lockedOrder->order_id)->update([
+                    'delivery_status' => 'rejected',
+                    'D_payment_status' => 'refund_pending',
+                    'rejection_reason' => mb_substr($reason, 0, 500),
+                ]);
+            }
+
+            RefundRequest::firstOrCreate(
+                ['idempotency_key' => 'payment-failure-refund:' . $lockedOrder->order_id],
+                [
+                    'order_id' => $lockedOrder->order_id,
+                    'user_id' => $lockedOrder->user_id,
+                    'refund_method' => 'vnpay',
+                    'status' => 'pending',
+                    'amount' => round((float) ($bill->sale_off_total_price ?? $bill->total_price), 2),
+                    'customer_cancelled' => false,
+                    'source_payment_method' => 'vnpay',
+                    'request_reason' => 'Đơn demo đã thanh toán nhưng không thể giữ đủ nguyên liệu; cần xử lý hoàn tiền qua VNPay.',
+                    'requested_by' => $lockedOrder->user_id,
+                    'requested_at' => now(),
+                ]
+            );
+        });
     }
 }

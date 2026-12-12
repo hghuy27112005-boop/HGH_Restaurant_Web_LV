@@ -20,12 +20,11 @@ return new class extends Migration
             $table->decimal('destination_lat', 10, 7)->nullable();
             $table->decimal('destination_lng', 10, 7)->nullable();
             $table->enum('D_payment_status', ['unpaid', 'paid', 'refund_pending', 'refunded'])->default('unpaid');
-            $table->enum('delivery_status', ['waiting_payment', 'awaiting_review', 'scheduled', 'preparing', 'ready_for_pickup', 'shipping', 'awaiting_receipt_otp', 'awaiting_customer', 'delivery_exception', 'completed', 'failed', 'cancelled'])->default('waiting_payment');
+            $table->enum('delivery_status', ['waiting_payment', 'waiting_approval', 'scheduled', 'preparing', 'prepared', 'shipping', 'awaiting_customer', 'completed', 'rejected', 'cancelled', 'cancellation_pending'])->default('waiting_payment');
             $table->string('rejection_reason')->nullable();
             $table->unsignedBigInteger('courier_user_id')->nullable();
             $table->foreign('courier_user_id')->references('user_id')->on('users')->nullOnDelete();
             $table->timestamp('courier_assigned_at')->nullable();
-            $table->timestamp('courier_received_at')->nullable();
             $table->timestamp('courier_arrived_at')->nullable();
             $table->timestamp('courier_fee_collected_at')->nullable();
             $table->foreignId('courier_fee_collected_by')->nullable()->constrained('users', 'user_id')->nullOnDelete();
@@ -36,6 +35,7 @@ return new class extends Migration
             $table->timestamp('prep_confirmed_at')->nullable();
             $table->timestamp('ready_at')->nullable();
             $table->timestamp('handoff_at')->nullable();
+            $table->timestamp('courier_dispatch_published_at')->nullable();
             $table->timestamp('cooking_at')->nullable();
             $table->timestamp('ship_at')->nullable();
             $table->timestamp('delivery_started_at')->nullable();

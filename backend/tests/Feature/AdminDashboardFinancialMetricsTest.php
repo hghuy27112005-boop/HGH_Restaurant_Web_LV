@@ -26,8 +26,8 @@ class AdminDashboardFinancialMetricsTest extends TestCase
             ['bill_id' => 'DASH-BILL-2', 'order_id' => 'DASH-VNPAY-TRY', 'user_id' => $user->user_id, 'total_price' => 250, 'payment_method' => 'vnpay', 'vnp_txn_ref' => 'attempt-2', 'payment_confirmed_at' => null, 'created_at' => $now],
         ]);
         DB::table('booking_tables')->insert([
-            ['booking_id' => 'DASH-BOOK-1', 'order_id' => 'DASH-VNPAY-PAID', 'table_number' => 901, 'booking_date' => $now->toDateString(), 'start_time' => '18:00:00', 'end_time' => '19:00:00', 'B_payment_status' => 'paid', 'booking_status' => 'completed', 'created_at' => $now, 'updated_at' => $now],
-            ['booking_id' => 'DASH-BOOK-2', 'order_id' => 'DASH-VNPAY-TRY', 'table_number' => 902, 'booking_date' => $now->toDateString(), 'start_time' => '18:00:00', 'end_time' => '19:00:00', 'B_payment_status' => 'paid', 'booking_status' => 'completed', 'created_at' => $now, 'updated_at' => $now],
+            ['booking_id' => 'DASH-BOOK-1', 'order_id' => 'DASH-VNPAY-PAID', 'table_number' => 901, 'booking_date' => $now->toDateString(), 'start_time' => '18:00:00', 'end_time' => '19:00:00', 'B_payment_status' => 'paid', 'booking_status' => 'Completed', 'created_at' => $now, 'updated_at' => $now],
+            ['booking_id' => 'DASH-BOOK-2', 'order_id' => 'DASH-VNPAY-TRY', 'table_number' => 902, 'booking_date' => $now->toDateString(), 'start_time' => '18:00:00', 'end_time' => '19:00:00', 'B_payment_status' => 'paid', 'booking_status' => 'Completed', 'created_at' => $now, 'updated_at' => $now],
         ]);
 
         $response = app(Admin_DashboardController::class)->financialSummary(Request::create('/'));

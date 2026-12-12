@@ -25,6 +25,10 @@ class ConcurrentSeatingCheckoutTest extends TestCase
         $dish = Dish::create(['dish_name' => 'Race test dish', 'image_url' => '00.jpg', 'type_id' => $dishType, 'is_active' => true, 'price' => 15000]);
         $ingredient = \App\Models\Ingredient::create(['ingredient_key' => 'concurrent-seating-test', 'ingredient_name' => 'Test', 'ingredient_name_vi' => 'Thử', 'quantity_unit' => 'g', 'approval_status' => 'approved']);
         app(\App\Services\TieredRecipeService::class)->persistFixedPriceDish($dish, [$ingredient->ingredient_id], 15000, [$ingredient->ingredient_id => 100]);
+        \App\Models\DishRecipeVersion::create(['dish_id' => $dish->dish_id, 'version' => 1, 'status' => 'published',
+            'snapshot' => ['dish_name' => $dish->dish_name], 'published_at' => now()]);
+        app(\App\Services\InventoryLedgerService::class)->receivePurchase($ingredient->ingredient_id, 1000, 'g', 10000, null,
+            expiryDate: now()->addDays(10)->toDateString(), standardUnit: true);
         $payload = ['order_type' => 'booking_table', 'items' => [['dish_id' => $dish->getKey(), 'quantity' => 1]],
             'booking_table' => ['tables' => [1], 'guest_count' => 1, 'together' => true,
                 'start_date' => now()->addDays(2)->format('Y-m-d'), 'start_time' => '12:00', 'end_time' => '13:00']];
@@ -61,7 +65,7 @@ class ConcurrentSeatingCheckoutTest extends TestCase
             }
             $statuses = array_column($results, 'status');
             sort($statuses);
-            $this->assertSame([201, 422], $statuses);
+            $this->assertSame([201, 422], $statuses, json_encode($results, JSON_UNESCAPED_UNICODE));
             $this->assertDatabaseCount('orders', 1);
             $this->assertDatabaseCount('bills', 1);
             $this->assertDatabaseCount('booking_tables', 1);

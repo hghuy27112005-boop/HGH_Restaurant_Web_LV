@@ -50,6 +50,7 @@ class UserController extends Controller
                 'tele_number' => $user->tele_number,
                 'avatar_url'  => $this->resolveAvatarUrl($user),
                 'role'        => $user->role,
+                'is_courier'  => $user->role === 'staff' && $user->hasOrderTaskPermission('courier'),
                 'cancel_attempts_left' => $user->availableCancelAttempts(),
                 'modify_attempts_left' => (int) $user->modify_attempts_left,
                 'created_at'  => $user->created_at,

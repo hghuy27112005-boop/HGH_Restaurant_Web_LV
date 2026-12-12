@@ -18,38 +18,34 @@ const orderStatusLabel = (type, status) => i18n.t(`orders.status.${type}.${statu
 // Trạng thái nghiệp vụ của đơn ship, độc lập với trạng thái thanh toán.
 const DELIVERY_STATUS_INFO = {
     waiting_payment: { get label() { return orderStatusLabel('delivery', 'waiting_payment'); }, variant: 'warning' },
-    awaiting_review: { get label() { return orderStatusLabel('delivery', 'awaiting_review'); }, variant: 'warning' },
+    waiting_approval: { get label() { return orderStatusLabel('delivery', 'waiting_approval'); }, variant: 'warning' },
     scheduled: { get label() { return orderStatusLabel('delivery', 'scheduled'); }, variant: 'info' },
     preparing: { get label() { return orderStatusLabel('delivery', 'preparing'); }, variant: 'info' },
-    ready_for_pickup: { get label() { return orderStatusLabel('delivery', 'ready_for_pickup'); }, variant: 'warning' },
+    prepared: { get label() { return orderStatusLabel('delivery', 'prepared'); }, variant: 'success' },
     shipping: { get label() { return orderStatusLabel('delivery', 'shipping'); }, variant: 'info' },
-    awaiting_receipt_otp: { get label() { return orderStatusLabel('delivery', 'awaiting_receipt_otp'); }, variant: 'warning' },
     awaiting_customer: { get label() { return orderStatusLabel('delivery', 'awaiting_customer'); }, variant: 'warning' },
-    delivery_exception: { get label() { return orderStatusLabel('delivery', 'delivery_exception'); }, variant: 'danger' },
     completed: { get label() { return orderStatusLabel('delivery', 'completed'); }, variant: 'success' },
-    failed: { get label() { return orderStatusLabel('delivery', 'failed'); }, variant: 'danger' },
+    rejected: { get label() { return orderStatusLabel('delivery', 'rejected'); }, variant: 'danger' },
     cancelled: { get label() { return orderStatusLabel('delivery', 'cancelled'); }, variant: 'danger' },
+    cancellation_pending: { get label() { return orderStatusLabel('delivery', 'cancellation_pending'); }, variant: 'warning' },
 };
 
 const DELIVERY_STATUS_FILTERS = [
     { id: 'all', get label() { return i18n.t('Tất cả', { ns: 'legacy', keySeparator: false }); } },
-    ...['awaiting_review', 'scheduled', 'preparing', 'ready_for_pickup', 'shipping', 'awaiting_receipt_otp', 'awaiting_customer', 'delivery_exception', 'completed', 'failed', 'cancelled']
-        .map((id) => ({ id, get label() { return orderStatusLabel('delivery', id); } })),
+    ...['waiting_approval', 'scheduled', 'preparing', 'prepared', 'shipping', 'awaiting_customer', 'completed', 'rejected', 'cancelled', 'cancellation_pending']
+        .map(id => ({ id, get label() { return orderStatusLabel('delivery', id); } })),
 ];
-
 // Trạng thái đơn đặt bàn (khớp enum booking_status ở backend)
 const BOOKING_STATUS_INFO = {
     waiting_info: { get label() { return orderStatusLabel('booking', 'waiting_info'); }, variant: 'warning' },
     waiting_confirmation: { get label() { return orderStatusLabel('booking', 'waiting_confirmation'); }, variant: 'warning' },
     waiting_payment: { get label() { return orderStatusLabel('booking', 'waiting_payment'); }, variant: 'warning' },
-    awaiting_review: { get label() { return orderStatusLabel('booking', 'awaiting_review'); }, variant: 'warning' },
-    waiting_review: { get label() { return orderStatusLabel('booking', 'awaiting_review'); }, variant: 'warning' },
-    confirmed: { get label() { return orderStatusLabel('booking', 'confirmed'); }, variant: 'info' },
+    waiting_approval: { get label() { return orderStatusLabel('booking', 'waiting_approval'); }, variant: 'warning' },
     scheduled: { get label() { return orderStatusLabel('booking', 'scheduled'); }, variant: 'info' },
     preparing: { get label() { return orderStatusLabel('booking', 'preparing'); }, variant: 'info' },
-    preorder_ready: { get label() { return orderStatusLabel('booking', 'preorder_ready'); }, variant: 'warning' },
-    guest_arrived: { get label() { return orderStatusLabel('booking', 'guest_arrived'); }, variant: 'success' },
-    served: { get label() { return orderStatusLabel('booking', 'served'); }, variant: 'success' },
+    prepared: { get label() { return orderStatusLabel('booking', 'prepared'); }, variant: 'success' },
+    diner_arrived: { get label() { return orderStatusLabel('booking', 'diner_arrived'); }, variant: 'success' },
+    dining: { get label() { return orderStatusLabel('booking', 'dining'); }, variant: 'success' },
     guest_left: { get label() { return orderStatusLabel('booking', 'guest_left'); }, variant: 'info' },
     no_show: { get label() { return orderStatusLabel('booking', 'no_show'); }, variant: 'danger' },
     completed: { get label() { return orderStatusLabel('booking', 'completed'); }, variant: 'success' },
@@ -57,18 +53,17 @@ const BOOKING_STATUS_INFO = {
     transfer_requested: { get label() { return orderStatusLabel('booking', 'transfer_requested'); }, variant: 'warning' },
     rejected: { get label() { return orderStatusLabel('booking', 'rejected'); }, variant: 'danger' },
     cancelled: { get label() { return orderStatusLabel('booking', 'cancelled'); }, variant: 'danger' },
+    cancellation_pending: { get label() { return orderStatusLabel('booking', 'cancellation_pending'); }, variant: 'warning' },
     converted_to_delivery: { get label() { return orderStatusLabel('booking', 'converted_to_delivery'); }, variant: 'info' },
 };
 
 const BOOKING_STATUS_FILTERS = [
     { id: 'all', get label() { return i18n.t('Tất cả', { ns: 'legacy', keySeparator: false }); } },
-    ...['awaiting_review', 'confirmed', 'preparing', 'preorder_ready', 'guest_arrived', 'served', 'completed', 'no_show', 'compensated', 'transfer_requested', 'rejected', 'cancelled']
+    ...['waiting_approval', 'scheduled', 'preparing', 'prepared', 'diner_arrived', 'dining', 'completed', 'no_show', 'compensated', 'transfer_requested', 'rejected', 'cancelled', 'cancellation_pending']
         .map((id) => ({ id, get label() { return orderStatusLabel('booking', id); } })),
 ];
 
-const bookingDisplayStatus = (booking) => booking?.booking_status === 'preparing' && booking?.ready_at
-    ? 'preorder_ready'
-    : (booking?.booking_status || 'waiting_info');
+const bookingDisplayStatus = (booking) => booking?.booking_status === 'guest_left' ? 'diner_arrived' : (booking?.booking_status || 'waiting_info');
 
 const getTodayDateKey = () => {
     const today = new Date();
@@ -95,6 +90,7 @@ const OrdersPage = () => {
     const [dateFilter, setDateFilter] = useState(() => activeLookup ? '' : getTodayDateKey());
     const [presenceBusy, setPresenceBusy] = useState(false);
     const [presenceMessage, setPresenceMessage] = useState('');
+    const [presenceErrorOrderId, setPresenceErrorOrderId] = useState(null);
     const [deliveryReceiptBusy, setDeliveryReceiptBusy] = useState(false);
     const [cancelRequestBill, setCancelRequestBill] = useState(null);
     const [cancelRequestFields, setCancelRequestFields] = useState({ request_reason: '', bank_account_number: '', bank_name: '', account_holder_name: '' });
@@ -240,7 +236,7 @@ const OrdersPage = () => {
             result = result.filter(o => o.order_type === 'delivery' || (o.order_type === 'booking_table' && !!o.delivery));
         }
         if (typeFilter === 'delivery' && statusFilter !== 'all') {
-            result = result.filter(o => (o.delivery?.delivery_status || (o.booking_table ? 'awaiting_review' : null)) === statusFilter);
+            result = result.filter(o => (o.delivery?.delivery_status || (o.booking_table ? 'waiting_approval' : null)) === statusFilter);
         }
         if (typeFilter === 'booking_table' && statusFilter !== 'all') {
             result = result.filter(o => bookingDisplayStatus(o.booking_table) === statusFilter || o.booking_table?.booking_status === statusFilter);
@@ -254,17 +250,44 @@ const OrdersPage = () => {
         return result;
     };
 
-    const reportPresence = async (action) => {
-        if (!detailBill || presenceBusy) return;
-        setPresenceBusy(true); setPresenceMessage('');
+    const reportPresence = async (action, targetBill = detailBill) => {
+        if (!targetBill || presenceBusy) return;
+        setPresenceBusy(true); setPresenceMessage(''); setPresenceErrorOrderId(null);
         try {
-            await bookingService.presence(detailBill.order_id, action);
+            await bookingService.presence(targetBill.order_id, action);
             const updated = await fetchOrders();
-            setDetailBill(updated.find(row => row.order_id === detailBill.order_id) || detailBill);
+            const refreshed = updated.find(row => row.order_id === targetBill.order_id) || targetBill;
+            if (detailBill?.order_id === targetBill.order_id) setDetailBill(refreshed);
         } catch (requestError) {
             setPresenceMessage(requestError.response?.data?.message || i18n.t('orders.presenceFailed'));
+            setPresenceErrorOrderId(targetBill.order_id);
         } finally { setPresenceBusy(false); }
     };
+
+    const canReportBookingArrival = (bill) => {
+        const booking = bill?.booking_table;
+        return bill?.order_type === 'booking_table' && !!booking && bill.is_paid
+            && ['scheduled', 'preparing', 'prepared', 'diner_arrived', 'dining'].includes(booking.booking_status)
+            && getDateKey(booking.booking_date) === getTodayDateKey()
+            && !booking.customer_arrival_reported_at && !booking.guest_arrived_at
+            && !bill.booking_delivery_transfer && !bill.delivery;
+    };
+
+    const canReportBookingLeave = (bill) => {
+        const booking = bill?.booking_table;
+        return bill?.order_type === 'booking_table' && !!booking && bill.is_paid
+            && !!booking.guest_arrived_at && !booking.customer_leave_reported_at
+            && ['scheduled', 'preparing', 'prepared', 'diner_arrived', 'dining'].includes(booking.booking_status)
+            && getDateKey(booking.booking_date) === getTodayDateKey()
+            && !bill.booking_delivery_transfer && !bill.delivery;
+    };
+
+    const hasPendingArrivalReport = (bill) => !!bill.booking_table?.customer_arrival_reported_at
+        && !bill.booking_table?.guest_arrived_at
+        && ['scheduled', 'preparing', 'prepared'].includes(bill.booking_table?.booking_status);
+
+    const hasPendingLeaveReport = (bill) => bill.booking_table?.booking_status === 'dining'
+        && !!bill.booking_table?.customer_leave_reported_at;
 
     const requestCancel = async () => {
         if (!cancelRequestBill || cancelBusy) return;
@@ -466,9 +489,12 @@ const OrdersPage = () => {
                                                 </div>
                                                 <div>
                                                     <p className="text-sm text-gray-600 mb-1">{i18n.t("Trạng thái", { ns: 'legacy', keySeparator: false })}</p>
-                                                    <Badge variant={BOOKING_STATUS_INFO[bookingDisplayStatus(booking)]?.variant ?? 'warning'}>
-                                                        {BOOKING_STATUS_INFO[bookingDisplayStatus(booking)]?.label ?? orderStatusLabel('booking', booking?.booking_status)}
-                                                    </Badge>
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <Badge variant={BOOKING_STATUS_INFO[bookingDisplayStatus(booking)]?.variant ?? 'warning'}>
+                                                            {BOOKING_STATUS_INFO[bookingDisplayStatus(booking)]?.label ?? orderStatusLabel('booking', booking?.booking_status)}
+                                                        </Badge>
+                                                        {booking?.B_payment_status && booking.B_payment_status !== 'paid' && <Badge variant="warning">{i18n.t(`orders.paymentStatus.${booking.B_payment_status}`, { defaultValue: booking.B_payment_status })}</Badge>}
+                                                    </div>
                                                 </div>
                                             </div>
                                         ) : (
@@ -501,7 +527,12 @@ const OrdersPage = () => {
                                             >{i18n.t("Xem chi tiết hóa đơn", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                             {!isBooking && delivery?.delivery_status === 'awaiting_customer' && <button type="button" disabled={deliveryReceiptBusy} onClick={() => confirmDeliveryReceived(delivery.delivery_id, bill.order_id)} className="min-h-11 rounded bg-green-700 px-4 py-2 text-sm font-semibold text-white hover:bg-green-800 disabled:opacity-50">{i18n.t('orders.confirmDeliveryReceived')}</button>}
                                             <SaveInvoiceMenu billId={bill.bill_id} disabled={!bill.is_paid} onPdf={() => exportInvoicePdf(bill)} onError={setErrorMessage} />
-                                            {isBooking && bill.is_paid && ['awaiting_review', 'confirmed'].includes(booking?.booking_status) && !booking?.preparation_started_at && !bill.refund_request && (
+                                            {isBooking && canReportBookingArrival(bill) && <button type="button" disabled={presenceBusy} onClick={() => reportPresence('arrived', bill)} className="ml-auto min-h-11 rounded border border-green-700 bg-white px-4 py-2 text-sm font-semibold text-green-700 hover:bg-green-50 disabled:cursor-wait disabled:opacity-60 dark:bg-gray-900 dark:hover:bg-green-950">{i18n.t('orders.arrived')}</button>}
+                                            {isBooking && canReportBookingLeave(bill) && <button type="button" disabled={presenceBusy} onClick={() => reportPresence('wants_to_leave', bill)} className="ml-auto min-h-11 rounded border border-gray-700 bg-white px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-wait disabled:opacity-60 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800">{i18n.t('orders.wantsToLeave')}</button>}
+                                            {isBooking && hasPendingArrivalReport(bill) && <p role="status" className="ml-auto self-center text-sm text-green-700 dark:text-green-300">{i18n.t('orders.arrivalReported')}</p>}
+                                            {isBooking && hasPendingLeaveReport(bill) && <p role="status" className="ml-auto self-center text-sm text-gray-700 dark:text-gray-300">{i18n.t('orders.leaveReported')}</p>}
+                                            {isBooking && presenceErrorOrderId === bill.order_id && <p role="alert" className="w-full text-right text-sm text-red-700 dark:text-red-300">{presenceMessage}</p>}
+                                            {isBooking && bill.is_paid && ['waiting_approval', 'scheduled'].includes(booking?.booking_status) && !booking?.preparation_started_at && !bill.stock_deducted_at && !bill.refund_request && (
                                                 <div className="ml-auto flex flex-wrap justify-end gap-2">
                                                     <button type="button" onClick={() => { setCancelRequestBill(bill); setCancelRequestFields({ request_reason: '', bank_account_number: '', bank_name: '', account_holder_name: '' }); }} className="min-h-11 rounded border border-red-700 px-4 text-sm font-semibold text-red-700">{i18n.t('orders.cancelBooking')}</button>
                                                 </div>
@@ -533,32 +564,12 @@ const OrdersPage = () => {
                             <div><span className="text-gray-600">{i18n.t("Giờ:", { ns: 'legacy', keySeparator: false })}</span> <span className="font-semibold">{formatTime(detailBill.booking_table.start_time)} - {formatTime(detailBill.booking_table.end_time)}</span></div>
                         </div>
                     )}
-                    {detailBill.order_type === 'booking_table' && detailBill.booking_table && detailBill.is_paid && ['confirmed', 'preparing', 'guest_arrived', 'served'].includes(detailBill.booking_table.booking_status) && new Date(`${detailBill.booking_table.booking_date}T00:00:00`).toDateString() === new Date().toDateString() && !detailBill.booking_delivery_transfer && !detailBill.delivery && (
-                        <div className="mb-4 flex flex-wrap gap-2 rounded border p-3 dark:border-gray-700">
-                            {detailBill.booking_table.customer_arrival_reported_at
-                                ? <p className="self-center text-sm text-green-700 dark:text-green-300">{i18n.t('orders.arrivalReported')}</p>
-                                : <button type="button" disabled={presenceBusy} onClick={() => reportPresence('arrived')} className="min-h-11 rounded bg-green-700 px-4 font-semibold text-white disabled:opacity-50">{i18n.t('orders.arrived')}</button>}
-                            {detailBill.booking_table.guest_arrived_at && !detailBill.booking_table.customer_leave_reported_at && <button type="button" disabled={presenceBusy} onClick={() => reportPresence('wants_to_leave')} className="min-h-11 rounded bg-gray-700 px-4 font-semibold text-white disabled:opacity-50">{i18n.t('orders.wantsToLeave')}</button>}
-                            {presenceMessage && <p role="alert" className="w-full text-sm text-red-700">{presenceMessage}</p>}
-                        </div>
-                    )}
-
                     {detailBill.delivery && (detailBill.order_type === 'delivery' || detailBill.booking_delivery_transfer) && (
                         <div className="bg-gray-50 rounded p-3 mb-4 text-sm space-y-1">
                             <div className="font-bold text-gray-800 mb-2 border-b pb-1">{i18n.t("Đặt ship", { ns: 'legacy', keySeparator: false })}</div>
                             <div><span className="text-gray-600">{i18n.t("Địa chỉ giao:", { ns: 'legacy', keySeparator: false })}</span> <span className="font-semibold">{detailBill.delivery.address || '—'}</span></div>
                             <div>{i18n.t('Trạng thái giao hàng', { ns: 'legacy', keySeparator: false })}: {orderStatusLabel('delivery', detailBill.delivery.delivery_status)}</div>
                             {detailBill.delivery.delivery_status === 'awaiting_customer' && <button type="button" disabled={deliveryReceiptBusy} onClick={() => confirmDeliveryReceived(detailBill.delivery.delivery_id, detailBill.order_id)} className="mt-2 min-h-11 rounded bg-green-700 px-4 py-2 font-semibold text-white hover:bg-green-800 disabled:opacity-50">{i18n.t('orders.confirmDeliveryReceived')}</button>}
-                            {detailBill.delivery.delivery_status === 'shipping' && <button type="button" onClick={async () => {
-                                try {
-                                    await deliveryAPI.reportNotReceived(detailBill.delivery.delivery_id);
-                                    const rows = await fetchOrders();
-                                    const refreshed = rows.find(row => String(row.bill_id) === String(detailBill.bill_id));
-                                    if (refreshed) setDetailBill(refreshed);
-                                } catch (err) {
-                                    setErrorMessage(err.response?.data?.message || i18n.t('Không thể gửi báo cáo lúc này.', { ns: 'legacy', keySeparator: false }));
-                                }
-                            }} className="mt-2 min-h-11 rounded border border-red-600 px-3 py-2 font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950">{i18n.t('Chưa nhận được đơn', { ns: 'legacy', keySeparator: false })}</button>}
                         </div>
                     )}
 
@@ -575,7 +586,7 @@ const OrdersPage = () => {
                         </div>
                     )}
 
-                    {detailBill.order_type === 'booking_table' && detailBill.is_paid && ['awaiting_review', 'confirmed'].includes(detailBill.booking_table?.booking_status) && !detailBill.booking_table?.preparation_started_at && !detailBill.refund_request && (
+                    {detailBill.order_type === 'booking_table' && detailBill.is_paid && ['waiting_approval', 'scheduled'].includes(detailBill.booking_table?.booking_status) && !detailBill.booking_table?.preparation_started_at && !detailBill.stock_deducted_at && !detailBill.refund_request && (
                         <section className="mb-4 flex justify-end">
                             <button type="button" onClick={() => { setCancelRequestBill(detailBill); setCancelRequestFields({ request_reason: '', bank_account_number: '', bank_name: '', account_holder_name: '' }); }} className="min-h-11 rounded border border-red-700 px-4 font-semibold text-red-700">{i18n.t('orders.cancelBooking')}</button>
                         </section>

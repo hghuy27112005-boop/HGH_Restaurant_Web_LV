@@ -2,3 +2,5 @@ node_modules
 frontend/i18n-report.txt
 *.dump
 .github
+/output/
+/tmp/

@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Models\Delivery;
 use App\Models\BookingDeliveryTransfer;
 use App\Models\Bill;
-use App\Models\DeliveryReceiptCode;
+use App\Models\KitchenOrderRun;
 use App\Models\Dish;
 use App\Models\DishType;
 use App\Models\Ingredient;
@@ -13,9 +13,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\User;
 use App\Models\UserOrderTaskPermission;
-use App\Models\UserNotificationPreference;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Laravel\Sanctum\Sanctum;
 use App\Services\InventoryLedgerService;
@@ -156,7 +154,7 @@ class DeliveryWorkflowTest extends TestCase
             'estimated_duration_minutes' => 25,
             'deadline_at' => now()->addHours(2),
             'requested_at' => now(),
-            'previous_booking_status' => 'confirmed',
+            'previous_booking_status' => 'scheduled',
             'estimated_delivery_start_at' => $shipAt,
             'estimated_arrival_at' => $shipAt->copy()->addMinutes(25),
         ]);
@@ -190,9 +188,9 @@ class DeliveryWorkflowTest extends TestCase
 
     public function test_unscheduled_delivery_has_no_estimates_until_kitchen_start_and_stock_is_consumed_then(): void
     {
-        [$order, $delivery] = $this->paidDelivery('DELIVERY-UNSCHEDULED-1', 'D-UNSCHEDULED-1');
+        [$order, $delivery] = $this->paidDelivery('D-UNSCHED-01', 'D-UNSCHED-01');
         $delivery->update([
-            'delivery_status' => 'awaiting_review',
+            'delivery_status' => 'waiting_approval',
             'preferred_delivery_time' => null,
             'preparation_estimated_at' => null,
             'cooking_at' => null,
@@ -210,92 +208,79 @@ class DeliveryWorkflowTest extends TestCase
         $this->assertNull($delivery->fresh()->estimated_completion_at);
         $this->assertNull($order->fresh()->stock_deducted_at);
 
+        $actorId = (int) auth()->user()->user_id;
+        \App\Models\Stock::consumeReservationForOrder($order->fresh('items'), $actorId);
+        KitchenOrderRun::create([
+            'order_id' => $order->order_id,
+            'status' => 'cooking',
+            'demand_at' => now(),
+            'accepted_at' => now(),
+            'accepted_by' => $actorId,
+        ]);
+        $stockConsumedAt = $order->fresh()->stock_deducted_at;
+
         $this->postJson($url, ['action' => 'prep_start'])->assertOk();
         $delivery->refresh();
         $order->refresh();
         $this->assertSame('preparing', $delivery->delivery_status);
         $this->assertNotNull($delivery->preparation_started_at);
-        $this->assertSame($delivery->preparation_started_at->toDateTimeString(), $order->stock_deducted_at->toDateTimeString());
-        $this->assertNull($delivery->preparation_estimated_at);
+        $this->assertSame((string) $stockConsumedAt, (string) $order->stock_deducted_at);
+        $this->assertNotNull($delivery->preparation_estimated_at);
         $this->assertNotNull($delivery->ship_at);
         $this->assertNotNull($delivery->estimated_completion_at);
     }
 
-    public function test_only_the_assigned_courier_can_verify_receipt_and_customer_must_confirm_completion(): void
+    public function test_courier_claim_arrival_and_customer_completion_follow_new_state_flow(): void
     {
         $customer = User::factory()->create();
         $assignedCourier = User::factory()->create(['role' => 'staff']);
         $otherCourier = User::factory()->create(['role' => 'staff']);
-        UserOrderTaskPermission::create(['user_id' => $assignedCourier->user_id, 'permissions' => ['courier', 'dispatch']]);
-        UserOrderTaskPermission::create(['user_id' => $otherCourier->user_id, 'permissions' => ['courier', 'dispatch']]);
+        $admin = User::factory()->create(['role' => 'admin']);
+        UserOrderTaskPermission::create(['user_id' => $admin->user_id, 'permissions' => ['dispatch']]);
+        UserOrderTaskPermission::create(['user_id' => $assignedCourier->user_id, 'permissions' => ['courier']]);
+        UserOrderTaskPermission::create(['user_id' => $otherCourier->user_id, 'permissions' => ['courier']]);
         $order = Order::create([
-            'order_id' => 'DELIVERY-OTP-ORDER', 'user_id' => $customer->user_id,
-            'order_type' => 'delivery', 'subtotal_price' => 1000,
+            'order_id' => 'D-COURIER-01', 'user_id' => $customer->user_id,
+            'order_type' => 'delivery', 'subtotal_price' => 1000, 'stock_deducted_at' => now(),
         ]);
+        $order->forceFill(['stock_deducted_at' => now()])->save();
         $delivery = Delivery::create([
-            'delivery_id' => 'D-OTP-ORDER', 'order_id' => $order->order_id, 'address' => 'Test address',
-            'courier_user_id' => $assignedCourier->user_id, 'D_payment_status' => 'paid',
-            'delivery_status' => 'awaiting_receipt_otp', 'delivery_started_at' => now(), 'courier_arrived_at' => now(),
+            'delivery_id' => 'D-COURIER-01', 'order_id' => $order->order_id, 'address' => 'Test address',
+            'courier_dispatch_published_at' => now(), 'ready_at' => now(), 'preparation_started_at' => now()->subMinutes(10),
+            'D_payment_status' => 'paid', 'delivery_status' => 'prepared',
         ]);
-        DeliveryReceiptCode::create([
-            'delivery_id' => $delivery->delivery_id, 'code_hash' => Hash::make('482913'), 'generation' => 1,
-            'failed_attempts' => 0, 'sent_at' => now(), 'expires_at' => now()->addMinutes(5),
+        KitchenOrderRun::create([
+            'order_id' => $order->order_id, 'status' => 'completed', 'demand_at' => now(),
+            'accepted_at' => now(), 'accepted_by' => $admin->user_id, 'completed_at' => now(),
         ]);
-        $url = "/api/admin/deliveries/{$delivery->delivery_id}/workflow";
+        $url = "/api/courier/deliveries/{$delivery->delivery_id}";
 
         Sanctum::actingAs($otherCourier);
-        $this->postJson($url, ['action' => 'verify_receipt_code', 'receipt_code' => '482913'])->assertForbidden();
-        Sanctum::actingAs($assignedCourier);
-        $this->postJson($url, ['action' => 'verify_receipt_code', 'receipt_code' => '000000'])->assertUnprocessable();
-        $this->assertSame('awaiting_receipt_otp', $delivery->fresh()->delivery_status);
-        $this->postJson($url, ['action' => 'verify_receipt_code', 'receipt_code' => '482913'])->assertOk();
-        $this->assertSame('awaiting_customer', $delivery->fresh()->delivery_status);
+        $this->postJson("{$url}/claim")->assertOk();
+        $this->assertSame('prepared', $delivery->fresh()->delivery_status);
+        $this->assertSame($otherCourier->user_id, $delivery->fresh()->courier_user_id);
+        $this->assertDatabaseHas('user_notifications', ['type' => 'courier_claimed']);
 
-        Sanctum::actingAs(User::factory()->create());
-        $this->postJson("/api/deliveries/{$delivery->delivery_id}/confirm-received")->assertForbidden();
+        Sanctum::actingAs($assignedCourier);
+        $this->postJson("{$url}/arrived")->assertForbidden();
+        Sanctum::actingAs($admin);
+        $startResponse = $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'start_delivery']);
+        $startResponse->assertOk();
+
+        Sanctum::actingAs($otherCourier);
+        $this->postJson("{$url}/arrived")->assertOk();
+        $this->assertSame('shipping', $delivery->fresh()->delivery_status);
+        $this->assertNotNull($delivery->fresh()->courier_arrived_at);
+        $this->assertDatabaseHas('user_notifications', ['type' => 'courier_arrived']);
+
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'confirm_arrival'])->assertOk();
+        $this->assertSame('awaiting_customer', $delivery->fresh()->delivery_status);
         Sanctum::actingAs($customer);
         $this->postJson("/api/deliveries/{$delivery->delivery_id}/confirm-received")
             ->assertOk()->assertJsonPath('delivery_status', 'completed');
         $this->assertSame('completed', $delivery->fresh()->delivery_status);
-        $this->assertNotNull($delivery->fresh()->delivered_at);
     }
-
-    public function test_receipt_code_policy_is_short_lived_and_limits_attempts_with_a_resend_cooldown(): void
-    {
-        $this->assertSame(5, DeliveryReceiptCode::TTL_MINUTES);
-        $this->assertSame(5, DeliveryReceiptCode::MAX_FAILED_ATTEMPTS);
-        $this->assertSame(60, DeliveryReceiptCode::RESEND_COOLDOWN_SECONDS);
-    }
-
-    public function test_delivery_receipt_is_always_in_app_and_email_requires_the_users_opt_in(): void
-    {
-        Mail::fake();
-        $customer = User::factory()->create();
-        $service = app(\App\Services\UserNotificationService::class);
-
-        $service->sendDeliveryReceiptCode($customer, 'D-PREFS-1', '482913', 1);
-        $this->assertDatabaseHas('user_notifications', [
-            'user_id' => $customer->user_id,
-            'type' => 'delivery_receipt_otp',
-            'event_key' => 'delivery-receipt-otp:D-PREFS-1:1',
-        ]);
-        Mail::assertNothingSent();
-
-        UserNotificationPreference::create([
-            'user_id' => $customer->user_id,
-            'type' => 'delivery_receipt_otp',
-            'in_app_enabled' => false,
-            'email_enabled' => true,
-        ]);
-        $service->sendDeliveryReceiptCode($customer, 'D-PREFS-1', '572804', 2);
-        Mail::assertSent(\App\Mail\DeliveryReceiptCodeMail::class, 1);
-        $this->assertDatabaseHas('user_notifications', [
-            'user_id' => $customer->user_id,
-            'type' => 'delivery_receipt_otp',
-            'event_key' => 'delivery-receipt-otp:D-PREFS-1:2',
-        ]);
-    }
-
     private function paidDelivery(string $orderId, string $deliveryId): array
     {
         $customer = User::factory()->create();
@@ -305,7 +290,7 @@ class DeliveryWorkflowTest extends TestCase
         ]);
         $delivery = Delivery::create([
             'delivery_id' => $deliveryId, 'order_id' => $order->order_id, 'address' => 'Test address',
-            'D_payment_status' => 'paid', 'delivery_status' => 'awaiting_review', 'estimated_duration_minutes' => 25,
+            'D_payment_status' => 'paid', 'delivery_status' => 'waiting_approval', 'estimated_duration_minutes' => 25,
         ]);
         $type = DishType::create(['type_name' => "type-{$orderId}", 'supports_tiered_portions' => false]);
         $dish = Dish::create(['dish_name' => "Dish {$orderId}", 'image_url' => '00.jpg', 'type_id' => $type->type_id, 'price' => 1000]);

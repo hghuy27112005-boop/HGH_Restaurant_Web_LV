@@ -23,16 +23,16 @@ class TieredDishPricingSeeder extends Seeder
     /** Cost per selected unit; weighed prices are stored per g. */
     private const INGREDIENT_PRICES = [
         'pork_mince' => ['aliases' => ['thịt heo băm', 'thịt heo xay', 'minced pork'], 'category' => 'protein', 'unit' => 'g', 'cost' => 142, 'step' => 10],
-        'shrimp_mince' => ['aliases' => ['tôm băm', 'thịt tôm', 'minced shrimp'], 'category' => 'protein', 'unit' => 'g', 'cost' => 455, 'step' => 5],
-        'shrimp' => ['aliases' => ['tôm', 'tôm tươi', 'shrimp'], 'category' => 'protein', 'unit' => 'g', 'cost' => 170, 'step' => 5],
-        'pork_belly' => ['aliases' => ['thịt ba chỉ', 'thịt heo ba chỉ', 'thịt ba chỉ/đùi', 'pork belly'], 'category' => 'protein', 'unit' => 'g', 'cost' => 209, 'step' => 5],
+        'shrimp_mince' => ['aliases' => ['tôm băm', 'thịt tôm', 'minced shrimp'], 'category' => 'protein', 'unit' => 'g', 'cost' => 320, 'step' => 5],
+        'shrimp' => ['aliases' => ['tôm', 'tôm tươi', 'shrimp'], 'category' => 'protein', 'unit' => 'g', 'cost' => 130, 'step' => 5],
+        'pork_belly' => ['aliases' => ['thịt ba chỉ', 'thịt heo ba chỉ', 'thịt ba chỉ/đùi', 'pork belly'], 'category' => 'protein', 'unit' => 'g', 'cost' => 165, 'step' => 5],
         'pork' => ['aliases' => ['thịt heo', 'pork'], 'category' => 'protein', 'unit' => 'g', 'cost' => 142, 'step' => 10],
         'pork_tenderloin' => ['aliases' => ['thịt heo thăn', 'thăn heo', 'pork tenderloin'], 'category' => 'protein', 'unit' => 'g', 'cost' => 150, 'step' => 10],
         'chicken' => ['aliases' => ['thịt gà', 'gà xé', 'thịt gà xé', 'chicken', 'shredded chicken'], 'category' => 'protein', 'unit' => 'g', 'cost' => 104, 'step' => 10],
-        'beef_brisket' => ['aliases' => ['nạm bò', 'thịt nạm bò', 'beef brisket', 'beef flank'], 'category' => 'protein', 'unit' => 'g', 'cost' => 235, 'step' => 10],
-        'beef' => ['aliases' => ['thịt bò', 'beef'], 'category' => 'protein', 'unit' => 'g', 'cost' => 280, 'step' => 10],
-        'beef_shank' => ['aliases' => ['bắp bò', 'beef shank'], 'category' => 'protein', 'unit' => 'g', 'cost' => 365, 'step' => 10],
-        'beef_tendon' => ['aliases' => ['gân bò', 'beef tendon'], 'category' => 'protein', 'unit' => 'g', 'cost' => 380, 'step' => 10],
+        'beef_brisket' => ['aliases' => ['nạm bò', 'thịt nạm bò', 'beef brisket', 'beef flank'], 'category' => 'protein', 'unit' => 'g', 'cost' => 190, 'step' => 10],
+        'beef' => ['aliases' => ['thịt bò', 'beef'], 'category' => 'protein', 'unit' => 'g', 'cost' => 220, 'step' => 10],
+        'beef_shank' => ['aliases' => ['bắp bò', 'beef shank'], 'category' => 'protein', 'unit' => 'g', 'cost' => 270, 'step' => 10],
+        'beef_tendon' => ['aliases' => ['gân bò', 'beef tendon'], 'category' => 'protein', 'unit' => 'g', 'cost' => 280, 'step' => 10],
         'salted_fish' => ['aliases' => ['cá mặn', 'cá khô mặn', 'salted fish'], 'category' => 'protein', 'unit' => 'g', 'cost' => 260, 'step' => 5],
         'green_papaya' => ['aliases' => ['đu đủ xanh', 'green papaya'], 'category' => 'other', 'unit' => 'g', 'cost' => 15, 'step' => 50],
         'fried_spring_roll' => ['aliases' => ['chả giò', 'fried spring roll', 'fried spring rolls', 'spring roll'], 'category' => 'protein', 'unit' => 'g', 'cost' => 90, 'step' => 10],
@@ -49,9 +49,9 @@ class TieredDishPricingSeeder extends Seeder
         'water_spinach' => ['aliases' => ['rau muống', 'water spinach'], 'category' => 'other', 'unit' => 'g', 'cost' => 50, 'step' => 50],
         'broccoli' => ['aliases' => ['súp lơ xanh', 'bông cải xanh', 'broccoli'], 'category' => 'other', 'unit' => 'g', 'cost' => 59.9, 'step' => 50],
         'button_mushroom' => ['aliases' => ['nấm mỡ', 'button mushroom'], 'category' => 'mushroom', 'unit' => 'g', 'cost' => 225, 'step' => 5],
-        'shiitake' => ['aliases' => ['nấm hương', 'nấm đông cô', 'shiitake mushroom'], 'category' => 'mushroom', 'unit' => 'g', 'cost' => 568, 'step' => 1],
-        'squid' => ['aliases' => ['mực', 'mực ống', 'squid'], 'category' => 'protein', 'unit' => 'g', 'cost' => 399, 'step' => 10],
-        'crab_meat' => ['aliases' => ['thịt cua', 'cua xay', 'crab meat'], 'category' => 'protein', 'unit' => 'g', 'cost' => 89, 'step' => 10],
+        'shiitake' => ['aliases' => ['nấm hương', 'nấm đông cô', 'shiitake mushroom'], 'category' => 'mushroom', 'unit' => 'g', 'cost' => 300, 'step' => 1],
+        'squid' => ['aliases' => ['mực', 'mực ống', 'squid'], 'category' => 'protein', 'unit' => 'g', 'cost' => 280, 'step' => 10],
+        'crab_meat' => ['aliases' => ['thịt cua', 'cua xay', 'crab meat'], 'category' => 'protein', 'unit' => 'g', 'cost' => 70, 'step' => 10],
     ];
 
     /**
@@ -101,8 +101,8 @@ class TieredDishPricingSeeder extends Seeder
         ],
         17 => [['match' => ['thịt heo băm', 'minced pork'], 'price' => 'pork_mince', 'category' => 'protein', 'q' => [40, 60, 80]]],
         18 => [
-            ['match' => ['thịt heo băm', 'minced pork'], 'price' => 'pork_mince', 'category' => 'protein', 'q' => [40, 60, 80]],
-            ['match' => ['miến', 'glass noodles'], 'price' => 'glass_noodles', 'category' => 'starch', 'q' => [10, 20, 30]],
+            ['match' => ['thịt heo băm', 'minced pork'], 'price' => 'pork_mince', 'category' => 'protein', 'q' => [40, 50, 70]],
+            ['match' => ['miến', 'glass noodles'], 'price' => 'glass_noodles', 'category' => 'starch', 'q' => [10, 15, 20]],
         ],
         19 => [['match' => ['cá lóc', 'snakehead fish'], 'price' => 'fish', 'category' => 'protein', 'q' => [100, 130, 160]]],
         20 => [
@@ -119,7 +119,7 @@ class TieredDishPricingSeeder extends Seeder
         23 => [['match' => ['tôm', 'shrimp'], 'price' => 'shrimp', 'category' => 'protein', 'q' => [100, 140, 180]]],
         24 => [
             ['match' => ['bún tươi', 'rice vermicelli'], 'price' => 'fresh_vermicelli', 'category' => 'starch', 'q' => [100, 130, 160]],
-            ['match' => ['thịt heo', 'pork'], 'price' => 'pork', 'category' => 'protein', 'q' => [90, 120, 150]],
+            ['match' => ['thịt heo', 'pork'], 'price' => 'pork', 'category' => 'protein', 'q' => [70, 100, 130]],
             ['match' => ['chả giò', 'fried spring roll', 'spring roll'], 'price' => 'fried_spring_roll', 'category' => 'protein', 'q' => [20, 30, 40]],
         ],
         25 => [
@@ -166,6 +166,20 @@ class TieredDishPricingSeeder extends Seeder
         13 => 'medium', 14 => 'large', 15 => 'small', 16 => 'medium', 17 => 'small', 18 => 'small',
         19 => 'medium', 20 => 'small', 21 => 'small', 22 => 'medium', 23 => 'large', 24 => 'medium',
         25 => 'small', 26 => 'medium', 27 => 'small', 28 => 'large', 29 => 'large', 30 => 'small',
+    ];
+
+    /**
+     * Internal seed policy only; keep this rule out of customer-facing copy.
+     * Gross-profit floors by low/standard/high price tier are:
+     * small (12k/15k/20k): 2k/3k/4k; medium (25k/30k/40k): 5k/6k/8k;
+     * large (35k/40k/50k): 6k/7k/9k. Use a single profile floor per group:
+     * 20% for small and medium, 18% for large, so each tier meets or exceeds
+     * its requested minimum while staying around one-sixth to one-fifth.
+     */
+    private const MIN_GROSS_MARGIN_BY_PRICE_GROUP = [
+        'small' => 20,
+        'medium' => 20,
+        'large' => 18,
     ];
 
     private const FIXED_COST_BY_DISH = [
@@ -311,7 +325,7 @@ class TieredDishPricingSeeder extends Seeder
                     'price_low' => $prices['low'],
                     'price_standard' => $prices['standard'],
                     'price_high' => $prices['high'],
-                    'minimum_gross_margin_percent' => 10,
+                    'minimum_gross_margin_percent' => self::MIN_GROSS_MARGIN_BY_PRICE_GROUP[$priceGroup],
                     'tax_percent_included' => 0,
                     'fixed_cost_per_serving' => $fixedCost,
                 ]);

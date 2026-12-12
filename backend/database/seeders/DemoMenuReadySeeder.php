@@ -105,7 +105,7 @@ class DemoMenuReadySeeder extends Seeder
                         $reference,
                         'DEMO-INITIAL-' . $ingredient->ingredient_id,
                         $now->copy()->addMonths(6)->toDateString(),
-                        'Demo seed opening receipt / Phiếu nhập demo ban đầu; không phải mua hàng thật'
+                        'Seed receipt / Phiếu nhập seed'
                     );
                 }
             }
@@ -218,6 +218,11 @@ class DemoMenuReadySeeder extends Seeder
             return $optional ? 10 : 15;
         }
         if ($optional) return match ($category) { 'protein' => 20, 'starch' => 20, 'mushroom' => 15, default => 10 };
+        // Required fixed ingredients are usually accents, seasonings, or sides.
+        // Giving every one a full protein/starch portion inflated seeded dish costs.
+        if ($role === 'required_fixed') {
+            return match ($category) { 'protein' => 15, 'starch' => 30, 'mushroom' => 8, default => 15 };
+        }
         return match ($category) { 'protein' => 80, 'starch' => 100, 'mushroom' => 30, default => 35 };
     }
 
@@ -227,15 +232,19 @@ class DemoMenuReadySeeder extends Seeder
             && !($ingredient->ingredient_key === 'instant noodles')) return (float) $ingredient->cost_per_unit;
         if (str_contains(mb_strtolower((string) $ingredient->ingredient_name), 'instant noodle')) return 51.25;
         return match ($this->quantityCategory($ingredient)) {
-            'protein' => 150.0,
-            'starch' => 40.0,
-            'mushroom' => 120.0,
-            default => $unit === 'ml' ? 35.0 : 60.0,
+            'protein' => 120.0,
+            'starch' => 30.0,
+            'mushroom' => 90.0,
+            default => $unit === 'ml' ? 25.0 : 45.0,
         };
     }
 
     private function demoPurchaseCost(Ingredient $ingredient): float
     {
+        if (is_numeric($ingredient->cost_per_unit) && (float) $ingredient->cost_per_unit > 0) {
+            // Seed 10 kg/l at the same per-g/ml estimate used by recipe costing.
+            return (float) $ingredient->cost_per_unit * 1000 * 10;
+        }
         return match ($this->quantityCategory($ingredient)) {
             'protein' => 1400000.0,
             'starch' => 450000.0,

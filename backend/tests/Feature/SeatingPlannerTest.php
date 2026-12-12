@@ -185,6 +185,19 @@ class SeatingPlannerTest extends TestCase
         $this->postJson('/api/booking-tables/seating/suggestions', $this->payload() + ['order_id' => $order->getKey()])->assertNotFound();
     }
 
+    public function test_terminal_booking_states_are_not_counted_as_occupied_by_suggestions(): void
+    {
+        $user = $this->layout();
+        $order = $this->occupy($user, 8);
+        $booking = $order->bookings()->firstOrFail();
+        foreach (['completed', 'no_show', 'compensated', 'guest_left', 'rejected', 'cancelled', 'converted_to_delivery'] as $status) {
+            $booking->booking_status = $status;
+            $booking->save();
+            $this->postJson('/api/booking-tables/seating/suggestions', $this->payload())
+                ->assertOk()->assertJsonPath('occupied_tables', []);
+        }
+    }
+
     public function test_split_seating_requires_explicit_acceptance_and_floor_preferences_are_soft(): void
     {
         $this->layout();
@@ -382,7 +395,7 @@ class SeatingPlannerTest extends TestCase
         foreach ([21, 25] as $number) BookingTable::create(['booking_id' => 'old-redundant-' . $number,
             'order_id' => $order->getKey(), 'table_number' => $number, 'booking_date' => now()->addDays(2)->format('Y-m-d'),
             'start_time' => '12:00', 'end_time' => '13:00', 'booking_status' => 'scheduled', 'B_payment_status' => 'unpaid']);
-        BookingTable::where('order_id', $order->getKey())->update(['booking_status' => 'confirmed', 'B_payment_status' => 'paid']);
+        BookingTable::where('order_id', $order->getKey())->update(['booking_status' => 'Scheduled', 'B_payment_status' => 'paid']);
         $this->postJson('/api/vnpay/create-payment-url', ['order_id' => $order->getKey()])
             ->assertUnprocessable()->assertJsonValidationErrors('tables');
         $this->postJson('/api/booking-tables/modify', ['order_id' => $order->getKey(), 'tables' => [20, 21, 25],
@@ -460,7 +473,7 @@ class SeatingPlannerTest extends TestCase
         BookingTable::create(['booking_id' => 'oversized-second', 'order_id' => $order->getKey(), 'table_number' => 22,
             'booking_date' => now()->addDays(2)->format('Y-m-d'), 'start_time' => '12:00', 'end_time' => '13:00',
             'booking_status' => 'scheduled', 'B_payment_status' => 'unpaid']);
-        BookingTable::where('order_id', $order->getKey())->update(['booking_status' => 'confirmed', 'B_payment_status' => 'paid']);
+        BookingTable::where('order_id', $order->getKey())->update(['booking_status' => 'Scheduled', 'B_payment_status' => 'paid']);
         RestaurantTable::where('table_number', 21)->update(['is_active' => false]);
         $this->postJson('/api/vnpay/create-payment-url', ['order_id' => $order->getKey()])->assertUnprocessable()->assertJsonValidationErrors('tables');
         $this->postJson('/api/booking-tables/modify', ['order_id' => $order->getKey(), 'tables' => [21, 22],

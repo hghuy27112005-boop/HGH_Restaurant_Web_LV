@@ -6,6 +6,10 @@ use Illuminate\Database\Eloquent\Model;
 
 class Ingredient extends Model
 {
+    public function getIngredientCodeAttribute(): string
+    {
+        return \App\Support\InventoryCatalog::code((int) $this->ingredient_id);
+    }
     protected $table = 'ingredients';
     protected $primaryKey = 'ingredient_id';
 
@@ -23,10 +27,12 @@ class Ingredient extends Model
         'quantity_step',
         'stock_kind', 'approval_status', 'purchase_unit', 'purchase_to_stock_factor',
         'preparation_basis', 'yield_percent',
+        'minimum_stock', 'expiry_warning_days', 'is_discontinued',
     ];
 
     protected $casts = [
         'aliases' => 'array',
+        'minimum_stock' => 'decimal:3', 'expiry_warning_days' => 'integer', 'is_discontinued' => 'boolean',
         'is_add_on' => 'boolean',
         'is_active' => 'boolean',
         'cost_per_unit' => 'decimal:4',

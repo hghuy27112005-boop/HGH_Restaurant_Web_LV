@@ -14,6 +14,7 @@ class UserNotificationController extends Controller
     {
         $validated = $request->validate([
             'type' => ['nullable', 'in:kitchen_prep_reminder'],
+            'types' => ['nullable', 'string', 'max:100'],
             'limit' => ['sometimes', 'integer', 'min:1', 'max:50'],
             'cursor' => ['sometimes', 'string', 'max:512'],
         ]);
@@ -21,7 +22,15 @@ class UserNotificationController extends Controller
         $language = PreferredLanguage::fromRequest($request);
         $query = UserNotification::where('user_id', $user->user_id)
             ->where('type', '!=', 'password_reset_otp');
-        if (($validated['type'] ?? null) !== null) {
+        $types = isset($validated['types'])
+            ? array_values(array_unique(array_filter(array_map('trim', explode(',', $validated['types'])))))
+            : [];
+        if (array_diff($types, ['kitchen_prep_reminder', 'cancellation_request', 'kitchen_order_completed', 'kitchen_stock_shortage', 'courier_claimed', 'courier_arrived'])) {
+            return response()->json(['message' => 'Unsupported notification type filter.'], 422);
+        }
+        if ($types !== []) {
+            $query->whereIn('type', $types);
+        } elseif (($validated['type'] ?? null) !== null) {
             $query->where('type', $validated['type']);
         }
         $unreadQuery = clone $query;
@@ -84,12 +93,28 @@ class UserNotificationController extends Controller
 
     private function localizedTitle(UserNotification $notification, string $language): string
     {
+        if (in_array($notification->type, ['courier_claimed', 'courier_arrived'], true)) {
+            $payload = json_decode($notification->title, true);
+            if (is_array($payload)) {
+                return $notification->type === 'courier_claimed'
+                    ? ($language === 'en' ? 'Courier claimed a delivery' : 'Shipper đã nhận đơn')
+                    : ($language === 'en' ? 'Courier has arrived' : 'Shipper đã tới nơi');
+            }
+        }
         if ($language !== 'en') {
             if ($notification->type === 'refund_update') return 'Đã ghi nhận hoàn tiền VNPay';
+            if ($notification->type === 'cancellation_request') return 'Khách yêu cầu hủy đơn';
+            if ($notification->type === 'courier_claimed') return 'Shipper đã nhận đơn';
+            if ($notification->type === 'courier_arrived') return 'Shipper đã tới nơi';
             return $notification->title;
         }
 
         return match ($notification->type) {
+            'cancellation_request' => 'Order cancellation requested',
+            'kitchen_order_completed' => 'Kitchen finished cooking',
+            'kitchen_stock_shortage' => 'Kitchen paused because stock is low',
+            'courier_claimed' => 'Courier claimed a delivery',
+            'courier_arrived' => 'Courier has arrived',
             'booking_reminder' => str_contains($notification->message, 'đang trong quá trình nấu')
                 ? 'Booking preparation started' : 'Upcoming booking',
             'delivery_preparing' => 'Delivery order is being prepared',
@@ -99,7 +124,6 @@ class UserNotificationController extends Controller
             'monthly_dish_no_winner' => 'Monthly dish voting: no winner',
             'account_locked' => 'Account locked',
             'account_unlocked' => 'Account access restored',
-            'delivery_receipt_otp' => 'Delivery handoff verification',
             'refund_update' => 'VNPay refund recorded',
             'delivery_review_ready' => 'Delivery order awaits review',
             'delivery_schedule_updated' => 'Delivery estimate updated',
@@ -112,6 +136,32 @@ class UserNotificationController extends Controller
     {
         if ($notification->type === 'kitchen_prep_reminder') {
             return $this->kitchenPreparationReminderMessage($notification, $language === 'en');
+        }
+        if ($notification->type === 'cancellation_request') {
+            $payload = json_decode($notification->message, true);
+            if (!is_array($payload)) return $notification->message;
+            $invoice = (string) ($payload['bill_id'] ?? '');
+            $customer = (string) ($payload['username'] ?? '');
+            $delivery = ($payload['order_type'] ?? '') === 'delivery';
+            if ($language === 'en') {
+                return 'The ' . ($delivery ? 'delivery' : 'table booking') . " order {$invoice} from user {$customer} has requested cancellation. Please accept the cancellation and process the refund.";
+            }
+            return 'Đơn ' . ($delivery ? 'đặt ship' : 'đặt bàn') . " {$invoice} của người dùng {$customer} đã yêu cầu hủy đơn. Vui lòng duyệt chấp nhận hủy đơn và thực hiện hoàn tiền.";
+        }
+        if (in_array($notification->type, ['courier_claimed', 'courier_arrived'], true)) {
+            $payload = json_decode($notification->message, true);
+            if (!is_array($payload)) return $notification->message;
+            $bill = (string) ($payload['bill_id'] ?? '');
+            $username = (string) ($payload['username'] ?? '');
+            $courier = trim((string) ($payload['courier'] ?? ''));
+            $courier = $courier !== '' && strtolower($courier) !== 'unknown' ? $courier : ($language === 'en' ? 'the courier' : 'shipper');
+            return $notification->type === 'courier_claimed'
+                ? ($language === 'en'
+                    ? "Delivery {$bill} for user {$username} was claimed by {$courier}. Please confirm the delivery start."
+                    : "Đơn ship {$bill} của người dùng {$username} đã được {$courier} nhận giao. Vui lòng xác nhận bắt đầu giao hàng.")
+                : ($language === 'en'
+                    ? "Delivery {$bill} for user {$username} has arrived with {$courier}. Please confirm arrival to the customer."
+                    : "Đơn ship {$bill} của người dùng {$username} đã tới nơi cùng {$courier}. Vui lòng xác nhận hàng đã đến với khách.");
         }
 
         if ($notification->type === 'monthly_dish_winner'
@@ -141,7 +191,6 @@ class UserNotificationController extends Controller
             'account_unlocked' => str_contains($notification->message, 'hết thời hạn')
                 ? 'Your account has been unlocked because the suspension period has ended.'
                 : 'Your account has been unlocked.',
-            'delivery_receipt_otp' => preg_replace('/Mã nhận hàng của bạn là/', 'Your delivery code is', str_replace('Chỉ đọc mã cho shipper sau khi đã nhận món và thanh toán phí giao hàng. Mã hết hạn sau 5 phút.', 'Give it to the courier only after receiving your order and paying the delivery fee. It expires in 5 minutes.', $notification->message)),
             'delivery_schedule_updated' => $this->deliveryScheduleMessage($notification, true),
             'delivery_resolution_updated' => $this->deliveryResolutionMessage($notification, true),
             default => $notification->message,

@@ -147,9 +147,10 @@ export const orderAPI = {
 
 // Deliveries API
 export const deliveryAPI = {
-    reportNotReceived: (id) => axiosInstance.post(`/deliveries/${id}/report-not-received`),
     confirmReceived: (id) => axiosInstance.post(`/deliveries/${id}/confirm-received`),
-    getAssigned: () => axiosInstance.get('/courier/deliveries'),
+    getCourierBoard: () => axiosInstance.get('/courier/deliveries'),
+    claim: (id) => axiosInstance.post(`/courier/deliveries/${id}/claim`),
+    arrived: (id) => axiosInstance.post(`/courier/deliveries/${id}/arrived`),
 };
 
 export const refundAPI = {
@@ -223,12 +224,17 @@ export const shippingAPI = {
 
 // Admin APIs
 export const adminAPI = {
+    kitchen: {
+        getQueue: () => axiosInstance.get('/admin/kitchen-orders'),
+        dispatchAll: () => axiosInstance.post('/admin/kitchen-orders/dispatch'),
+    },
     dashboard: {
         summary: () => axiosInstance.get('/admin/dashboard/summary'),
         financialSummary: () => axiosInstance.get('/admin/dashboard/financial-summary'),
         daily: (filters = {}) => axiosInstance.get('/admin/dashboard/daily', { params: filters }),
         monthly: (filters = {}) => axiosInstance.get('/admin/dashboard/monthly', { params: filters }),
         topMonths: (filters = {}) => axiosInstance.get('/admin/dashboard/top-months', { params: filters }),
+        grossProfitMonthly: (filters = {}) => axiosInstance.get('/admin/dashboard/gross-profit-monthly', { params: filters }),
         dishTrend: (filters = {}) => axiosInstance.get('/admin/dashboard/dish-trend', { params: filters }),
         dishRatingTrend: (filters = {}) => axiosInstance.get('/admin/dashboard/dish-rating-trend', { params: filters }),
         dishRanking: (filters = {}) => axiosInstance.get('/admin/dashboard/dish-ranking', { params: filters }),
@@ -252,13 +258,15 @@ export const adminAPI = {
     deliveries: {
         getAll: (filters = {}) =>
             axiosInstance.get('/admin/deliveries', { params: filters }),
+        getDispatchQueue: () => axiosInstance.get('/admin/deliveries/dispatch-queue'),
         getStats: (filters = {}) =>
             axiosInstance.get('/admin/deliveries/stats', { params: filters }),
-        getReceiptResult: (id) => axiosInstance.get(`/admin/deliveries/${id}/receipt-result`),
         workflow: (id, action, extra = {}) => axiosInstance.post(`/admin/deliveries/${id}/workflow`, { action, ...extra }),
+        dispatchAllToCouriers: () => axiosInstance.post('/admin/deliveries/dispatch-all'),
     },
     refunds: {
         getAll: (filters = {}) => axiosInstance.get('/admin/refunds', { params: filters }),
+        approveCancellation: (id) => axiosInstance.post(`/admin/refunds/${id}/approve-cancellation`),
         processing: (id) => axiosInstance.post(`/admin/refunds/${id}/processing`),
         complete: (id) => axiosInstance.post(`/admin/refunds/${id}/complete`),
         fail: (id, failureReason) => axiosInstance.post(`/admin/refunds/${id}/fail`, { failure_reason: failureReason }),
@@ -325,6 +333,13 @@ export const adminAPI = {
             axiosInstance.put(`/admin/users/${id}/order-task-permissions`, { permissions }),
         getOrderCouriers: () => axiosInstance.get('/admin/order-task-couriers'),
     },
+};
+
+export const kitchenAPI = {
+    getOrders: () => axiosInstance.get('/kitchen/orders'),
+    acceptAll: () => axiosInstance.post('/kitchen/orders/accept-all'),
+    markItemPrepared: (orderId, itemId) => axiosInstance.post(`/kitchen/orders/${orderId}/items/${itemId}/prepared`),
+    completeOrder: (orderId) => axiosInstance.post(`/kitchen/orders/${orderId}/complete`),
 };
 
 // Aliases used by page components (defined after underlying APIs)

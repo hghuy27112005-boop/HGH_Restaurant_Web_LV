@@ -119,7 +119,10 @@ class DishProposalLifecycleTest extends TestCase
             $ingredients = [['ingredient_id' => $chickenId, 'name_vi' => 'Thịt gà', 'role' => 'required_replaceable']];
 
             $this->mock(GeminiChatbotService::class, function ($mock) use ($chickenId, $name, $completedName, $instructions, $ingredients): void {
-                $mock->shouldReceive('analyzeDishIngredients')->once()->andReturn(['valid' => true, 'ingredients' => $ingredients]);
+                $mock->shouldReceive('analyzeDishIngredients')->twice()->andReturn(['valid' => true, 'ingredients' => $ingredients]);
+                $mock->shouldReceive('detectsInappropriateName')->once()->andReturn(false);
+                $mock->shouldReceive('validateDishContentLanguage')->with(['recipe_instructions' => ['kind' => 'recipe', 'text' => 'Hấp thịt gà theo định lượng đã chọn.']], 'vi')->once()->andReturn([true]);
+                $mock->shouldReceive('validateRecipeQuality')->with('Hấp thịt gà theo định lượng đã chọn.')->once()->andReturn(['appropriate' => true, 'meaningful' => true]);
                 $mock->shouldReceive('generateRecipe')->once()->with($name, ['Thịt gà'], 'vi')->andReturn($instructions);
                 $mock->shouldReceive('generateRecipeDraftWithQuantities')->once()->andReturn([
                     'recipe_instructions' => 'Hấp thịt gà theo định lượng đã chọn.',
@@ -209,7 +212,7 @@ class DishProposalLifecycleTest extends TestCase
                     'name_vi' => 'Thịt gà', 'name_en' => 'Chicken', 'approval_status' => 'approved',
                     'quantities' => ['unit' => 'g', 'is_variable' => true, ...$measurements],
                 ]],
-                'price_profile' => ['price_group' => 'medium', 'prices' => $prices],
+                'price_profile' => ['price_group' => 'medium', 'prices' => $prices, 'minimum_gross_margin_percent' => 10, 'tax_percent_included' => 0, 'fixed_cost_per_serving' => 0],
             ];
             $draftForm = ['suggestion_id' => $suggestionId, 'snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR),
                 'image' => UploadedFile::fake()->createWithContent('dish.jpg', $jpeg)];
@@ -228,7 +231,8 @@ class DishProposalLifecycleTest extends TestCase
                 'image' => UploadedFile::fake()->createWithContent('dish.jpg', $jpeg),
             ], ['Accept' => 'application/json'])->assertConflict()->assertJsonPath('code', 'suggestion_requires_recipe_draft');
             $this->postJson("/api/admin/dishes/{$dishId}/recipe-drafts/{$version}/publish")->assertOk()
-                ->assertJsonPath('is_active', true);
+                ->assertJsonPath('is_active', false);
+            $this->postJson("/api/admin/dishes/{$dishId}/toggle-status")->assertOk()->assertJsonPath('is_active', true);
             $this->assertDatabaseHas('dish_recipe_versions', ['dish_id' => $dishId, 'version' => $version, 'status' => 'published']);
             $this->getJson('/api/dishes')->assertOk()->assertJsonPath('0.dish_id', $dishId);
 

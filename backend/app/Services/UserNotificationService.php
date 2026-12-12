@@ -5,8 +5,6 @@ namespace App\Services;
 use App\Models\User;
 use App\Models\UserNotification;
 use App\Models\UserNotificationPreference;
-use App\Models\DeliveryReceiptCode;
-use App\Mail\DeliveryReceiptCodeMail;
 use Illuminate\Support\Facades\Mail;
 
 class UserNotificationService
@@ -15,9 +13,9 @@ class UserNotificationService
         'booking_reminder',
         'delivery_preparing',
         'delivery_in_transit',
+        'delivery_arrived',
         'account_locked',
         'account_unlocked',
-        'delivery_receipt_otp',
         'refund_update',
     ];
 
@@ -75,32 +73,6 @@ class UserNotificationService
         );
     }
 
-    public function sendDeliveryReceiptCode(User $user, string $deliveryId, string $code, int $generation): void
-    {
-        $english = $user->preferred_language === 'en';
-        $title = $english ? 'Delivery handoff verification' : 'Xác nhận bàn giao đơn giao hàng';
-        $message = $english
-            ? "Your delivery code is {$code}. Give it to the courier only after receiving your order and paying the delivery fee. It expires in 5 minutes."
-            : "Mã nhận hàng của bạn là {$code}. Chỉ đọc mã cho shipper sau khi đã nhận món và thanh toán phí giao hàng. Mã hết hạn sau 5 phút.";
-
-        UserNotification::create([
-            'user_id' => $user->user_id,
-            'type' => 'delivery_receipt_otp',
-            'title' => $title,
-            'message' => $message,
-            'event_key' => "delivery-receipt-otp:{$deliveryId}:{$generation}",
-        ]);
-
-        if ($user->email && $this->isEnabled($user, 'delivery_receipt_otp', 'email')) {
-            try {
-                Mail::to($user->email)->send(new DeliveryReceiptCodeMail($code, $user->preferred_language ?? 'vi'));
-            } catch (\Throwable $exception) {
-                // Keep the mandatory in-app code available. Never log the OTP or mail payload.
-                report(new \RuntimeException('Delivery receipt OTP email could not be sent.'));
-            }
-        }
-    }
-
     public function sendRefundRecorded(User $user, \App\Models\Bill $bill, \App\Models\RefundRequest $refund): void
     {
         $english = $user->preferred_language === 'en';
@@ -116,20 +88,6 @@ class UserNotificationService
                     'amount' => (float) $refund->amount,
                 ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
             ]
-        );
-    }
-
-    public function sendDeliveryReceiptCodeToCourier(User $courier, string $deliveryId, string $code, int $generation): void
-    {
-        $english = $courier->preferred_language === 'en';
-        $this->record(
-            $courier,
-            'delivery_receipt_otp',
-            $english ? 'Customer receipt code' : 'Mã xác nhận nhận hàng của khách',
-            $english
-                ? "Assigned delivery {$deliveryId}: ask the customer for this code at handoff: {$code}. It expires in " . DeliveryReceiptCode::TTL_MINUTES . ' minutes.'
-                : "Đơn ship được phân công {$deliveryId}: hỏi khách mã này lúc bàn giao: {$code}. Mã hết hạn sau " . DeliveryReceiptCode::TTL_MINUTES . ' phút.',
-            "delivery-receipt-courier:{$deliveryId}:{$generation}"
         );
     }
 
@@ -173,6 +131,32 @@ class UserNotificationService
                 Mail::to($user->email)->send(new \App\Mail\OrderNotificationMail($bill, $message, $english ? 'en' : 'vi'));
             } catch (\Throwable $exception) {
                 report(new \RuntimeException('Delivery in-transit email could not be sent.'));
+            }
+        }
+    }
+
+    public function sendDeliveryArrived(User $user, $delivery, int $eventId): void
+    {
+        $english = $user->preferred_language === 'en';
+        $bill = $delivery->order?->bill;
+        $code = (string) ($bill?->bill_id ?? $delivery->delivery_id);
+        $message = $english
+            ? "Your delivery order {$code} has arrived. Please receive it."
+            : "Đơn giao hàng {$code} của bạn đã đến, vui lòng nhận hàng.";
+
+        $this->record(
+            $user,
+            'delivery_arrived',
+            $english ? 'Your delivery has arrived' : 'Đơn giao hàng đã đến',
+            $message,
+            "delivery-arrived:{$eventId}"
+        );
+
+        if ($user->email && $bill && $this->isEnabled($user, 'delivery_arrived', 'email')) {
+            try {
+                Mail::to($user->email)->send(new \App\Mail\OrderNotificationMail($bill, $message, $english ? 'en' : 'vi'));
+            } catch (\Throwable $exception) {
+                report(new \RuntimeException('Delivery arrival email could not be sent.'));
             }
         }
     }

@@ -17,10 +17,10 @@ class IngredientStockLot extends Model
 
     protected $casts = [
         'received_at' => 'datetime', 'expiry_date' => 'date',
-        'purchase_quantity' => 'decimal:3', 'purchase_cost' => 'decimal:2',
+        'purchase_quantity' => 'decimal:9', 'purchase_cost' => 'decimal:2',
         'purchase_to_stock_factor' => 'decimal:4',
         'quantity_received' => 'decimal:3', 'quantity_remaining' => 'decimal:3',
-        'cost_per_stock_unit' => 'decimal:4',
+        'cost_per_stock_unit' => 'decimal:6',
     ];
 
     protected static function booted(): void

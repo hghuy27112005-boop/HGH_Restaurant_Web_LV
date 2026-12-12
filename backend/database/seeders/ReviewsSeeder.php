@@ -104,7 +104,7 @@ class ReviewsSeeder extends Seeder
 
         DB::statement('TRUNCATE TABLE reviews RESTART IDENTITY');
 
-        $users = DB::table('users')->where('role', '<>', 'admin')->orderBy('user_id')->pluck('user_id')->all();
+        $users = DB::table('users')->where('role', 'user')->orderBy('user_id')->pluck('user_id')->all();
         $dishTypes = DB::table('dishes')->pluck('type_id', 'dish_id')->all();
 
         // ===== 1) Gu của từng user và độ ngon riêng của từng món =====
@@ -130,7 +130,7 @@ class ReviewsSeeder extends Seeder
 
         $bookings = DB::table('orders')
             ->join('booking_tables', 'booking_tables.order_id', '=', 'orders.order_id')
-            ->where('booking_tables.booking_status', 'completed')
+            ->where('booking_tables.booking_status', \App\Models\BookingTable::persistedStatuses(['completed'])[0])
             ->select('orders.order_id', 'orders.user_id', 'orders.created_at',
                 DB::raw('MAX(booking_tables.booking_date + booking_tables.end_time) as done_at'))
             ->groupBy('orders.order_id', 'orders.user_id', 'orders.created_at')

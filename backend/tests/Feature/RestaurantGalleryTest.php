@@ -122,13 +122,19 @@ class RestaurantGalleryTest extends TestCase
         $this->getJson('/api/restaurant-gallery')->assertOk()->assertJsonCount(2, 'photos')->assertJsonPath('photos.0.id', $cover->id)->assertJsonCount(1, 'tables.0.photos');
     }
 
-    public function test_table_descriptions_require_both_languages_and_cannot_change_capacity(): void
+    public function test_table_descriptions_require_both_languages_and_type_changes_require_an_existing_type(): void
     {
         $this->table();
         $this->signIn();
         $this->putJson('/api/admin/restaurant/tables/12', ['area_vi' => 'Khu A'])->assertUnprocessable()->assertJsonValidationErrors('area_en');
+        $this->putJson('/api/admin/restaurant/tables/12', ['area_en' => 'Area A'])->assertUnprocessable()->assertJsonValidationErrors('area_vi');
+        $this->putJson('/api/admin/restaurant/tables/12', ['description_vi' => 'Cạnh cửa sổ'])->assertUnprocessable()->assertJsonValidationErrors('description_en');
+        $this->putJson('/api/admin/restaurant/tables/12', ['description_en' => 'By the window'])->assertUnprocessable()->assertJsonValidationErrors('description_vi');
+        $this->assertNull(RestaurantTable::where('table_number', 12)->value('description_vi'));
         $this->putJson('/api/admin/restaurant/tables/12', ['area_vi' => 'Khu A', 'area_en' => 'Area A', 'description_vi' => 'Cạnh cửa sổ', 'description_en' => 'By the window', 'table_type_id' => 999])
-            ->assertOk();
+            ->assertUnprocessable()->assertJsonValidationErrors('table_type_id');
+        $this->putJson('/api/admin/restaurant/tables/12', ['area_vi' => 'Khu A', 'area_en' => 'Area A',
+            'description_vi' => 'Cạnh cửa sổ', 'description_en' => 'By the window'])->assertOk();
         $this->getJson('/api/restaurant-gallery')->assertJsonPath('tables.0.area_en', 'Area A')->assertJsonPath('tables.0.capacity', 5);
     }
 

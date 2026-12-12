@@ -18,15 +18,15 @@ return new class extends Migration
             $table->foreignId('actor_user_id')->nullable()->constrained('users', 'user_id')->nullOnDelete();
             $table->string('transaction_type', 24)->index();
             $table->string('unit_code', 12);
-            $table->decimal('quantity', 14, 3);
-            $table->decimal('cost_per_stock_unit', 14, 4)->nullable();
-            $table->decimal('quantity_before', 14, 3);
-            $table->decimal('quantity_after', 14, 3);
+            $table->decimal('quantity', 18, 3);
+            $table->decimal('cost_per_stock_unit', 18, 6)->nullable();
+            $table->decimal('quantity_before', 18, 3);
+            $table->decimal('quantity_after', 18, 3);
             $table->string('reason', 500)->nullable();
             $table->string('reference_code', 100)->nullable()->index();
             $table->unsignedBigInteger('reverses_transaction_id')->nullable()->index();
             $table->string('ingredient_name', 255)->nullable();
-            $table->decimal('quantity_deducted', 14, 3);
+            $table->decimal('quantity_deducted', 18, 3);
             $table->timestamp('created_at')->useCurrent();
         });
     }

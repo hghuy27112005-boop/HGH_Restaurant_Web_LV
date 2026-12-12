@@ -4,7 +4,14 @@ import { useTranslation } from 'react-i18next';
 import { notificationAPI } from '../services/api';
 
 const PREPARATION_REMINDER_TYPE = 'kitchen_prep_reminder';
+const CANCELLATION_REQUEST_TYPE = 'cancellation_request';
+const KITCHEN_COMPLETED_TYPE = 'kitchen_order_completed';
+const KITCHEN_SHORTAGE_TYPE = 'kitchen_stock_shortage';
+const COURIER_CLAIMED_TYPE = 'courier_claimed';
+const COURIER_ARRIVED_TYPE = 'courier_arrived';
 const PAGE_SIZE = 10;
+
+const ADMIN_ORDER_NOTICE_TYPES = [PREPARATION_REMINDER_TYPE, CANCELLATION_REQUEST_TYPE, KITCHEN_COMPLETED_TYPE, KITCHEN_SHORTAGE_TYPE, COURIER_CLAIMED_TYPE, COURIER_ARRIVED_TYPE];
 
 const sortNewestFirst = (items) => [...items].sort((left, right) => {
     const dateDifference = Date.parse(right.created_at) - Date.parse(left.created_at);
@@ -12,19 +19,20 @@ const sortNewestFirst = (items) => [...items].sort((left, right) => {
 });
 
 const reminderDestination = (notification) => {
+    if (notification.type === KITCHEN_SHORTAGE_TYPE) return '/admin/staff-interaction';
     const key = String(notification.event_key || '');
     const match = key.match(/^kitchen-prep-(booking|delivery):\d+:(.+)$/);
     if (match) return match[1] === 'booking' ? '/admin/orders/bookings' : '/admin/orders/deliveries';
 
     const text = (String(notification.title || '') + ' ' + String(notification.message || '')).toLowerCase();
-    return /booking|đặt bàn/.test(text) ? '/admin/orders/bookings' : '/admin/orders/deliveries';
+    if (/delivery|ship|đặt ship|đơn giao/.test(text)) return '/admin/orders/deliveries';
+    return /booking|table|đặt bàn/.test(text) ? '/admin/orders/bookings' : '/admin/orders/deliveries';
 };
 
 const AdminKitchenPreparationBell = ({ isDarkAppearance = false }) => {
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
     const rootRef = useRef(null);
-    const loadedCountRef = useRef(0);
     const loadingMoreRef = useRef(false);
     const [open, setOpen] = useState(false);
     const [notifications, setNotifications] = useState([]);
@@ -36,16 +44,15 @@ const AdminKitchenPreparationBell = ({ isDarkAppearance = false }) => {
 
     const refresh = useCallback(async () => {
         try {
-            const response = await notificationAPI.getAll({ type: PREPARATION_REMINDER_TYPE, limit: PAGE_SIZE });
+            const response = await notificationAPI.getAll({ types: ADMIN_ORDER_NOTICE_TYPES.join(','), limit: PAGE_SIZE });
             const latest = response.data?.data || [];
             setNotifications((current) => {
                 const latestIds = new Set(latest.map((item) => item.id));
                 const merged = sortNewestFirst([...latest, ...current.filter((item) => !latestIds.has(item.id))]);
-                loadedCountRef.current = merged.length;
                 return merged;
             });
             setUnreadCount(response.data?.unread_count || 0);
-            if (loadedCountRef.current <= PAGE_SIZE) setNextCursor(response.data?.next_cursor || null);
+            setNextCursor(response.data?.next_cursor || null);
             setError('');
         } catch (requestError) {
             setError(requestError.response?.data?.message || t('notifications.loadError'));
@@ -98,7 +105,7 @@ const AdminKitchenPreparationBell = ({ isDarkAppearance = false }) => {
         setLoadingMore(true);
         try {
             const response = await notificationAPI.getAll({
-                type: PREPARATION_REMINDER_TYPE,
+                types: ADMIN_ORDER_NOTICE_TYPES.join(','),
                 limit: PAGE_SIZE,
                 cursor: nextCursor,
             });
@@ -106,7 +113,6 @@ const AdminKitchenPreparationBell = ({ isDarkAppearance = false }) => {
             setNotifications((current) => {
                 const currentIds = new Set(current.map((item) => item.id));
                 const merged = sortNewestFirst([...current, ...older.filter((item) => !currentIds.has(item.id))]);
-                loadedCountRef.current = merged.length;
                 return merged;
             });
             setUnreadCount(response.data?.unread_count || 0);

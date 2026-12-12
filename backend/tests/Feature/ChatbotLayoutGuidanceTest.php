@@ -74,6 +74,47 @@ class ChatbotLayoutGuidanceTest extends TestCase
         $this->assertSame($answer, $result['reply']);
     }
 
+    public function test_ballot_prize_policy_reaches_general_and_result_answers_in_both_languages(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(['*' => Http::response(['candidates' => [['content' => ['parts' => [[
+            'text' => json_encode(['reply' => 'Ballot advice']),
+        ]]]]]])]);
+        foreach (['vi', 'en'] as $language) {
+            app(GeminiChatbotService::class)->answerFreeform(
+                $language === 'vi' ? 'Trúng giải nhất được thưởng gì?' : 'Is there a prize for first place?',
+                $language, [['sender' => 'bot', 'content' => 'The winner receives 3000 points.']], [], [],
+                ['current_page' => '/profile/ratings']
+            );
+        }
+        Http::assertSentCount(2);
+        foreach (Http::recorded() as [$request]) {
+            $prompt = $request['contents'][0]['parts'][0]['text'];
+            $this->assertBallotPrizePolicy($prompt);
+            $this->assertStringNotContainsString('điều kiện nhận thưởng chung', $prompt);
+        }
+
+        Http::fake(['*' => Http::response(['candidates' => [['content' => ['parts' => [['text' => 'Winning dish result']]]]]])]);
+        foreach (['vi', 'en'] as $language) {
+            app(GeminiChatbotService::class)->answerDishVoteInquiry(
+                $language === 'vi' ? 'Ai trúng giải nhất?' : 'Who won first place?',
+                $language, [], [], '2026-12-10'
+            );
+        }
+        Http::assertSentCount(2);
+        foreach (Http::recorded() as [$request]) {
+            $this->assertBallotPrizePolicy($request['contents'][0]['parts'][0]['text']);
+        }
+    }
+
+    private function assertBallotPrizePolicy(string $prompt): void
+    {
+        $this->assertStringContainsString('Bình chọn món mới chỉ công nhận món trúng giải nhất, không có phần thưởng.', $prompt);
+        $this->assertStringContainsString('không tự đề cập phần thưởng hoặc việc không có phần thưởng', $prompt);
+        $this->assertStringContainsString('Chỉ khi khách hỏi trực tiếp về phần thưởng, trả lời rõ là không có', $prompt);
+        $this->assertStringContainsString('kể cả khi lịch sử chat từng nói có thưởng', $prompt);
+    }
+
     public function test_layout_and_completed_steps_reach_the_adviser_in_both_languages(): void
     {
         Http::preventStrayRequests();
@@ -149,7 +190,8 @@ class ChatbotLayoutGuidanceTest extends TestCase
                 return $historyAt > strpos($prompt, 'Nhóm quy định liên quan đến trang đang mở')
                     && $questionAt > $historyAt && $answerAt > $questionAt && $currentAt > $answerAt
                     && str_contains(substr($prompt, $currentAt), $followup)
-                    && str_contains($prompt, 'Trang Kết quả thanh toán cũng có Lưu hóa đơn')
+                    && str_contains($prompt, '/payment-result:')
+                    && str_contains($prompt, 'Lưu hóa đơn chỉ dùng được khi đã xác nhận')
                     && str_contains($prompt, 'Không mở đầu máy móc');
             });
         }

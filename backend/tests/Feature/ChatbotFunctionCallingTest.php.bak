@@ -1,0 +1,102 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\SaleOffEvent;
+use App\Models\User;
+use App\Services\CustomerChatbotTools;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use InvalidArgumentException;
+use Tests\TestCase;
+
+class ChatbotFunctionCallingTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_points_tool_reads_only_the_authenticated_users_current_balance(): void
+    {
+        $authenticatedUser = User::factory()->create(['points' => 1350]);
+        User::factory()->create(['points' => 9800]);
+
+        $result = app(CustomerChatbotTools::class)->invoke(
+            CustomerChatbotTools::GET_MY_POINTS,
+            [],
+            $authenticatedUser
+        );
+
+        $this->assertSame(['points' => 1350], $result);
+    }
+
+    public function test_tool_arguments_cannot_select_another_users_identity_or_time_range(): void
+    {
+        $authenticatedUser = User::factory()->create();
+        $tools = app(CustomerChatbotTools::class);
+
+		foreach ([
+            [CustomerChatbotTools::GET_MY_POINTS, ['user_id' => 999]],
+            [CustomerChatbotTools::GET_ACTIVE_PROMOTIONS, ['date' => '2026-12-01']],
+        ] as [$toolName, $arguments]) {
+            $rejected = false;
+
+            try {
+                $tools->invoke($toolName, $arguments, $authenticatedUser);
+            } catch (InvalidArgumentException) {
+                $rejected = true;
+
+            }
+            $this->assertTrue($rejected, "Tool {$toolName} must reject unexpected arguments.");
+        }
+
+    public function test_active_promotions_are_time_filtered_and_return_only_public_fields(): void
+    {
+        $now = Carbon::create(2026, 12, 1, 12, 0, 0, config('app.timezone'));
+        $this->travelTo($now);
+        $user = User::factory()->create();
+
+        SaleOffEvent::create([
+            'name' => 'Active promotion',
+            'sale_off_percentage' => 15,
+            'start_time' => $now->copy()->subHour(),
+            'end_time' => $now->copy(),
+        ]);
+        SaleOffEvent::create([
+            'name' => 'Starts later',
+            'sale_off_percentage' => 20,
+            'start_time' => $now->copy()->addSecond(),
+            'end_time' => $now->copy()->addHour(),
+        ]);
+        SaleOffEvent::create([
+            'name' => 'Already ended',
+            'sale_off_percentage' => 10,
+            'start_time' => $now->copy()->subHours(2),
+            'end_time' => $now->copy()->subSecond(),
+        ]);
+
+        $result = app(CustomerChatbotTools::class)->invoke(
+            CustomerChatbotTools::GET_ACTIVE_PROMOTIONS,
+            [],
+            $user
+        );
+
+        $this->assertCount(1, $result['promotions']);
+        $this->assertSame(
+            ['name', 'discount_percent', 'starts_at', 'ends_at'],
+            array_keys($result['promotions'][0])
+        );
+        $this->assertSame('Active promotion', $result['promotions'][0]['name']);
+        $this->assertSame(15.0, $result['promotions'][0]['discount_percent']);
+        $this->assertSame($now->toIso8601String(), $result['promotions'][0]['ends_at']);
+    }
+
+    public function test_unknown_tool_names_are_rejected(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        app(CustomerChatbotTools::class)->invoke(
+            'arbitrary_database_query',
+            [],
+            User::factory()->create()
+        );
+    }
+}

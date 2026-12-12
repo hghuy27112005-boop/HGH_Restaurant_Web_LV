@@ -30,6 +30,7 @@ class DatabaseSeeder extends Seeder
             'ingredient_stock_transactions',
             'ingredient_stocks',
             'ingredients',
+            'kitchen_order_runs',
             'order_items',
             'deliveries',
             'booking_tables',
@@ -61,7 +62,7 @@ class DatabaseSeeder extends Seeder
         }
 
         // 3. Seed Users
-        //    - user_id 1001-1007: admin + tài khoản demo, gồm shipper
+        //    - user_id 1001-1008: admin + tài khoản demo, gồm shipper và bếp
         //    - user_id 1-100    : 100 user seed (user001 → user100)
         $passwordHash = Hash::make('password'); // dùng chung 1 hash cho nhanh (cùng mật khẩu "password")
         $now = now();
@@ -76,6 +77,7 @@ class DatabaseSeeder extends Seeder
             ['DemoVoter04', 'user'],
             ['DemoCustomer05', 'user'],
             ['DemoCourier', 'staff'],
+            ['DemoKitchen', 'kitchen'],
         ];
         foreach ($demoAccounts as $i => [$username, $role]) {
             $userRows[] = [
@@ -112,7 +114,7 @@ class DatabaseSeeder extends Seeder
             'updated_at' => $now,
         ]);
 
-        // Đã chèn user_id thủ công nên phải đồng bộ lại sequence (user đăng ký mới sẽ nhận id 1007 trở đi)
+        // Đã chèn user_id thủ công nên phải đồng bộ lại sequence.
         DB::statement("SELECT setval(pg_get_serial_sequence('users', 'user_id'), (SELECT MAX(user_id) FROM users))");
 
         // 4. Seed the 27-table layout (four floors, 144 seats).
@@ -139,10 +141,12 @@ class DatabaseSeeder extends Seeder
         // 7. Seed the bilingual ingredient inventory and each dish's persisted ingredient roles.
         $this->call(BilingualRecipeIngredientSeeder::class);
         $this->call(TieredDishPricingSeeder::class);
-        $this->call(DemoMenuReadySeeder::class);
+        // Opening stock precedes the dated inventory walkthrough. Restore the real seed clock afterward.
+        \Illuminate\Support\Facades\Date::withTestNow(now()->copy()->startOfYear()->subDay(), fn () => $this->call(DemoMenuReadySeeder::class));
 
         $this->call(SaleOffEventSeeder::class);
         $this->call(OrdersSeeder::class);
+        $this->call(InventoryShowcaseSeeder::class);
         $this->call(DemoCourierSeeder::class);
         $this->call(ReviewsSeeder::class);
         $this->call(DishProposalsSeeder::class);

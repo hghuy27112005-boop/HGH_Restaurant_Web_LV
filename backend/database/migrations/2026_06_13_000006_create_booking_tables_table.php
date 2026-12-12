@@ -57,18 +57,19 @@ return new class extends Migration
                 'waiting_info',
                 'waiting_confirmation',
                 'waiting_payment',
-                'scheduled',
-                'awaiting_review',
-                'confirmed',
-                'rejected',
-                'preparing',
-                'guest_arrived',
-                'compensated',
-                'served',
-                'guest_left',
-                'no_show',
-                'completed',
+                'Scheduled',
+                'Waiting_approval',
+                'Rejected',
+                'Preparing',
+                'Prepared',
+                'Diner_arrived',
+                'Dining',
+                'Compensated',
+                'Guest_left',
+                'No_show',
+                'Completed',
                 'cancelled',
+                'cancellation_pending',
                 'converted_to_delivery',
                 'transfer_requested'
             ])->default('waiting_info');
@@ -94,7 +95,7 @@ return new class extends Migration
                 restaurant_table_id WITH =,
                 tsrange(booking_date + start_time, booking_date + end_time) WITH &&
             )
-            WHERE (booking_status NOT IN ('cancelled', 'converted_to_delivery', 'compensated', 'completed', 'guest_left', 'no_show', 'rejected'))
+            WHERE (booking_status NOT IN ('cancelled', 'converted_to_delivery', 'Compensated', 'Completed', 'Guest_left', 'No_show', 'Rejected'))
         ");
     }
 

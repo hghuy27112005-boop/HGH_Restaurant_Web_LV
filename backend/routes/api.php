@@ -73,9 +73,10 @@ Route::middleware(['auth:sanctum', 'locked'])->group(function () {
     Route::post('cart/check-ingredients', [\App\Http\Controllers\OrderController::class, 'checkCartIngredients']);
 
     // Deliveries
-    Route::post('deliveries/{deliveryId}/report-not-received', [\App\Http\Controllers\DeliveryReceiptController::class, 'reportNotReceived']);
     Route::post('deliveries/{deliveryId}/confirm-received', [\App\Http\Controllers\DeliveryReceiptController::class, 'confirmReceived']);
-    Route::get('courier/deliveries', [\App\Http\Controllers\DeliveryReceiptController::class, 'assigned']);
+    Route::get('courier/deliveries', [\App\Http\Controllers\CourierDeliveryController::class, 'index']);
+    Route::post('courier/deliveries/{deliveryId}/claim', [\App\Http\Controllers\CourierDeliveryController::class, 'claim']);
+    Route::post('courier/deliveries/{deliveryId}/arrived', [\App\Http\Controllers\CourierDeliveryController::class, 'arrived']);
     Route::post('deliveries/{delivery}/preview-modify', [\App\Http\Controllers\DeliveryController::class, 'previewModify']);
     Route::post('deliveries/{delivery}/modify', [\App\Http\Controllers\DeliveryController::class, 'modify']);
 
@@ -121,8 +122,13 @@ Route::middleware(['auth:sanctum', 'locked'])->group(function () {
 
     // Staff task actions authorize by per-user kitchen/dispatch/courier permissions.
     Route::post('admin/bookings/{orderId}/workflow', [\App\Http\Controllers\Admin\OrderWorkflowController::class, 'booking']);
-    Route::get('admin/deliveries/{deliveryId}/receipt-result', [\App\Http\Controllers\Admin\OrderWorkflowController::class, 'deliveryReceiptResult']);
     Route::post('admin/deliveries/{deliveryId}/workflow', [\App\Http\Controllers\Admin\OrderWorkflowController::class, 'delivery']);
+    Route::get('admin/kitchen-orders', [\App\Http\Controllers\KitchenOrderController::class, 'adminQueue']);
+    Route::post('admin/kitchen-orders/dispatch', [\App\Http\Controllers\KitchenOrderController::class, 'dispatchAll']);
+    Route::get('kitchen/orders', [\App\Http\Controllers\KitchenOrderController::class, 'kitchenQueue']);
+    Route::post('kitchen/orders/accept-all', [\App\Http\Controllers\KitchenOrderController::class, 'acceptAll']);
+    Route::post('kitchen/orders/{orderId}/items/{itemId}/prepared', [\App\Http\Controllers\KitchenOrderController::class, 'markItemPrepared']);
+    Route::post('kitchen/orders/{orderId}/complete', [\App\Http\Controllers\KitchenOrderController::class, 'completeOrder']);
     Route::post('booking-delivery-transfers', [\App\Http\Controllers\BookingDeliveryTransferController::class, 'request']);
     Route::post('booking-delivery-transfers/{transferId}/review', [\App\Http\Controllers\BookingDeliveryTransferController::class, 'review']);
     Route::get('admin/booking-delivery-transfers', [\App\Http\Controllers\BookingDeliveryTransferController::class, 'queue']);
@@ -145,12 +151,14 @@ Route::middleware(['auth:sanctum', 'locked', 'admin'])->group(function () {
     Route::get('admin/dashboard/summary', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'summary']);
     Route::get('admin/dashboard/financial-summary', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'financialSummary']);
     Route::get('admin/refunds', [\App\Http\Controllers\Admin\Admin_RefundController::class, 'index']);
+    Route::post('admin/refunds/{refund}/approve-cancellation', [\App\Http\Controllers\Admin\Admin_RefundController::class, 'approveCancellation']);
     Route::post('admin/refunds/{refund}/processing', [\App\Http\Controllers\Admin\Admin_RefundController::class, 'processing']);
     Route::post('admin/refunds/{refund}/complete', [\App\Http\Controllers\Admin\Admin_RefundController::class, 'complete']);
     Route::post('admin/refunds/{refund}/fail', [\App\Http\Controllers\Admin\Admin_RefundController::class, 'fail']);
     Route::get('admin/dashboard/daily', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'daily']);
     Route::get('admin/dashboard/monthly', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'monthly']);
     Route::get('admin/dashboard/top-months', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'topMonths']);
+    Route::get('admin/dashboard/gross-profit-monthly', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'grossProfitWaterfall']);
     Route::get('admin/dashboard/dish-trend', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'dishTrend']);
     Route::get('admin/dashboard/dish-rating-trend', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'dishRatingTrend']);
     Route::get('admin/dashboard/dish-ranking', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'dishRanking']);
@@ -169,11 +177,28 @@ Route::middleware(['auth:sanctum', 'locked', 'admin'])->group(function () {
 
     // Deliveries Management
     Route::get('admin/deliveries', [\App\Http\Controllers\Admin\Admin_DeliveryController::class, 'index']);
+    Route::get('admin/deliveries/dispatch-queue', [\App\Http\Controllers\Admin\Admin_DeliveryController::class, 'dispatchQueue']);
+    Route::post('admin/deliveries/dispatch-all', [\App\Http\Controllers\Admin\Admin_DeliveryController::class, 'dispatchAllToCouriers']);
     Route::get('admin/deliveries/stats', [\App\Http\Controllers\Admin\Admin_DeliveryController::class, 'stats']);
     Route::get('admin/order-task-couriers', [\App\Http\Controllers\Admin\Admin_OrderTaskPermissionController::class, 'couriers']);
     Route::put('admin/users/{userId}/order-task-permissions', [\App\Http\Controllers\Admin\Admin_OrderTaskPermissionController::class, 'update']);
 
     // Stock Management
+    Route::get('admin/stocks/documents/lot-codes', [\App\Http\Controllers\Admin\StockDocumentController::class, 'lotCodes']);
+    Route::get('admin/stocks/ingredients/{id}/details', [\App\Http\Controllers\Admin\Admin_StockController::class, 'ingredientDetails'])->whereNumber('id');
+    Route::post('admin/stocks/documents/preview', [\App\Http\Controllers\Admin\StockDocumentController::class, 'preview']);
+    Route::get('admin/stocks/reservations', [\App\Http\Controllers\Admin\StockReportController::class, 'reservations']);
+    Route::get('admin/stocks/documents', [\App\Http\Controllers\Admin\StockDocumentController::class, 'index']);
+    Route::post('admin/stocks/documents', [\App\Http\Controllers\Admin\StockDocumentController::class, 'store']);
+    Route::post('admin/stocks/documents/{id}/transition', [\App\Http\Controllers\Admin\StockDocumentController::class, 'transition']);
+    Route::get('admin/stocks/documents/{id}/pdf', [\App\Http\Controllers\Admin\StockDocumentController::class, 'pdf']);
+    Route::post('admin/stocks/catalog', [\App\Http\Controllers\Admin\StockCatalogController::class, 'save']);
+    Route::post('admin/stocks/catalog/review-name', [\App\Http\Controllers\Admin\StockCatalogController::class, 'reviewName'])->middleware('throttle:30,1');
+    Route::put('admin/stocks/catalog/{id}', [\App\Http\Controllers\Admin\StockCatalogController::class, 'save']);
+    Route::patch('admin/stocks/catalog/{id}/status', [\App\Http\Controllers\Admin\StockCatalogController::class, 'toggle']);
+    Route::get('admin/stocks/reports', [\App\Http\Controllers\Admin\StockReportController::class, 'index']);
+    Route::get('admin/stocks/reports/dishes', [\App\Http\Controllers\Admin\StockReportController::class, 'dishes']);
+    Route::get('admin/stocks/reports/dishes/{dishId}', [\App\Http\Controllers\Admin\StockReportController::class, 'dishDetails'])->whereNumber('dishId');
     Route::get('admin/stocks/ingredients/by-date', [\App\Http\Controllers\Admin\Admin_StockController::class, 'ingredientsByDate'])->middleware('stock.permission:view');
     Route::get('admin/stocks/ingredients/history', [\App\Http\Controllers\Admin\Admin_StockController::class, 'ingredientHistory'])->middleware('stock.permission:view');
     Route::post('admin/stocks/ingredients/receive', [\App\Http\Controllers\Admin\Admin_StockController::class, 'receive'])->middleware('stock.permission:receive');
@@ -192,6 +217,7 @@ Route::middleware(['auth:sanctum', 'locked', 'admin'])->group(function () {
     Route::get('admin/users', [\App\Http\Controllers\Admin\Admin_UserController::class, 'index']);
 
     // Dishes Management
+    Route::get('admin/dishes/{id}/ingredient-stock', [\App\Http\Controllers\Admin\Admin_StockController::class, 'dishIngredientStock'])->whereNumber('id')->middleware('stock.permission:view');
     Route::get('admin/dishes', [\App\Http\Controllers\DishController::class, 'adminIndex']);
     Route::post('admin/dishes/analyze-ingredients', [\App\Http\Controllers\DishController::class, 'analyzeIngredients']);
     Route::post('admin/dishes/confirm-ingredients', [\App\Http\Controllers\DishController::class, 'confirmIngredients']);

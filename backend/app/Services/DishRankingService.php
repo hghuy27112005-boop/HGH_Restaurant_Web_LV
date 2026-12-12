@@ -15,7 +15,7 @@ class DishRankingService
             ->merge(
                 DB::table('booking_tables')
                     ->where('B_payment_status', 'paid')
-                    ->where('booking_status', 'completed')
+                    ->where('booking_status', \App\Models\BookingTable::persistedStatuses(['completed'])[0])
                     ->pluck('order_id')
             )
             ->unique()

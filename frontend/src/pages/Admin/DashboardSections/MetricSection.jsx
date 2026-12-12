@@ -10,13 +10,22 @@ import { RED, LINE_COLORS, YEAR_OPTIONS, MONTH_OPTIONS, fmtMoney, extractError }
 // Shares completed revenue and completed paid order-count charts.
 const MetricSection = ({ metric }) => {
     const isRevenue = metric === 'revenue';
-    const fmt = (v) => (isRevenue ? fmtMoney(v) : Number(v || 0).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN'));
+    const isProfit = metric === 'gross_profit';
+    const isMoney = isRevenue || isProfit;
+    const fmt = (v) => (isMoney ? fmtMoney(v) : Number(v || 0).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN'));
     const english = document.documentElement.lang === 'en';
-    const names = isRevenue
+    const names = isProfit
         ? {
-            total: i18n.t('Tổng doanh thu', { ns: 'legacy', keySeparator: false }),
-            booking: i18n.t('Doanh thu đặt bàn', { ns: 'legacy', keySeparator: false }),
-            ship: i18n.t('Doanh thu đặt ship', { ns: 'legacy', keySeparator: false }),
+            total: i18n.t('dashboardMetrics.grossProfit'),
+            booking: i18n.t('dashboardMetrics.bookingGrossProfit'),
+            ship: i18n.t('dashboardMetrics.deliveryGrossProfit'),
+            noun: english ? 'Gross profit' : 'Lợi nhuận gộp',
+        }
+        : isRevenue
+        ? {
+            total: i18n.t('dashboardMetrics.revenue'),
+            booking: i18n.t('dashboardMetrics.bookingRevenue'),
+            ship: i18n.t('dashboardMetrics.deliveryRevenue'),
             noun: english ? 'Revenue' : 'Doanh thu',
         }
         : {
@@ -201,7 +210,7 @@ const MetricSection = ({ metric }) => {
                             <XAxis dataKey="label" stroke={RED} />
                             <YAxis
                                 stroke={RED}
-                                width={isRevenue ? 95 : 50}
+                                width={isMoney ? 95 : 50}
                                 allowDecimals={false}
                                 tickFormatter={(v) => Number(v).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN')}
                             />
@@ -234,7 +243,11 @@ const MetricSection = ({ metric }) => {
             {tableYear && (
                 <div className="mt-6">
                     <p className="font-semibold mb-2">
-                        {isRevenue ? i18n.t("Top 3 tháng có doanh thu cao nhất", { ns: 'legacy', keySeparator: false }) : i18n.t("Top 3 tháng có nhiều đơn nhất", { ns: 'legacy', keySeparator: false })}{" " + i18n.t("năm", { ns: 'legacy', keySeparator: false }) + " "}{tableYear}
+                        {isProfit
+                            ? i18n.t('dashboardMetrics.topGrossProfitMonths', { year: tableYear })
+                            : isRevenue
+                                ? i18n.t("Top 3 tháng có doanh thu cao nhất", { ns: 'legacy', keySeparator: false }) + " " + i18n.t("năm", { ns: 'legacy', keySeparator: false }) + " " + tableYear
+                                : i18n.t("Top 3 tháng có nhiều đơn nhất", { ns: 'legacy', keySeparator: false }) + " " + i18n.t("năm", { ns: 'legacy', keySeparator: false }) + " " + tableYear}
                     </p>
                     {topRows.length > 0 ? (
                         <div className="overflow-x-auto">

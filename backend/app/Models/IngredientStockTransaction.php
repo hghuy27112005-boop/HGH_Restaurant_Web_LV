@@ -18,6 +18,7 @@ class IngredientStockTransaction extends Model
         'quantity_before',
         'quantity_deducted',
         'quantity_after',
+        'created_at',
     ];
 
     public $timestamps = false;

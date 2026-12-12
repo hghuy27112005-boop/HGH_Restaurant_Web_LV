@@ -22,7 +22,13 @@ class OrdersSeederStockTest extends TestCase
     {
         $this->travelTo(now()->setDate(2026, 1, 15)->setTime(12, 0));
         User::create(['username' => 'seed-customer', 'email' => 'seed-customer@example.test']);
+        // Replaced tables leave gaps in stable IDs; display numbers start at 1 again.
+        $oldType = \App\Models\TableType::create(['table_type_name' => 'Old table', 'capacity' => 4]);
+        $oldTable = \App\Models\RestaurantTable::create(['table_number' => 999, 'table_type_id' => $oldType->getKey()]);
+        $oldTable->delete();
+        $oldType->delete();
         $this->seed(\Database\Seeders\RestaurantTablesSeeder::class);
+        $this->assertNotEquals(1, \App\Models\RestaurantTable::where('table_number', 1)->value('restaurant_table_id'));
         $type = DishType::create(['type_name' => 'Fixed price', 'supports_tiered_portions' => false]);
         $dish = Dish::create(['dish_name' => 'Seed soup', 'image_url' => '00.jpg', 'type_id' => $type->type_id, 'price' => 15000]);
         $weighed = Ingredient::create(['ingredient_key' => 'glass noodles', 'ingredient_name' => 'Glass noodles', 'quantity_unit' => 'g']);
@@ -45,15 +51,17 @@ class OrdersSeederStockTest extends TestCase
             ->join('restaurant_tables as t', 't.table_number', '=', 'b.table_number')
             ->join('table_types as tt', 'tt.table_type_id', '=', 't.table_type_id')
             ->groupBy('o.order_id', 'o.guest_count', 'o.seating_together')
-            ->selectRaw("o.guest_count, o.seating_together, COUNT(*) AS tables, SUM(tt.capacity) AS capacity, COUNT(DISTINCT concat(t.floor, ':', t.zone_code)) AS areas")
+            ->selectRaw("o.order_id, o.guest_count, o.seating_together, COUNT(*) AS tables, SUM(tt.capacity) AS capacity, json_agg(tt.capacity) AS capacities, json_agg(t.table_number) AS table_numbers, COUNT(DISTINCT concat(t.floor, ':', t.zone_code)) AS areas")
             ->get();
         $this->assertNotEmpty($bookings);
         foreach ($bookings as $booking) {
             $this->assertGreaterThanOrEqual(1, $booking->guest_count);
             $this->assertLessThanOrEqual(40, $booking->guest_count);
             $this->assertLessThanOrEqual(3, $booking->tables);
-            $this->assertGreaterThanOrEqual($booking->guest_count, (int) $booking->capacity);
-            $this->assertLessThan(5, $booking->capacity - $booking->guest_count);
+            $this->assertGreaterThanOrEqual($booking->guest_count, (int) $booking->capacity, json_encode($booking, JSON_UNESCAPED_UNICODE));
+            $this->assertFalse(\App\Services\SeatingPlanner::hasRedundantTable(
+                json_decode($booking->capacities, true, flags: JSON_THROW_ON_ERROR), (int) $booking->guest_count
+            ), json_encode($booking, JSON_UNESCAPED_UNICODE));
             if ($booking->seating_together) $this->assertSame(1, (int) $booking->areas);
         }
 

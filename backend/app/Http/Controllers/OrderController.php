@@ -417,6 +417,7 @@ class OrderController extends Controller
                 'status'         => ($delivery ? $delivery->D_payment_status : ($order->isDelivery() ? $delivery?->D_payment_status : $firstBooking?->B_payment_status)),
                 'refund_request' => $refundRequest ? ['status' => $refundRequest->status, 'amount' => (float) $refundRequest->amount] : null,
                 'created_at'     => $order->created_at,
+                'stock_deducted_at' => $order->stock_deducted_at,
                 'booking_table'  => $firstBooking ? [
                     // Shared info (same for all tables in this order)
                     'booking_date'     => $firstBooking->booking_date?->format('Y-m-d'),

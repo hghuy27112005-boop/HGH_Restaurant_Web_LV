@@ -13,7 +13,7 @@ class Admin_DeliveryController extends Controller
     use ParsesDateFilters;
 
     /** 5 trạng thái đã thanh toán của đơn ship (không gồm waiting_payment). */
-    private const STATUSES = ['awaiting_review', 'scheduled', 'preparing', 'ready_for_pickup', 'shipping', 'awaiting_receipt_otp', 'awaiting_customer', 'delivery_exception', 'completed', 'failed', 'cancelled'];
+    private const STATUSES = ['waiting_approval', 'scheduled', 'preparing', 'prepared', 'shipping', 'awaiting_customer', 'completed', 'rejected', 'cancelled', 'cancellation_pending'];
 
     /**
      * Query gốc: đơn ship đã thanh toán + các bộ lọc dùng chung cho danh sách và thống kê.
@@ -30,9 +30,9 @@ class Admin_DeliveryController extends Controller
         $created = $this->parseDateFilter($request);
 
         $query = Delivery::whereIn('delivery_status', self::STATUSES)->where(function ($payment) {
-            $payment->where('D_payment_status', 'paid')
-                ->orWhere(function ($refundedFailure) {
-                    $refundedFailure->whereIn('delivery_status', ['failed', 'cancelled'])
+                $payment->where('D_payment_status', 'paid')
+                ->orWhere(function ($refunded) {
+                    $refunded->whereIn('delivery_status', ['rejected', 'cancelled'])
                         ->whereIn('D_payment_status', ['refund_pending', 'refunded']);
                 });
         });
@@ -83,10 +83,9 @@ class Admin_DeliveryController extends Controller
             ->paginate((int) $request->get('per_page', 25));
 
         $deliveries->getCollection()->each(function (Delivery $delivery) {
+            $delivery->setAttribute('refund_request', \App\Models\RefundRequest::where('order_id', $delivery->order_id)->first(['refund_request_id', 'status']));
             $delivery->setAttribute('booking_transfer', BookingDeliveryTransfer::with('payments')
                 ->where('order_id', $delivery->order_id)->first());
-            $delivery->setAttribute('receipt_verified_at', \App\Models\DeliveryReceiptCode::where('delivery_id', $delivery->delivery_id)
-                ->whereNotNull('verified_at')->value('verified_at'));
         });
 
         return response()->json([
@@ -124,5 +123,44 @@ class Admin_DeliveryController extends Controller
         }
 
         return response()->json(['data' => $data]);
+    }
+
+    public function dispatchAllToCouriers(Request $request)
+    {
+        if (!$request->user()->hasOrderTaskPermission('dispatch')) abort(403);
+        $published = 0;
+        Delivery::where('delivery_status', 'prepared')
+            ->where('D_payment_status', 'paid')
+            ->whereNull('courier_user_id')
+            ->whereNull('courier_dispatch_published_at')
+            ->orderBy('ready_at')
+            ->chunkById(100, function ($rows) use (&$published) {
+                foreach ($rows as $row) {
+                    $updated = Delivery::whereKey($row->delivery_id)
+                        ->where('delivery_status', 'prepared')
+                        ->whereNull('courier_user_id')
+                        ->whereNull('courier_dispatch_published_at')
+                        ->update(['courier_dispatch_published_at' => now()]);
+                    $published += $updated;
+                }
+            }, 'delivery_id');
+        return response()->json(['status' => 'success', 'published' => $published]);
+    }
+
+    public function dispatchQueue(Request $request)
+    {
+        if (!$request->user()->hasOrderTaskPermission('dispatch')) abort(403);
+
+        $deliveries = Delivery::query()
+            ->where('delivery_status', 'prepared')
+            ->where('D_payment_status', 'paid')
+            ->whereNull('courier_user_id')
+            ->whereNull('courier_dispatch_published_at')
+            ->with('order.bill', 'order.user', 'order.items.dish')
+            ->orderBy('ready_at')
+            ->orderBy('created_at')
+            ->get();
+
+        return response()->json(['data' => $deliveries]);
     }
 }

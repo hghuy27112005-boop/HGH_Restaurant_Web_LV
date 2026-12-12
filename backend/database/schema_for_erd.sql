@@ -230,7 +230,7 @@ CREATE TABLE booking_tables (
     CONSTRAINT booking_tables_order_id_foreign FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE CASCADE,
     CONSTRAINT booking_tables_table_number_foreign FOREIGN KEY (table_number) REFERENCES restaurant_tables(table_number),
     CONSTRAINT "booking_tables_B_payment_status_check" CHECK ("B_payment_status" IN ('unpaid', 'paid', 'refunded')),
-    CONSTRAINT booking_tables_booking_status_check CHECK (booking_status IN ('waiting_info', 'waiting_confirmation', 'waiting_payment', 'scheduled', 'preparing', 'completed', 'cancelled'))
+    CONSTRAINT booking_tables_booking_status_check CHECK (booking_status IN ('waiting_info', 'waiting_confirmation', 'waiting_payment', 'Waiting_approval', 'Rejected', 'Scheduled', 'Preparing', 'Prepared', 'Diner_arrived', 'Dining', 'Completed', 'Guest_left', 'Compensated', 'No_show', 'cancelled', 'cancellation_pending', 'converted_to_delivery', 'transfer_requested'))
 );
 CREATE INDEX booking_tables_booking_date_index ON booking_tables (booking_date);
 CREATE INDEX booking_tables_table_number_index ON booking_tables (table_number);

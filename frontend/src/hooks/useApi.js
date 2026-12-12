@@ -33,7 +33,16 @@ export const useAuth = () => {
                 const savedUser = sessionStorage.getItem('user');
 
                 if (token && savedUser) {
-                    const currentUser = JSON.parse(savedUser);
+                    let currentUser = JSON.parse(savedUser);
+                    if (currentUser.role === 'staff' && typeof currentUser.is_courier !== 'boolean') {
+                        try {
+                            const response = await userAPI.getProfile();
+                            currentUser = { ...currentUser, ...(response.data?.data || {}) };
+                            sessionStorage.setItem('user', JSON.stringify(currentUser));
+                        } catch (profileError) {
+                            console.warn('Could not refresh staff task permissions.', profileError);
+                        }
+                    }
                     setUser(currentUser);
                     if (currentUser.preferred_language) {
                         await i18n.changeLanguage(currentUser.preferred_language);

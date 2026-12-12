@@ -25,7 +25,7 @@ class BookingTableController extends Controller
         return DB::transaction(function () use ($data, $request, $orderId) {
             $locked = BookingTable::where('order_id', $orderId)->orderBy('booking_id')->lockForUpdate()->get();
             $first = $locked->first();
-            if ($first->B_payment_status !== 'paid' || !in_array($first->booking_status, ['confirmed', 'preparing', 'guest_arrived', 'served'], true)) {
+            if ($first->B_payment_status !== 'paid' || !in_array($first->booking_status, ['scheduled', 'preparing', 'prepared', 'diner_arrived', 'dining'], true)) {
                 return response()->json(['message' => PreferredLanguage::fromRequest($request) === 'en' ? 'This booking cannot accept a presence update.' : 'Đặt bàn này hiện không nhận cập nhật tình trạng khách đến.'], 409);
             }
             $at = now();
@@ -36,7 +36,11 @@ class BookingTableController extends Controller
             } else {
                 if (!$first->guest_arrived_at) return response()->json(['message' => PreferredLanguage::fromRequest($request) === 'en' ? 'The restaurant must confirm your arrival first.' : 'Nhà hàng cần xác nhận khách đã đến trước.'], 409);
                 if ($first->customer_leave_reported_at) return response()->json(['status' => 'success']);
-                foreach ($locked as $row) { $row->customer_leave_reported_at = $at; $row->save(); }
+                foreach ($locked as $row) {
+                    $row->customer_leave_reported_at = $at;
+                    if (!$row->ready_at) $row->booking_status = 'guest_left';
+                    $row->save();
+                }
             }
             return response()->json(['status' => 'success']);
         });
@@ -68,7 +72,7 @@ class BookingTableController extends Controller
                 $overlap = DB::table('booking_tables')
                     ->join('bills', 'booking_tables.order_id', '=', 'bills.order_id')
                     ->where(fn ($query) => $query->where('booking_tables.restaurant_table_id', $table->restaurant_table_id)->orWhere(fn ($legacy) => $legacy->whereNull('booking_tables.restaurant_table_id')->where('booking_tables.table_number', (int) $num)))
-                    ->whereNotIn('booking_tables.booking_status', ['cancelled', 'converted_to_delivery', 'compensated', 'completed', 'guest_left', 'no_show', 'rejected'])
+                    ->whereNotIn('booking_tables.booking_status', BookingTable::persistedStatuses(['cancelled', 'converted_to_delivery', 'compensated', 'completed', 'guest_left', 'no_show', 'rejected']))
                     ->where('booking_tables.booking_date', $date)
                     ->when($excludeOrderId, function ($query) use ($excludeOrderId) {
                         $query->where('booking_tables.order_id', '!=', $excludeOrderId);
@@ -109,7 +113,7 @@ class BookingTableController extends Controller
                 ->join('restaurant_tables as rt', 'rt.restaurant_table_id', '=', 'booking_tables.restaurant_table_id')
                 ->where('booking_tables.booking_date', $date)
                 ->where('rt.is_active', true)
-                ->whereNotIn('booking_tables.booking_status', ['cancelled', 'converted_to_delivery', 'compensated', 'completed', 'guest_left', 'no_show', 'rejected'])
+                ->whereNotIn('booking_tables.booking_status', BookingTable::persistedStatuses(['cancelled', 'converted_to_delivery', 'compensated', 'completed', 'guest_left', 'no_show', 'rejected']))
                 ->when($excludeOrderId, function ($query) use ($excludeOrderId) {
                     $query->where('booking_tables.order_id', '!=', $excludeOrderId);
                 })
@@ -120,7 +124,7 @@ class BookingTableController extends Controller
                 ->whereNull('booking_tables.restaurant_table_id')
                 ->whereIn('booking_tables.table_number', RestaurantTable::where('is_active', true)->select('table_number'))
                 ->where('booking_tables.booking_date', $date)
-                ->whereNotIn('booking_tables.booking_status', ['cancelled', 'converted_to_delivery', 'compensated', 'completed', 'guest_left', 'no_show', 'rejected'])
+                ->whereNotIn('booking_tables.booking_status', BookingTable::persistedStatuses(['cancelled', 'converted_to_delivery', 'compensated', 'completed', 'guest_left', 'no_show', 'rejected']))
                 ->when($excludeOrderId, fn ($query) => $query->where('booking_tables.order_id', '!=', $excludeOrderId))
                 ->whereRaw("booking_tables.start_time < ? AND booking_tables.end_time > ?", [$endTime, $startTime])
                 ->pluck('booking_tables.table_number');
@@ -146,7 +150,7 @@ class BookingTableController extends Controller
             ->join('bills', 'booking_tables.order_id', '=', 'bills.order_id')
             ->leftJoin('restaurant_tables as rt', 'rt.restaurant_table_id', '=', 'booking_tables.restaurant_table_id')
             ->where('booking_tables.booking_date', $validated['date'])
-            ->whereNotIn('booking_tables.booking_status', ['cancelled', 'converted_to_delivery', 'compensated', 'completed', 'guest_left', 'no_show', 'rejected'])
+            ->whereNotIn('booking_tables.booking_status', BookingTable::persistedStatuses(['cancelled', 'converted_to_delivery', 'compensated', 'completed', 'guest_left', 'no_show', 'rejected']))
             ->where('booking_tables.B_payment_status', 'paid')
             ->whereRaw('booking_tables.start_time < ? AND booking_tables.end_time > ?', [$validated['end_time'], $validated['start_time']])
             ->where(function ($query) {
@@ -208,7 +212,7 @@ class BookingTableController extends Controller
             ->first();
         if (!$order) return response()->json(['message' => PreferredLanguage::fromRequest($request) === 'en' ? 'You are not authorized to access this order.' : 'Bạn không có quyền truy cập đơn hàng này.'], 403);
         $currentBookings = BookingTable::where('order_id', $order->order_id)->get();
-        if ($currentBookings->isEmpty() || $currentBookings->contains(fn ($row) => !in_array($row->booking_status, ['awaiting_review', 'confirmed'], true) || $row->B_payment_status !== 'paid')) {
+        if ($currentBookings->isEmpty() || $currentBookings->contains(fn ($row) => !in_array($row->booking_status, ['waiting_approval', 'scheduled'], true) || $row->B_payment_status !== 'paid') || $order->stock_deducted_at !== null) {
             return response()->json(['message' => 'Không thể chỉnh sửa đơn hàng ở trạng thái này'], 400);
         }
 
@@ -279,7 +283,7 @@ class BookingTableController extends Controller
                 ->where('user_id', $user->user_id)
                 ->lockForUpdate()
                 ->first();
-            if (!$lockedOrder || $rows->isEmpty() || $rows->contains(fn ($row) => !in_array($row->booking_status, ['awaiting_review', 'confirmed'], true) || $row->B_payment_status !== 'paid')) {
+            if (!$lockedOrder || $rows->isEmpty() || $rows->contains(fn ($row) => !in_array($row->booking_status, ['waiting_approval', 'scheduled'], true) || $row->B_payment_status !== 'paid') || $lockedOrder->stock_deducted_at !== null) {
                 DB::rollBack();
                 return response()->json(['message' => 'Không thể chỉnh sửa đơn hàng ở trạng thái này'], 400);
             }
@@ -298,7 +302,7 @@ class BookingTableController extends Controller
 
             $first = $rows->first();
 
-            if ($rows->contains(fn ($r) => !in_array($r->booking_status, ['awaiting_review', 'confirmed'], true) || $r->B_payment_status !== 'paid')) {
+            if ($rows->contains(fn ($r) => !in_array($r->booking_status, ['waiting_approval', 'scheduled'], true) || $r->B_payment_status !== 'paid') || $lockedOrder->stock_deducted_at !== null) {
                 DB::rollBack();
                 return response()->json(['message' => 'Không thể chỉnh sửa đơn hàng ở trạng thái này'], 400);
             }
@@ -343,7 +347,7 @@ class BookingTableController extends Controller
                 $tableId = $tableRecords->get($tableNumber)->restaurant_table_id;
                 $conflict = DB::table('booking_tables')
                     ->where(fn ($query) => $query->where('restaurant_table_id', $tableId)->orWhere(fn ($legacy) => $legacy->whereNull('restaurant_table_id')->where('table_number', $tableNumber)))
-                    ->whereNotIn('booking_status', ['cancelled', 'converted_to_delivery', 'compensated', 'completed', 'guest_left', 'no_show', 'rejected'])
+                    ->whereNotIn('booking_status', BookingTable::persistedStatuses(['cancelled', 'converted_to_delivery', 'compensated', 'completed', 'guest_left', 'no_show', 'rejected']))
                     ->where('booking_date', $startDate)
                     ->where('order_id', '!=', $order->order_id)
                     ->whereRaw('start_time < ? AND end_time > ?', [$endTime, $startTime])
@@ -426,7 +430,7 @@ class BookingTableController extends Controller
             }
 
             try {
-                if ($lockedOrder->items()->exists()) {
+                if ($first->booking_status !== 'waiting_approval' && $lockedOrder->items()->exists()) {
                     \App\Models\Stock::reserveForOrder($lockedOrder, $startDate, (int) $user->user_id);
                 }
             } catch (\App\Exceptions\StockUnavailableException $e) {

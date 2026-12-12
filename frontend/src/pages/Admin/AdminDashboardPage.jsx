@@ -6,11 +6,11 @@ import { Loading, ErrorMessage } from '../../components/Shared';
 import { AdminPageShell, StatGrid, StatCard } from '../../components/AdminUI';
 import CollapsibleSection from '../../components/CollapsibleSection';
 import MetricSection from './DashboardSections/MetricSection';
-import DishTrendSection from './DashboardSections/DishTrendSection';
 import DishRankingSection from './DashboardSections/DishRankingSection';
 import PeakHoursSection from './DashboardSections/PeakHoursSection';
 import TopUsersSection from './DashboardSections/TopUsersSection';
 import HolidaysSection from './DashboardSections/HolidaysSection';
+import GrossProfitWaterfallSection from './DashboardSections/GrossProfitWaterfallSection';
 import { fmtMoney, extractError } from './DashboardSections/helpers';
 import DishProposalVoteSection from './DashboardSections/DishProposalVoteSection';
 
@@ -19,19 +19,14 @@ const AdminDashboardPage = () => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [summary, setSummary] = useState(null);
-    const [financeSummary, setFinanceSummary] = useState(null);
 
     useEffect(() => {
         (async () => {
             try {
-                const [res, finance] = await Promise.all([
-                    adminAPI.dashboard.summary(),
-                    adminAPI.dashboard.financialSummary(),
-                ]);
-                setSummary(res?.data?.data || null);
-                setFinanceSummary(finance?.data?.data || null);
+                const response = await adminAPI.dashboard.summary();
+                setSummary(response?.data?.data || null);
             } catch (err) {
-                setError(extractError(err, i18n.t("Lỗi tải dashboard", { ns: 'legacy', keySeparator: false })));
+                setError(extractError(err, i18n.t('Lỗi tải dashboard', { ns: 'legacy', keySeparator: false })));
             } finally {
                 setLoading(false);
             }
@@ -40,57 +35,43 @@ const AdminDashboardPage = () => {
 
     if (loading) return <Loading />;
 
+    const monthlyProfit = summary?.completed_month_gross_profit_average;
     return (
-        <AdminPageShell
-            title={t('navigation.dashboard')}
-        >
+        <AdminPageShell title={t('navigation.dashboard')}>
             {error && <ErrorMessage message={error} onClose={() => setError(null)} />}
 
             <StatGrid>
-                <StatCard label={t('dashboardMetrics.ytdRevenue')} value={fmtMoney(summary?.total_revenue)} icon="fa-sack-dollar" tone="green" />
+                <StatCard label={t('dashboardMetrics.ytdGrossProfit')} value={fmtMoney(summary?.ytd_gross_profit)} icon="fa-sack-dollar" tone="green" />
                 <StatCard label={t('dashboardMetrics.ytdCompletedOrders')} value={Number(summary?.total_orders || 0).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN')} icon="fa-receipt" tone="purple" />
-                <StatCard label={t('dashboardMetrics.ytdBookingRevenue')} value={fmtMoney(summary?.booking_revenue)} icon="fa-chair" tone="blue" />
-                <StatCard label={t('dashboardMetrics.ytdDeliveryRevenue')} value={fmtMoney(summary?.ship_revenue)} icon="fa-motorcycle" tone="yellow" />
+                <StatCard label={t('dashboardMetrics.monthlyAverageGrossProfit')} value={monthlyProfit == null ? t('dashboardMetrics.noData') : fmtMoney(monthlyProfit)} icon="fa-chart-column" tone="blue" />
             </StatGrid>
 
-            <CollapsibleSection title={t('refunds.dashboardTitle')} icon="fa-scale-balanced">
-                <StatGrid>
-                    <StatCard label={<span>{t('refunds.grossVnpay')}</span>} value={fmtMoney(financeSummary?.vnpay_gross_collected)} icon="fa-money-bill-transfer" tone="blue" />
-                    <StatCard label={<span>{t('refunds.vnpayRefunds')}</span>} value={fmtMoney(financeSummary?.vnpay_refunds_completed)} icon="fa-rotate-left" tone="yellow" />
-                    <StatCard label={<span>{t('refunds.netRevenue')}</span>} value={fmtMoney(financeSummary?.net_order_revenue)} icon="fa-chart-line" tone="green" />
-                </StatGrid>
+            <CollapsibleSection title={t('dashboardMetrics.grossProfit')} icon="fa-chart-line">
+                <MetricSection metric="gross_profit" />
             </CollapsibleSection>
 
-            <CollapsibleSection title={i18n.t("Doanh thu", { ns: 'legacy', keySeparator: false })} icon="fa-chart-line">
-                <MetricSection metric="revenue" />
+            <CollapsibleSection title={t('dashboardMetrics.waterfallTitle')} icon="fa-chart-column">
+                <GrossProfitWaterfallSection />
             </CollapsibleSection>
 
             <CollapsibleSection title={t('dashboardMetrics.completedOrders')} icon="fa-receipt">
                 <MetricSection metric="orders" />
             </CollapsibleSection>
 
-            <CollapsibleSection title={i18n.t("Xu hướng món ăn", { ns: 'legacy', keySeparator: false })} icon="fa-arrow-trend-up">
-                <DishTrendSection kind="sales" />
-            </CollapsibleSection>
-
-            <CollapsibleSection title={i18n.t("Món ăn được yêu thích", { ns: 'legacy', keySeparator: false })} icon="fa-heart">
-                <DishTrendSection kind="rating" />
-            </CollapsibleSection>
-
-            <CollapsibleSection title={i18n.t("Thống kê theo thực đơn", { ns: 'legacy', keySeparator: false })} icon="fa-utensils">
+            <CollapsibleSection title={t('dashboardMetrics.dishPerformanceTitle')} icon="fa-utensils">
                 <DishRankingSection />
             </CollapsibleSection>
 
-            <CollapsibleSection title={i18n.t("Khung giờ cao điểm", { ns: 'legacy', keySeparator: false })} icon="fa-clock">
+            <CollapsibleSection title={i18n.t('Khung giờ cao điểm', { ns: 'legacy', keySeparator: false })} icon="fa-clock">
                 <PeakHoursSection />
             </CollapsibleSection>
 
-            <CollapsibleSection title={i18n.t("Xếp hạng người dùng", { ns: 'legacy', keySeparator: false })} icon="fa-ranking-star">
-                <TopUsersSection />
+            <CollapsibleSection title={t('dashboardMetrics.holidaysTitle')} icon="fa-calendar-days">
+                <HolidaysSection />
             </CollapsibleSection>
 
-            <CollapsibleSection title={i18n.t("Ngày nghỉ lễ", { ns: 'legacy', keySeparator: false })} icon="fa-calendar-days">
-                <HolidaysSection />
+            <CollapsibleSection title={t('dashboardMetrics.topUsersTitle')} icon="fa-ranking-star">
+                <TopUsersSection />
             </CollapsibleSection>
 
             <DishProposalVoteSection />

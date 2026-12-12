@@ -17,6 +17,9 @@ return new class extends Migration
             $table->json('aliases')->nullable();
             $table->boolean('is_add_on')->default(false)->index();
             $table->boolean('is_active')->default(true)->index();
+            $table->boolean('is_discontinued')->default(false)->index();
+            $table->decimal('minimum_stock', 18, 3)->default(0);
+            $table->unsignedInteger('expiry_warning_days')->default(30);
             $table->string('quantity_category', 24)->default('fixed')->index();
             $table->string('quantity_unit', 12)->nullable();
             $table->string('stock_kind', 12)->nullable();

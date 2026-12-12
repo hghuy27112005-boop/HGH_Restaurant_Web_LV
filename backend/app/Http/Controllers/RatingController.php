@@ -243,7 +243,7 @@ class RatingController extends Controller
                         $booking->selectRaw('1')
                             ->from('booking_tables')
                             ->whereColumn('booking_tables.order_id', 'orders.order_id')
-                            ->whereIn('booking_tables.booking_status', ['scheduled', 'preparing', 'completed'])
+                            ->whereIn('booking_tables.booking_status', \App\Models\BookingTable::persistedStatuses(['scheduled', 'preparing', 'completed']))
                             ->where('booking_tables.B_payment_status', 'paid')
                             ->whereRaw('(booking_tables.booking_date + booking_tables.start_time) >= ?', [$monthStart->format('Y-m-d H:i:s')])
                             ->whereRaw('(booking_tables.booking_date + booking_tables.start_time) < ?', [$nextMonth->format('Y-m-d H:i:s')])

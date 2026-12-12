@@ -22,7 +22,15 @@ Các đường dẫn trong bảng tương đối so với gốc repository. Ki�
 | `/` Trang chủ | `pages/Home/HomeApp.jsx`, `components/Footer.jsx` | `DishController::index`, `DishRankingService`; có banner không gian và bestseller; lịch sự kiện ở `/updates` |
 | `/login` đăng nhập/đăng ký | `pages/Auth/LoginPage.jsx` | `AuthController::login/register/logout`, Google/Facebook auth; giới hạn đăng ký, duy nhất phiên đăng nhập |
 | `/forgot-password` | `pages/Auth/ForgotPasswordPage.jsx` | `AuthController::sendResetOtp/verifyResetOtp/resetPassword`, `PasswordResetOtp`; hạn mã/gửi lại, số lần sai, khóa OTP khác khóa tài khoản |
-| `/menu` | `pages/Menu/MenuPage.jsx`, `FavoriteRecommendations.jsx` | `DishController::index`, `RecommendationController`, `RatingController`, `SellableDishService`; món active + published vẫn hiện khi hết tồn nhưng nhận cờ `can_order=false`, nhãn Hết hàng và nút đặt bị khóa; 1–3 yêu thích, tối đa 6 gợi ý, loại trừ đánh giá thấp |
+| Dịch nội dung khi tạo món chính thức (09/12/2026) | `pages/Admin/AdminMenuManagement.jsx` (giữ luồng sinh nguyên liệu/công thức/định lượng) | `DishController::saveRecipeDraft/publishRecipeDraft`, `DishAiDraftCache`; lưu nháp không gọi dịch. Tạo món kiểm tra dữ liệu rồi mới dịch ngôn ngữ còn thiếu; lỗi dịch giữ nguyên nháp, món chưa được tạo. Bản song ngữ lưu thành phiên bản mới để giữ snapshot nháp bất biến; món tạo xong vẫn ẩn. Không đổi schema hoặc tuyến khách. |
+| Thực đơn: Xem tồn nguyên liệu của món (09/12/2026) | `pages/Admin/AdminMenuManagement.jsx`, `DishIngredientStockModal.jsx`; bỏ tìm theo tên món khỏi `InventorySearch.jsx`, `InventoryWorkspace.jsx` | `Admin_StockController::dishIngredientStock/ingredientsByDate`, `InventoryDishIngredients::idsForDish`; nút Xem tồn / Stock theo ID món, modal dùng cùng số tồn/đang giữ/khả dụng và trạng thái với Kho, không có thao tác sửa. Hỗ trợ món ẩn và nháp đủ công thức/định lượng, chỉ trả nguyên liệu đã có trong danh mục Kho. Lưu nháp vẫn bắt buộc đủ danh sách, công thức và định lượng; không đổi schema hay tuyến khách. |
+| Loại định lượng theo từng món (09/12/2026) | `pages/Admin/AdminMenuManagement.jsx`; không thêm điều khiển phía khách | `DishController`, `TieredRecipeService`, `DraftIngredientResolver`; admin sửa loại cố định/tinh bột/đạm/nấm/khác cho từng món; đơn vị, giá vốn lấy từ Kho. Lựa chọn lưu trong snapshot công thức hiện có và cờ `is_variable`, không đổi schema/danh mục kho. Ba tệp kiến thức khách đồng bộ `[recipe_portion_categories]`; không đổi route hay đường kịch bản. |
+| Bản nháp công thức và tái sử dụng AI (09/12/2026) | `pages/Admin/AdminMenuManagement.jsx`, `dishRecipeQuantities.js` | `DishController::analyzeIngredients/previewTieredDishRecipe/saveRecipeDraft/publishRecipeDraft`, `DishAiDraftCache`; đọc danh sách từ nháp không tạo nguyên liệu/quy tắc kho, ô rỗng nhận gợi ý còn số đã nhập được giữ, lỗi AI không xóa form. Kết quả AI cùng đầu vào được tái sử dụng 24 giờ theo tài khoản; lỗi dịch vụ chờ 1 phút trước khi thử lại cùng đầu vào. Không đổi tuyến/kịch bản khách. |
+| Xác nhận nguyên liệu không sửa danh mục Kho (09/12/2026) | `pages/Admin/AdminMenuManagement.jsx`, `pages/Rating/DishProposalBuilder.jsx` | `DishController::confirmIngredients/discardConfirmedIngredients`, `DishProposalController::confirmIngredients/previewRecipe/discardIngredients`; xác nhận chỉ dò danh mục, tên chưa có lưu trong nháp/cache đề xuất; không tạo hoặc xóa nguyên liệu Kho. Ba tệp khách đồng bộ mục `[ingredient_confirmation_no_catalog_mutation]`; không đổi route hay kịch bản khách. |
+| Giải nhất bình chọn, không tự đề cập phần thưởng (10/12/2026) | Chuông thông báo, `/profile/ratings`, chatbot | `DishProposalController::notifyMonthlyVoteResult`, `UserNotificationController`, `GeminiChatbotService::answerDishVoteInquiry/answerFreeform`; công bố/chúc mừng chỉ nêu kết quả. Chatbot chỉ xác nhận không có phần thưởng khi khách hỏi trực tiếp; không hứa điểm/tiền/quà theo lịch sử cũ. Đồng bộ ba tệp khách; không đổi route hay kịch bản. |
+| Món trúng bình chọn dùng luồng món thường (10/12/2026) | `pages/Admin/AdminMenuManagement.jsx` | Cùng form và nút Lưu nháp/Tạo món; giữ nguyên liệu chưa có trong Kho trong nháp, tạo nguyên liệu và nhập kho riêng, mở bán kiểm tra tồn. `DishController::saveRecipeDraft/publishRecipeDraft/toggleStatus`; ba tệp khách đồng bộ `[winning_dish_draft_workflow]`, không đổi route hoặc kịch bản khách. |
+| Món nháp và món mới chưa bật bán (09/12/2026) | `pages/Admin/AdminMenuManagement.jsx`; khách vẫn xem tại `pages/Menu/MenuPage.jsx`, `DishDetailPage.jsx` | `DishController::saveRecipeDraft/latestRecipeDraft/publishRecipeDraft/toggleStatus`, `DraftIngredientResolver`; lưu nháp giữ đủ nguyên liệu chưa có trong Kho, tạo chính thức vẫn ẩn và chưa đòi tồn kho; bật bán là bước riêng kiểm tra đủ tồn. Kiến thức đồng bộ tại `[menu_draft_visibility]` trong ba tệp khách; không thêm trang hay đường kịch bản khách. |
+| `/menu` | `pages/Menu/MenuPage.jsx`, `FavoriteRecommendations.jsx` | `DishController::index`, `RecommendationController`, `RatingController`, `SellableDishService`; món active + published vẫn hiện khi hết tồn nhưng nhận cờ `can_order=false`, nhãn Hết hàng và nút đặt bị khóa; bộ lọc còn hàng dựa trên `can_order`; 1–3 yêu thích, tối đa 6 gợi ý, loại trừ đánh giá thấp |
 | `/updates` Cập nhật thông tin (yêu cầu đăng nhập) | `pages/Customer/CustomerUpdatesPage.jsx`, `components/Navbar.jsx`, `components/ProtectedRoute.jsx` | `RestaurantGalleryController`, `BookingTableController::getPublicOccupiedTables`, `SaleOffEventController`; gallery bàn/availability/sự kiện yêu cầu Sanctum và không cho cache công khai; endpoint ảnh không gian công khai chỉ trả cover photos |
 | `/dish-details/:id?` | `pages/Menu/DishDetailPage.jsx` | `DishController::show`, `SellableDishService`, `TieredRecipeService`; món chưa có recipe published bị ẩn/không mở được; xem công thức nhà hàng, chọn khẩu phần/giá và snapshot định lượng theo tier |
 | `/cart` | `pages/Cart/CartLayout.jsx`, `utils/cartStorage.js` | Hai giỏ riêng theo tài khoản, tự chọn giỏ có việc; rỗng vẫn vào tab xem đơn cũ được |
@@ -37,7 +45,7 @@ Các đường dẫn trong bảng tương đối so với gốc repository. Ki�
 | `/profile/ratings` | `pages/Rating/RatingPage.jsx`, `components/CollapsibleSection.jsx`, `pages/Rating/DishProposalBuilder.jsx` | `RatingController`, `DishProposalController`, `BookingTable`, `ContentModerationService`; đủ điều kiện đánh giá theo đơn/tháng, danh sách món chưa đủ điều kiện, đề xuất và bình chọn món mới; không còn khu công thức cộng đồng hoặc chức năng chia sẻ công thức |
 | `/menu` | `pages/Menu/MenuPage.jsx` | `RatingController::eligibleDishes`; bộ lọc đăng nhập chỉ hiện món đã ăn trong tháng |
 | `/payment-result`, `/profile/refunds` | `pages/Payment/PaymentResultPage.jsx`, `pages/User/CustomerRefundsPage.jsx`, `pages/Admin/Orders/AdminRefundsTab.jsx` | `VnpayController`, `RefundController`, `Admin_RefundController`, `OrderWorkflowController`; theo dõi yêu cầu VNPay qua pending → processing → refunded → refund_received |
-| Cài đặt, chuông | `components/SettingsMenu.jsx`, `NotificationCenter.jsx`, `i18n.js` | `UserController::updatePreferredLanguage`, `UserNotificationController`, `UserNotificationService`; cài nhận tin cần Lưu, mã nhận hàng bắt buộc qua web và email tùy chọn |
+| Cài đặt, chuông | `components/SettingsMenu.jsx`, `NotificationCenter.jsx`, `i18n.js` | `UserController::updatePreferredLanguage`, `UserNotificationController`, `UserNotificationService`; cài nhận email cần Lưu, thông báo web luôn bật |
 | Chat, ảnh, lịch sử | `components/Chatbot/ChatbotWidget.jsx`, `sendVisualJob.js`, `ImageLibrary.jsx`, `SaveInvoiceMenu.jsx` | `ChatbotController`, `ChatVisualContext`, `ChatImageStorage`, `SavedInvoiceLibrary`, `ContentModerationService`; câu hỏi địa chỉ giao chỉ được miễn cảnh cáo khi mã hóa đơn được xác thực thuộc đơn ship của tài khoản; yêu cầu ID khách vẫn bị chặn; phạm vi, sở hữu, ngày chat, ảnh mới/ảnh cũ, xóa ảnh khác hủy đơn |
 
 ## Những điểm cần giữ đúng khi thay đổi code
@@ -156,6 +164,17 @@ Sửa lỗi xác nhận tạo đơn: `OrderCodeGenerator::generateBillId` khóa 
 - CustomerWebsiteKnowledge::PAGE_TOPICS đưa /profile/refunds tới các mục hủy và lịch sử.
 - Trạng thái: pending → processing → refunded → refund_received. Admin gửi yêu cầu hoàn qua VNPay; chỉ kết quả API có chữ ký hợp lệ mới ghi nhận refunded. Khách xác nhận nhận tiền sau khi khoản tiền thực sự về tài khoản; không khẳng định có tiền về chỉ từ trạng thái provider chấp nhận yêu cầu.
 
+## Chấp nhận yêu cầu hủy đơn (07/12/2026)
+- Nguồn hành vi/điều kiện: customer_rules.txt mục [payment_refund]; nguồn vị trí/thao tác: customer_layout.txt phần đơn đã đặt và /profile/refunds; nguồn tư vấn: website_knowledge.txt mục Thanh toán và hoàn tiền.
+- Khách gửi yêu cầu thì đặt bàn/ship chuyển sang `cancellation_pending`; khóa chỉnh/hủy/chuyển và báo admin qua web notification. Admin chấp nhận trong modal chi tiết đơn mới chuyển đơn sang `cancelled`, payment sang `refund_pending`, yêu cầu RefundRequest sang `pending` và giải phóng giữ kho.
+- Từ đó tiếp tục quy trình VNPay `pending → processing → refunded → refund_received`; admin không có nhánh từ chối yêu cầu hủy khách.
+
+## Bếp nhận nấu và trạng thái đặt bàn (07/12/2026)
+- Nguồn hành vi/điều kiện: customer_rules.txt mục [booking], [payment_refund], [modify], [cancel]; nguồn vị trí/trạng thái thẻ: customer_layout.txt phần Giỏ hàng / Các đơn đã đặt; nguồn tư vấn: website_knowledge.txt mục Đặt bàn và Thanh toán và hoàn tiền.
+- Sau thanh toán booking là `waiting_approval`; admin nhận thành `scheduled`, bếp nhận nấu mới consume kho, admin xác nhận thành `preparing`, bếp báo đủ phần và admin xác nhận món sẵn sàng thành `prepared`. Khi khách báo đến và admin xác nhận, trạng thái là `diner_arrived`; kết hợp món sẵn sàng/khách đến tạo `dining`.
+- Khách báo muốn rời đi trước khi món sẵn sàng được lưu trạng thái nội bộ `guest_left`; admin xác nhận bồi thường trực tiếp tại nhà hàng thành `compensated`. Nhãn nội bộ này không được đưa vào bộ lọc hay trạng thái khách. Khi đã bắt đầu nấu, hủy/chỉnh booking không còn hợp lệ.
+- Chỉ mục: `CustomerWebsiteKnowledge::PAGE_TOPICS` không đổi; nội dung thêm vào các mục booking/payment/modify/cancel hiện có.
+
 ## Chuyển đặt bàn sang giao hàng (02/12/2026)
 - Nguồn điều kiện: customer_rules.txt mục [booking_delivery_transfer]; nguồn thao tác: customer_layout.txt trang /profile/orders; nguồn tư vấn: website_knowledge.txt mục Chuyển đặt bàn sang giao hàng.
 - CustomerWebsiteKnowledge::PAGE_TOPICS cho /profile/orders bổ sung booking/delivery để tư vấn deadline, trạng thái yêu cầu và báo phí.
@@ -170,23 +189,34 @@ Sửa lỗi xác nhận tạo đơn: `OrderCodeGenerator::generateBillId` khóa 
 - Transfer được gửi sau thanh toán tới trước `end_time` nếu đơn chưa terminal/cancelled, kể cả đã bắt đầu chuẩn bị. Hủy do món trễ được nhà hàng bồi thường trực tiếp, không tạo refund VNPay.
 - Hoàn hủy qua VNPay cần phản hồi API có chữ ký hợp lệ; thiếu metadata, timeout hoặc trạng thái chưa cuối cùng vẫn giữ yêu cầu đang xử lý để đối soát.
 
-## OTP nhận đơn giao (03/12/2026)
-- Nguồn hành vi: customer_rules.txt mục [delivery_receipt]; thao tác: customer_layout.txt mục Mã nhận đơn giao; tư vấn: website_knowledge.txt mục Mã OTP nhận hàng.
-- Backend: `DeliveryReceiptCode`, `OrderWorkflowController`, `DeliveryReceiptController`; web notification luôn bắt buộc, email theo tùy chọn; mã không xuất hiện trong giao diện/API của khách vận hành.
-- `/profile/orders` được đưa vào PAGE_TOPICS cho delivery_receipt. Không hướng dẫn khách đọc mã trước khi nhận món/trả phí shipper; mã sai/hết hạn/báo chưa nhận chuyển sang điều phối xác minh.
+## Điều phối shipper và xác nhận nhận hàng (07/12/2026)
+- Nguồn hành vi: customer_rules.txt mục `[delivery_dispatch]`; thao tác: customer_layout.txt mục Xác nhận nhận đơn ship; tư vấn: website_knowledge.txt mục Luồng đơn ship.
+- Backend: `CourierDeliveryController`, `OrderWorkflowController`, `DeliveryReceiptController`; hàng đợi chỉ gồm đơn `prepared` được admin công bố. Claim là phân công riêng; arrival giữ nguyên `shipping`; khách xác nhận mới chuyển `completed`.
+- OTP, `failed` và `delivery_exception` đã bị gỡ khỏi workflow. `/profile/orders` chỉ giữ chủ đề `delivery`; không thêm `script_nodes.json` vì đường đi chatbot không đổi.
 
 ## Điều chỉnh giờ giao dự tính và xử lý món no-show (03/12/2026)
 - Nguồn thao tác khách: customer_layout.txt phần /cart và chuông thông báo; nguồn tư vấn: website_knowledge.txt phần luồng đơn và delivery; quy tắc chatbot: customer_rules.txt mục [delivery_reschedule_notice].
 - Điều phối phải nhập lý do khi đổi lịch; event workflow lưu mốc dự tính cũ/mới và khách nhận thông báo ở chuông website. Mốc thực tế không bị thay bởi lịch dự tính.
 - Bếp có thể ghi nhận món no-show là xử lý suất nhân viên hoặc hao hụt bằng event riêng; đây là ghi chú vận hành, không sửa sổ kho và không xác nhận món đã nấu.
-- Giao thất bại/ngoại lệ được điều phối chốt là terminal `failed`; tiền món dùng RefundRequest VNPay qua hàng đợi admin. Phí ship trực tiếp với shipper không đưa vào hoàn của nhà hàng.
+- Yêu cầu hủy vẫn dùng luồng hủy/hoàn VNPay chung; không mô tả nhánh giao thất bại trong luồng mới.
 
 ## Hạn mức thao tác tuần (02/12/2026)
 - Rules: customer_rules.txt mục [weekly_actions]; vị trí: customer_layout.txt phần /profile; hướng dẫn: website_knowledge.txt mục Hạn mức thao tác khách hàng.
 - /profile hiển thị quota khả dụng: hủy và chuyển đặt bàn sang giao dùng chung; chỉnh sửa độc lập. Tuần lịch bắt đầu thứ Hai theo múi giờ app.
 - Pending cancellation/refund và booking transfer được tính là lượt giữ chỗ; chỉ hoàn tất/được điều phối chấp nhận mới tiêu hao. Admin từ chối và lỗi hoàn tiền không tiêu hao.
 
-## Luồng vận hành đơn ship và xác nhận nhận hàng (05/12/2026)
-- Nguồn hành vi/điều kiện: `customer_rules.txt` mục `[delivery]` và `[delivery_receipt]`; thao tác: `customer_layout.txt` phần Giỏ hàng/Đặt ship, Lịch sử giao dịch và Mã nhận đơn giao; tư vấn: `website_knowledge.txt` mục Luồng đơn ship; `/profile/orders` đã có chủ đề `delivery` và `delivery_receipt` trong `CustomerWebsiteKnowledge::PAGE_TOPICS`.
-- `/cart/deliveries`, `/profile/orders`, `DeliveryReceiptController`, `OrderWorkflowController`, `Delivery`, `Stock`, `UserNotificationService` cùng mô tả trạng thái và hành động nhận hàng. Đơn không hẹn giữ trống các mốc dự kiến tới lúc bếp bắt đầu; mốc nấu thực tế tách khỏi ETA.
-- OTP được gửi tới khách và courier được gán; sau xác thực, khách xác nhận nhận hàng trên Đặt ship hoặc Lịch sử. Không cập nhật `script_nodes.json`: đường kịch bản chatbot không đổi.
+## Luồng vận hành đơn ship và xác nhận nhận hàng (07/12/2026)
+- Nguồn hành vi/điều kiện: `customer_rules.txt` mục `[delivery]` và `[delivery_dispatch]`; thao tác: `customer_layout.txt` phần Giỏ hàng/Đặt ship, Lịch sử giao dịch và Xác nhận nhận đơn ship; tư vấn: `website_knowledge.txt` mục Luồng đơn ship; `/profile/orders` giữ chủ đề `delivery` trong `CustomerWebsiteKnowledge::PAGE_TOPICS`.
+- `/cart/deliveries`, `/profile/orders`, `CourierDeliveryController`, `OrderWorkflowController`, `Delivery`, `Stock` cùng mô tả trạng thái và hành động nhận hàng. Đơn không hẹn giữ trống các mốc dự kiến tới lúc bếp bắt đầu; mốc nấu thực tế tách khỏi ETA.
+- Admin công bố đơn `prepared`; shipper claim riêng; admin bắt đầu giao → shipper báo tới (trạng thái giữ `shipping`) → admin xác nhận hàng đến → khách xác nhận hoàn tất. Không cập nhật `script_nodes.json`: đường kịch bản chatbot không đổi.
+
+## Nguồn kho liên kết đơn (08/12/2026)
+
+| Nguồn | Nội dung kiểm chứng |
+| --- | --- |
+| `InventoryLedgerService`, `StockDocumentService`, `Stock`, `SellableDishService` | Giữ và xuất theo lô; phiếu chế biến gắn cùng đơn; chặn nguyên liệu ngừng dùng; không trừ lần nữa khi giao/hoàn tất |
+| `StockDocumentController`, `InventoryWorkspace` | Phiếu nhập/xuất và PDF chỉ trong Admin, không có đường đi mới cho khách |
+
+Chỉ mục `stock` của các trang món/đặt bàn/giao hàng tiếp tục sử dụng; kịch bản điều hướng khách không thay đổi.
+
+- Ngày 09/12/2026: đối chiếu mốc giữ nguyên liệu tại Admin/OrderWorkflowController::booking/delivery, VnpayController và Stock; cập nhật customer_rules.txt, customer_layout.txt, website_knowledge.txt. Thanh toán không giữ, Admin duyệt mới giữ, bếp nhận nấu mới trừ tồn.

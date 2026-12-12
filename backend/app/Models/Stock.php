@@ -46,7 +46,9 @@ class Stock extends Model
         $delivery = Delivery::where('order_id', $order->order_id)->first();
         if (!$delivery) return $fallback;
         if (!$delivery->preferred_delivery_time) return $fallback;
-        $cookAt = $delivery->cooking_at;
+        // `preparation_estimated_at` is the scheduled estimate; `cooking_at` is
+        // a legacy fallback and must not be treated as the actual start time.
+        $cookAt = $delivery->preparation_estimated_at ?? $delivery->cooking_at;
         if (!$cookAt) {
             $draft = $delivery->replicate();
             $draft->applyCookingSchedule($now);
@@ -169,13 +171,13 @@ class Stock extends Model
             if (!$snapshot) throw ValidationException::withMessages(['ingredients' => 'A measured recipe in g/ml is required before inventory can be checked.']);
             foreach ($snapshot as $line) {
                 $id = (int) ($line['ingredient_id'] ?? 0);
-                $quantity = (float) ($line['quantity'] ?? 0);
+                $quantity = (string) ($line['quantity'] ?? 0);
                 $unit = (string) ($line['unit'] ?? '');
-                if ($id < 1 || !is_finite($quantity) || $quantity <= 0 || !in_array($unit, ['g', 'ml'], true)) {
+                if ($id < 1 || !is_numeric($quantity) || $quantity <= 0 || !in_array($unit, ['g', 'ml'], true)) {
                     throw ValidationException::withMessages(['ingredients' => 'Recipe inventory quantities must be positive and measured in g or ml.']);
                 }
                 $ingredient = Ingredient::whereKey($id)->first();
-                if (!$ingredient || $ingredient->approval_status !== 'approved' || $ingredient->quantity_unit !== $unit) {
+                if (!$ingredient || $ingredient->is_discontinued || $ingredient->approval_status !== 'approved' || $ingredient->quantity_unit !== $unit) {
                     throw ValidationException::withMessages(['ingredients' => 'Recipe ingredient must be approved in the catalog and match its standard unit.']);
                 }
                 $orderItemId = $attributeOrderItems ? (int) ($item['order_item_id'] ?? 0) : 0;
@@ -189,11 +191,11 @@ class Stock extends Model
                     ...($attributeOrderItems ? ['order_item_id' => $orderItemId] : []),
                 ];
                 if ($requirements[$key]['unit'] !== $unit) throw ValidationException::withMessages(['ingredients' => 'An ingredient cannot use multiple stock units.']);
-                $requirements[$key]['quantity'] += $quantity * $itemQty;
+                $requirements[$key]['quantity'] = \App\Support\StockDecimal::add($requirements[$key]['quantity'], \App\Support\StockDecimal::mul($quantity, $itemQty));
             }
         }
         uasort($requirements, fn (array $a, array $b) => [$a['ingredient_id'], $a['order_item_id'] ?? 0] <=> [$b['ingredient_id'], $b['order_item_id'] ?? 0]);
-        foreach ($requirements as &$line) $line['quantity'] = round($line['quantity'], 3);
+        foreach ($requirements as &$line) $line['quantity'] = \App\Support\StockDecimal::value($line['quantity']);
         return array_values($requirements);
     }
 

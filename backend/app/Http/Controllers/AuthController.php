@@ -77,7 +77,7 @@ class AuthController extends Controller
             return response()->json([
                 'success' => true,
                 'message' => 'Đăng nhập thành công',
-                'user' => $user,
+                'user' => [...$user->toArray(), 'is_courier' => $user->role === 'staff' && $user->hasOrderTaskPermission('courier')],
                 'token' => $token,
                 'role' => $user->role
             ]);

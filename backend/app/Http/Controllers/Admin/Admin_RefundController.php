@@ -10,6 +10,7 @@ use App\Models\OrderWorkflowEvent;
 use App\Models\Order;
 use App\Models\RefundRequest;
 use App\Models\User;
+use App\Models\Stock;
 use App\Services\UserNotificationService;
 use App\Services\VnpayRefundService;
 use App\Support\PreferredLanguage;
@@ -19,10 +20,61 @@ use Illuminate\Validation\ValidationException;
 
 class Admin_RefundController extends Controller
 {
+    public function approveCancellation(Request $request, int $refundId)
+    {
+        abort_unless($request->user()?->hasOrderTaskPermission('dispatch'), 403);
+        $actorId = (int) $request->user()->getKey();
+        $english = PreferredLanguage::fromRequest($request) === 'en';
+        $refund = DB::transaction(function () use ($refundId, $actorId, $english) {
+            $refund = RefundRequest::whereKey($refundId)->lockForUpdate()->firstOrFail();
+            if (!$refund->customer_cancelled || $refund->status !== 'cancellation_pending') {
+                throw ValidationException::withMessages(['refund' => $english ? 'This cancellation is no longer awaiting approval.' : 'Yêu cầu không còn chờ chấp nhận hủy.']);
+            }
+            $order = Order::with('bill')->whereKey($refund->order_id)->lockForUpdate()->firstOrFail();
+            if ($order->stock_deducted_at) {
+                throw ValidationException::withMessages(['order' => $english ? 'The order has started cooking and cannot be cancelled through this flow.' : 'Đơn đã bắt đầu nấu nên không thể chấp nhận hủy theo luồng này.']);
+            }
+
+            if ($order->order_type === 'delivery' || Delivery::where('order_id', $order->order_id)->exists()) {
+                $delivery = Delivery::where('order_id', $order->order_id)->lockForUpdate()->firstOrFail();
+                if ($delivery->delivery_status !== 'cancellation_pending') throw ValidationException::withMessages(['order' => $english ? 'The delivery status has changed.' : 'Trạng thái đơn ship đã thay đổi.']);
+                $delivery->delivery_status = 'cancelled';
+                $delivery->D_payment_status = 'refund_pending';
+                $delivery->save();
+            } else {
+                $bookings = BookingTable::where('order_id', $order->order_id)->lockForUpdate()->get();
+                if ($bookings->isEmpty() || $bookings->contains(fn ($booking) => $booking->booking_status !== 'cancellation_pending')) {
+                    throw ValidationException::withMessages(['order' => $english ? 'The booking status has changed.' : 'Trạng thái đặt bàn đã thay đổi.']);
+                }
+                foreach ($bookings as $booking) {
+                    $booking->booking_status = 'cancelled';
+                    $booking->B_payment_status = 'refund_pending';
+                    $booking->save();
+                }
+            }
+
+            $refund->status = 'pending';
+            $refund->processed_by = $actorId;
+            $refund->save();
+            Stock::releaseReservationForOrder($order, 'customer_cancellation_approved', $actorId);
+            OrderWorkflowEvent::create([
+                'order_id' => $order->order_id, 'target_type' => 'refund', 'target_id' => (string) $refund->refund_request_id,
+                'action' => 'admin_approved_cancellation', 'from_state' => 'cancellation_pending', 'to_state' => 'cancelled',
+                'actor_id' => $actorId, 'created_at' => now(),
+            ]);
+            $this->event($refund, 'admin_approved_cancellation', 'cancellation_pending', 'pending', $actorId);
+            return $refund;
+        });
+        return response()->json(['data' => $refund, 'message' => $english
+            ? 'Cancellation accepted. The refund is ready to be processed.'
+            : 'Đã chấp nhận hủy đơn. Yêu cầu hoàn tiền được chuyển sang chờ xử lý.']);
+    }
+
     public function index()
     {
         $rows = RefundRequest::with(['order:order_id,order_type', 'user:user_id,username'])
             ->where('refund_method', 'vnpay')
+            ->where('status', '<>', 'cancellation_pending')
             ->orderByRaw("CASE status WHEN 'pending' THEN 0 WHEN 'processing' THEN 1 WHEN 'failed' THEN 2 WHEN 'refunded' THEN 3 ELSE 4 END")
             ->orderBy('requested_at')->paginate(25);
         $rows->getCollection()->transform(function (RefundRequest $refund) {

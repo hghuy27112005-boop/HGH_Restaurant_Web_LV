@@ -282,6 +282,8 @@ const englishPageText = new Map([
     ['Bàn', 'Table'],
     ['Ngày đến', 'Visit date'],
     ['Giờ', 'Time'],
+    ['Giờ bắt đầu nấu', 'Estimated cooking start'],
+    ['Giờ khách đến', 'Guest arrival time'],
     ['Chi tiết đặt bàn', 'Booking details'],
     ['Thông tin đặt bàn', 'Booking information'],
     ['Số thứ tự đơn', 'Order number'],

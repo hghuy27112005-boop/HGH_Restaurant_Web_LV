@@ -14,15 +14,65 @@ use Illuminate\Support\Facades\DB;
 
 class Admin_StockController extends Controller
 {
-    public function ingredientsByDate(Request $request)
+    public function ingredientDetails(Request $request, int $id)
     {
-        $rows = Ingredient::query()->orderBy('ingredient_name_vi')->get()->map(function (Ingredient $ingredient) {
+        abort_unless($request->user()?->role === 'admin', 403);
+        Ingredient::findOrFail($id);
+        $base = IngredientStockTransaction::with('lot')->whereHas('stock', fn ($query) => $query->where('ingredient_id', $id));
+        $sections = [];
+        foreach (['receipts' => '>', 'issues' => '<'] as $key => $operator) {
+            $page = (clone $base)->whereColumn('quantity_after', $operator, 'quantity_before')->orderByDesc('ingredient_transaction_id')->paginate(25, ['*'], $key.'_page');
+            $snapshots = \App\Models\StockDocumentItem::with('document')->whereIn('transaction_id', $page->getCollection()->modelKeys())->get()->keyBy('transaction_id');
+            $page->through(function ($entry) use ($snapshots) {
+                $snapshot = $snapshots->get($entry->ingredient_transaction_id);
+                $quantity = \App\Support\StockDecimal::abs(\App\Support\StockDecimal::sub($entry->quantity_after, $entry->quantity_before));
+                $unit = $entry->unit_code;
+                $price = $entry->cost_per_stock_unit;
+                $amount = $price === null ? null : \App\Support\StockDecimal::mul($quantity, $price, 2);
+                if ($snapshot) {
+                    $quantity = $snapshot->actual_quantity;
+                    $unit = $snapshot->unit;
+                    $price = $snapshot->unit_price;
+                    $amount = $snapshot->amount;
+                } elseif ($entry->transaction_type === 'receipt' && $entry->lot?->purchase_quantity !== null) {
+                    $quantity = $entry->lot->purchase_quantity;
+                    $unit = $entry->lot->purchase_unit;
+                    $amount = $entry->lot->purchase_cost;
+                    $price = $amount === null || \App\Support\StockDecimal::cmp($quantity, 0) === 0 ? null : \App\Support\StockDecimal::div($amount, $quantity);
+                }
+                return ['transaction_id' => $entry->ingredient_transaction_id, 'date' => $entry->created_at?->toIso8601String(), 'document_code' => $snapshot?->document?->code ?? $entry->reference_code, 'batch_code' => $entry->lot?->batch_code, 'type' => $entry->transaction_type, 'unit' => $unit, 'unit_price' => $price, 'quantity' => $quantity, 'amount' => $amount];
+            });
+            $sections[$key] = $page;
+        }
+        return response()->json($sections);
+    }
+    public function dishIngredientStock(Request $request, int $id)
+    {
+        $dish = \App\Models\Dish::findOrFail($id);
+        $ingredients = app(\App\Services\InventoryDishIngredients::class)->forDish($dish);
+        $response = $this->ingredientsByDate($request, $ingredients['ids']);
+        return $response->setData([...$response->getData(true), 'missing_ingredients' => $ingredients['missing_ingredients']]);
+    }
+
+    public function ingredientsByDate(Request $request, ?array $ingredientIds = null)
+    {
+        $rows = Ingredient::query()->when($ingredientIds !== null, fn ($query) => $query->whereIn('ingredient_id', $ingredientIds))->orderBy('ingredient_name_vi')->get()->map(function (Ingredient $ingredient) {
             $stock = IngredientStock::where('ingredient_id', $ingredient->ingredient_id)->where('unit_code', $ingredient->quantity_unit)->first();
             $reserved = (float) IngredientReservation::where('ingredient_id', $ingredient->ingredient_id)->where('status', 'active')->sum('quantity');
             $available = app(InventoryLedgerService::class)->availableStockQuantity((int) $ingredient->ingredient_id);
             return [
                 'ingredient_id' => $ingredient->ingredient_id,
                 'ingredient_key' => $ingredient->ingredient_key,
+                'ingredient_code' => $ingredient->ingredient_code,
+                'settings_locked' => $ingredient->stocks()->exists() || $ingredient->dishRules()->exists(),
+                'ingredient_group' => $ingredient->ingredient_group,
+                'aliases' => $ingredient->aliases,
+                'is_discontinued' => $ingredient->is_discontinued,
+                'minimum_stock' => $ingredient->minimum_stock,
+                'expiry_warning_days' => $ingredient->expiry_warning_days,
+                'stock_kind' => $ingredient->stock_kind,
+                'preparation_basis' => $ingredient->preparation_basis,
+                'yield_percent' => $ingredient->yield_percent,
                 'ingredient_name' => $ingredient->ingredient_name,
                 'ingredient_name_en' => $ingredient->ingredient_name,
                 'ingredient_name_vi' => $ingredient->ingredient_name_vi,
@@ -69,8 +119,17 @@ class Admin_StockController extends Controller
 
     public function ingredientHistory(Request $request)
     {
-        $history = IngredientStockTransaction::with(['stock.ingredient', 'order.user', 'lot'])
-            ->orderByDesc('created_at')->limit(500)->get()->map(fn ($transaction) => [
+        $request->validate(['from' => 'nullable|date', 'to' => 'nullable|date|after_or_equal:from', 'search' => 'nullable|string|max:255']);
+        $query = IngredientStockTransaction::with(['stock.ingredient', 'order.user', 'lot'])
+            ->when($request->filled('search'), fn ($q) => $q->where(fn ($q) => $q->where('reference_code', 'ilike', '%'.$request->input('search').'%')->orWhere('ingredient_name', 'ilike', '%'.$request->input('search').'%')->orWhere('order_id', 'ilike', '%'.$request->input('search').'%')))
+            ->when($request->filled('from'), fn ($q) => $q->where('created_at', '>=', \Carbon\Carbon::parse($request->input('from'))->startOfDay()))
+            ->when($request->filled('to'), fn ($q) => $q->where('created_at', '<', \Carbon\Carbon::parse($request->input('to'))->startOfDay()->addDay()))
+            ->orderByDesc('ingredient_transaction_id');
+        \App\Support\InventoryHistoryDates::apply($query, $request, ['created_at']);
+        if ($request->boolean('grouped')) {
+            return response()->json(\App\Support\InventoryMovementGroups::paginate($query));
+        }
+        $history = $query->paginate(50)->through(fn ($transaction) => [
                 'transaction_id' => $transaction->ingredient_transaction_id,
                 'order_id' => $transaction->order_id,
                 'type' => $transaction->transaction_type,
@@ -82,7 +141,7 @@ class Admin_StockController extends Controller
                 'quantity' => (float) $transaction->quantity,
                 'quantity_after' => (float) $transaction->quantity_after,
                 'cost_per_stock_unit' => $transaction->cost_per_stock_unit === null ? null : (float) $transaction->cost_per_stock_unit,
-                'extended_cost' => $transaction->cost_per_stock_unit === null ? null : round((float) $transaction->quantity * (float) $transaction->cost_per_stock_unit, 2),
+                'extended_cost' => $transaction->cost_per_stock_unit === null ? null : \App\Support\StockDecimal::mul($transaction->quantity, $transaction->cost_per_stock_unit, 2),
                 'unit_code' => $transaction->unit_code,
                 'reason' => $transaction->reason,
                 'reference_code' => $transaction->reference_code,
@@ -91,27 +150,28 @@ class Admin_StockController extends Controller
                 'batch_code' => $transaction->lot?->batch_code,
                 'expiry_date' => $transaction->lot?->expiry_date?->toDateString(),
                 'created_at' => $transaction->created_at,
+                'created_at_display' => $transaction->created_at?->copy()->timezone(config('app.timezone'))->format('d/m/Y H:i:s'),
             ]);
-        return response()->json(['data' => $history, 'date' => null]);
+        return response()->json(['data' => $history->items(), 'date' => null, 'last_page' => $history->lastPage()]);
     }
 
     public function receive(Request $request, InventoryLedgerService $ledger)
     {
-        $data = $request->validate(['ingredient_id' => 'required|integer|exists:ingredients,ingredient_id', 'purchase_quantity' => 'required|numeric|gt:0', 'purchase_unit' => 'required|string|max:32', 'purchase_cost' => 'required|numeric|min:0', 'reference_code' => 'nullable|string|max:100', 'batch_code' => 'nullable|string|max:100', 'expiry_date' => 'nullable|date']);
-        $transaction = $ledger->receivePurchase((int) $data['ingredient_id'], (float) $data['purchase_quantity'], $data['purchase_unit'], (float) $data['purchase_cost'], $request->user()->user_id, $data['reference_code'] ?? null, $data['batch_code'] ?? null, $data['expiry_date'] ?? null);
+        $data = $request->validate(['ingredient_id' => 'required|integer|exists:ingredients,ingredient_id', 'purchase_quantity' => 'required|numeric|gt:0', 'purchase_unit' => 'required|string|max:32', 'purchase_cost' => 'required|numeric|min:0', 'reference_code' => 'nullable|string|max:100', 'batch_code' => 'nullable|string|max:100', 'expiry_date' => 'required|date|after_or_equal:today']);
+        $transaction = $ledger->receivePurchase((int) $data['ingredient_id'], $data['purchase_quantity'], $data['purchase_unit'], $data['purchase_cost'], $request->user()->user_id, $data['reference_code'] ?? null, $data['batch_code'] ?? null, $data['expiry_date'] ?? null);
         return response()->json(['data' => $transaction], 201);
     }
 
     public function issue(Request $request, InventoryLedgerService $ledger)
     {
         $data = $request->validate(['ingredient_id' => 'required|integer|exists:ingredients,ingredient_id', 'quantity' => 'required|numeric|gt:0', 'unit' => 'required|in:g,ml', 'reason' => 'required|in:waste_damage,waste_expired,internal_use,supplier_return', 'reference_code' => 'nullable|string|max:100']);
-        return response()->json(['data' => $ledger->issue((int) $data['ingredient_id'], (float) $data['quantity'], $data['unit'], $data['reason'], $request->user()->user_id, $data['reference_code'] ?? null)], 201);
+        return response()->json(['data' => $ledger->issue((int) $data['ingredient_id'], $data['quantity'], $data['unit'], $data['reason'], $request->user()->user_id, $data['reference_code'] ?? null)], 201);
     }
 
     public function adjust(Request $request, InventoryLedgerService $ledger)
     {
-        $data = $request->validate(['ingredient_id' => 'required|integer|exists:ingredients,ingredient_id', 'counted_quantity' => 'required|numeric|min:0', 'unit' => 'required|in:g,ml', 'reason' => 'required|string|max:500', 'reference_code' => 'nullable|string|max:100']);
-        $transaction = $ledger->adjustToCount((int) $data['ingredient_id'], (float) $data['counted_quantity'], $data['unit'], $data['reason'], $request->user()->user_id, $data['reference_code'] ?? null);
+        $data = \App\Support\InventoryValidation::validate($request, ['ingredient_id' => 'required|integer|exists:ingredients,ingredient_id', 'counted_quantity' => 'required|numeric|min:0', 'surplus_cost_per_stock_unit' => 'nullable|numeric|decimal:0,6|min:0|max:999999999', 'unit' => 'required|in:g,ml', 'reason' => 'required|string|max:500', 'reference_code' => 'nullable|string|max:100']);
+        $transaction = $ledger->adjustToCount((int) $data['ingredient_id'], $data['counted_quantity'], $data['unit'], $data['reason'], $request->user()->user_id, $data['reference_code'] ?? null, $data['surplus_cost_per_stock_unit'] ?? null);
         return response()->json(['data' => $transaction, 'unchanged' => $transaction === null], $transaction ? 201 : 200);
     }
 
@@ -131,6 +191,11 @@ class Admin_StockController extends Controller
         }
         $ingredient = DB::transaction(function () use ($ingredientId, $data) {
             $ingredient = Ingredient::whereKey($ingredientId)->lockForUpdate()->firstOrFail();
+            if ($ingredient->approval_status === 'approved') {
+                foreach (['stock_kind', 'quantity_unit', 'preparation_basis', 'yield_percent'] as $field) {
+                    if (array_key_exists($field, $data) && (string) $data[$field] !== (string) $ingredient->$field) throw \Illuminate\Validation\ValidationException::withMessages([$field => 'Use the catalog editor. / Dùng màn hình sửa danh mục.']);
+                }
+            }
             $ingredient->fill($data);
             $ingredient->approval_status = 'approved';
             $ingredient->save();

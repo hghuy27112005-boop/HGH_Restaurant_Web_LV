@@ -23,7 +23,7 @@ export const dateFilterToParams = (filter, prefix = '') => {
 
 const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 
-export const DateFilter = ({ label, value, onChange }) => {
+export const DateFilter = ({ label, value, onChange, daysOnly = false }) => {
     const [open, setOpen] = useState(false);
     const [view, setView] = useState(() => new Date());
     const ref = useRef(null);
@@ -99,8 +99,8 @@ export const DateFilter = ({ label, value, onChange }) => {
             </button>
 
             {open && (
-                <div className="absolute left-0 top-full mt-2 z-30 w-72 bg-white border border-gray-200 rounded-lg shadow-xl p-4">
-                    <div className="flex items-center gap-2 mb-3 text-sm">
+                <div className="date-filter-panel absolute left-0 top-full mt-2 z-30 w-72 max-w-[calc(100vw-2rem)] bg-white border border-gray-200 rounded-lg shadow-xl p-4">
+                    {!daysOnly && <div className="flex items-center gap-2 mb-3 text-sm">
                         <span className="text-gray-600">{i18n.t("Lọc theo:", { ns: 'legacy', keySeparator: false })}</span>
                         <div className="inline-flex rounded border border-red-600 overflow-hidden">
                             {[['day', i18n.t("Ngày", { ns: 'legacy', keySeparator: false })], ['month', i18n.t("Tháng", { ns: 'legacy', keySeparator: false })]].map(([mode, text]) => (
@@ -114,7 +114,7 @@ export const DateFilter = ({ label, value, onChange }) => {
                                 </button>
                             ))}
                         </div>
-                    </div>
+                    </div>}
 
                     <div className="flex items-center justify-between mb-2">
                         <button type="button" onClick={() => move(-1)} className="w-8 h-8 rounded hover:bg-gray-100 font-bold">‹</button>

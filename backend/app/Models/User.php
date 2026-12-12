@@ -78,6 +78,7 @@ class User extends Authenticatable
     public function hasOrderTaskPermission(string $permission): bool
     {
         if ($this->role === 'admin') return true;
+        if ($this->role === 'kitchen') return $permission === 'kitchen';
         if ($this->role !== 'staff') return false;
         $assigned = UserOrderTaskPermission::where('user_id', $this->user_id)->value('permissions');
         if ($assigned === null) return $permission === 'kitchen';
