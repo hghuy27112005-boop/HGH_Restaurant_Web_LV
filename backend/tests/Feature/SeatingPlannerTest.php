@@ -435,7 +435,7 @@ class SeatingPlannerTest extends TestCase
     public function test_gemini_reviews_live_manual_selection_and_cache_changes_with_availability(): void
     {
         $user = $this->layout();
-        config(['services.gemini.api_key' => 'test-key']);
+        config(['services.gemini.api_key_admin' => 'test-key', 'services.gemini.api_key_user' => 'test-key']);
         Http::fakeSequence()->push(['candidates' => [['content' => ['parts' => [['text' => '{"verdict":"suitable","recommended_option_id":null}']]]]]])
             ->push(['candidates' => [['content' => ['parts' => [['text' => '{"verdict":"suitable","recommended_option_id":null}']]]]]]);
         $payload = $this->payload(['guest_count' => 20, 'together' => false, 'floor' => null, 'preferred_capacity' => 15]) + ['tables' => [22, 27]];
@@ -457,7 +457,7 @@ class SeatingPlannerTest extends TestCase
     public function test_gemini_cannot_approve_oversized_seating_or_invent_an_option(): void
     {
         $this->layout();
-        config(['services.gemini.api_key' => 'test-key']);
+        config(['services.gemini.api_key_admin' => 'test-key', 'services.gemini.api_key_user' => 'test-key']);
         Http::fakeSequence()->push(['candidates' => [['content' => ['parts' => [['text' => '{"verdict":"suitable","recommended_option_id":null}']]]]]])
             ->push(['candidates' => [['content' => ['parts' => [['text' => '{"verdict":"change_tables","recommended_option_id":999}']]]]]]);
         $payload = $this->payload(['guest_count' => 20, 'together' => false, 'floor' => null]) + ['tables' => [20, 21, 25]];

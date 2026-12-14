@@ -26,7 +26,7 @@ const CollapsibleSection = ({ title, icon, children, defaultOpen = false }) => {
                 <i className={`fas fa-chevron-down text-gray-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}></i>
             </button>
             <div className={open ? 'border-t border-gray-100 px-4 sm:px-6 py-4 min-h-[340px]' : 'hidden'}>
-                {everOpened && children}
+                {everOpened && (typeof children === 'function' ? children({ open }) : children)}
             </div>
         </section>
     );

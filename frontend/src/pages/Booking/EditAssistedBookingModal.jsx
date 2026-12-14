@@ -5,13 +5,17 @@ import { SeatingSummary, defaultSeatingPreferences } from '../../components/Seat
 import { useRestaurantGallery } from '../../components/RestaurantGallery';
 import { Modal } from '../../components/Shared';
 import { selectionDetails } from '../../utils/seating';
-import { earliestBookingArrival, preparationMinutesForPortions } from '../../utils/orderSchedule';
+import { earliestBookingArrivalForDate, preparationMinutesForPortions } from '../../utils/orderSchedule';
 import { bookingService } from '../../services/api';
 import IngredientLimitModal from '../../components/IngredientLimitModal';
 import { translateIngredients } from '../Menu/DishDetailPage';
 
+const toLocalDateStr = (value) => new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const toLocalTimeStr = (value) => `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`;
+
 export default function EditAssistedBookingModal({ isOpen, bill, attemptsLeft, getServerNow, onClose, onSaved }) {
     const { t, i18n } = useTranslation();
+    const legacy = (key) => t(key, { ns: 'legacy', keySeparator: false });
     const gallery = useRestaurantGallery();
     const [date, setDate] = useState('');
     const [start, setStart] = useState('');
@@ -36,10 +40,25 @@ export default function EditAssistedBookingModal({ isOpen, bill, attemptsLeft, g
     const endDate = new Date(`${date}T${end}`);
     const portionCount = (bill?.items || bill?.order?.items || []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
     const preparationMinutes = preparationMinutesForPortions(portionCount);
-    const earliestStart = earliestBookingArrival(getServerNow(), preparationMinutes);
+    const serverNow = getServerNow();
+    const minDate = toLocalDateStr(serverNow);
+    const maxDate = toLocalDateStr(new Date(serverNow.getTime() + 60 * 24 * 60 * 60 * 1000));
+    const earliestStart = earliestBookingArrivalForDate(serverNow, date || minDate, preparationMinutes);
+    const minStartTime = date === toLocalDateStr(earliestStart) ? toLocalTimeStr(earliestStart) : '07:00';
     const earliestStartLabel = earliestStart.toLocaleString(i18n.language === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'short', timeStyle: 'short' });
-    const timeValid = date && start >= '07:00' && end <= '22:00' && endDate > startDate
-        && endDate - startDate <= 90 * 60000 && startDate >= earliestStart;
+    const dateTimeError = (() => {
+        if (!date) return legacy('Vui lòng chọn ngày và nhập đầy đủ giờ đến, giờ về.');
+        if (date < minDate) return legacy('Không thể đặt bàn cho ngày trong quá khứ.');
+        if (date > maxDate) return legacy('Bạn chỉ có thể đặt bàn trong vòng 60 ngày tới.');
+        if (!start || !end) return legacy('Vui lòng chọn ngày và nhập đầy đủ giờ đến, giờ về.');
+        if (start < '07:00') return legacy('Giờ mở cửa là từ 07:00 sáng. Vui lòng chọn giờ khác.');
+        if (end > '22:00') return legacy('Giờ đóng cửa là 22:00. Vui lòng nhập giờ về không quá 22:00.');
+        if (endDate <= startDate) return legacy('Giờ về phải sau giờ đến.');
+        if (endDate - startDate > 90 * 60000) return legacy('Chỉ được đặt bàn tối đa 90 phút. Vui lòng chỉnh lại thời gian.');
+        if (startDate < earliestStart) return `${legacy('Món đặt trước cần đủ thời gian chuẩn bị. Giờ đến sớm nhất có thể chọn:')} ${earliestStartLabel}`;
+        return null;
+    })();
+    const timeValid = !dateTimeError;
     const changed = date !== String(bill?.booking_table?.booking_date).slice(0, 10) || start !== bill?.booking_table?.start_time?.slice(0, 5)
         || end !== bill?.booking_table?.end_time?.slice(0, 5) || selected.join(',') !== [...(bill?.booking_table?.table_numbers || [])].sort((a, b) => a - b).join(',')
         || Number(preferences.guest_count) !== bill?.guest_count || preferences.together !== bill?.seating_together;
@@ -57,14 +76,17 @@ export default function EditAssistedBookingModal({ isOpen, bill, attemptsLeft, g
             else setError(exception.response?.data?.message || t('seating.error'));
         } finally { setBusy(false); }
     };
-    const legacy = (key) => t(key, { ns: 'legacy', keySeparator: false });
     return <>
         <Modal isOpen={isOpen} title={legacy('Chỉnh sửa thông tin đặt bàn')} className="max-w-3xl" onClose={() => { if (!busy) onClose(); }} onConfirm={() => setConfirm(true)} confirmDisabled={!canSave} confirmText={legacy('Lưu thay đổi')} cancelText={t('restaurant.close')}>
             <div className="restaurant-gallery space-y-4">
                 <p className="text-sm">{legacy('Đơn hàng')} {bill?.order_stt || bill?.order_id}</p>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">{[['date', date, setDate, 'Ngày đặt'], ['time', start, setStart, 'Giờ đến'], ['time', end, setEnd, 'Giờ về']].map(([type, value, setter, label]) => <label key={label} className="text-sm font-semibold">{legacy(label)}<input type={type} value={value} onChange={(event) => setter(event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 bg-white p-2 text-gray-800" /></label>)}</div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <label className="text-sm font-semibold">{legacy('Ngày đặt')}<input type="date" min={minDate} max={maxDate} value={date} onChange={(event) => setDate(event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 bg-white p-2 text-gray-800 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100" /></label>
+                    <label className="text-sm font-semibold">{legacy('Giờ đến')}<input type="time" min={minStartTime} max="22:00" value={start} onChange={(event) => setStart(event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 bg-white p-2 text-gray-800 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100" /></label>
+                    <label className="text-sm font-semibold">{legacy('Giờ về')}<input type="time" min={start || '07:00'} max="22:00" value={end} onChange={(event) => setEnd(event.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 bg-white p-2 text-gray-800 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100" /></label>
+                </div>
                 {preparationMinutes > 0 && <p className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">{legacy('Món đặt trước cần khoảng')} {preparationMinutes} {legacy('phút chuẩn bị dự tính. Giờ đến sớm nhất:')} {earliestStartLabel}. {legacy('Thời gian này chỉ là ước tính.')}</p>}
-                {timeValid ? <SeatingSelection showStepTitle={false} gallery={gallery} date={date} startTime={start} endTime={end} orderId={bill?.order_id} portionCount={portionCount} preferences={preferences} onPreferencesChange={setPreferences} selected={selected} onSelectionChange={setSelected} /> : <p className="text-sm text-red-600">{legacy('Món đặt trước cần đủ thời gian chuẩn bị. Giờ đến sớm nhất có thể chọn:')} {earliestStartLabel}. {legacy('Chỉ được đặt bàn tối đa 90 phút. Vui lòng chỉnh lại thời gian.')}</p>}
+                {timeValid ? <SeatingSelection showStepTitle={false} gallery={gallery} date={date} startTime={start} endTime={end} orderId={bill?.order_id} portionCount={portionCount} preferences={preferences} onPreferencesChange={setPreferences} selected={selected} onSelectionChange={setSelected} /> : <p className="text-sm text-red-600 dark:text-red-400">{dateTimeError}</p>}
                 {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
             </div>
         </Modal>

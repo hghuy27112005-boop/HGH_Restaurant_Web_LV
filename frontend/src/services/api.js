@@ -12,6 +12,12 @@ const axiosInstance = axios.create({
 });
 
 const API_ERROR_KEYS = {
+    vnpay_refund_configuration_incomplete: 'refunds.vnpayConfigMissing',
+    vnpay_refund_server_ip_missing: 'refunds.vnpayConfigMissing',
+    vnpay_refund_response_unavailable: 'refunds.vnpayUnverified',
+    vnpay_refund_response_unverified: 'refunds.vnpayUnverified',
+    vnpay_refund_not_final: 'refunds.vnpayUnverified',
+    vnpay_refund_reconciliation_required: 'refunds.vnpayUnverified',
     server_error: 'apiErrors.serverError',
     booking_conflict_check_failed: 'apiErrors.bookingConflictCheckFailed',
     table_availability_check_failed: 'apiErrors.tableAvailabilityCheckFailed',
@@ -154,7 +160,7 @@ export const deliveryAPI = {
 };
 
 export const refundAPI = {
-    mine: () => axiosInstance.get('/refunds'),
+    mine: (params = {}) => axiosInstance.get('/refunds', { params }),
     request: (orderId, data = {}) => axiosInstance.post(`/orders/${orderId}/refund-request`, data),
     confirmReceived: (refundId) => axiosInstance.post(`/refunds/${refundId}/received`),
 };
@@ -253,7 +259,7 @@ export const adminAPI = {
             axiosInstance.get('/admin/bookings/stats', { params: filters }),
         workflow: (id, action, extra = {}) => axiosInstance.post(`/admin/bookings/${id}/workflow`, { action, ...extra }),
         reviewTransfer: (id, action, reason = undefined) => axiosInstance.post(`/booking-delivery-transfers/${id}/review`, { action, reason }),
-        transferQueue: () => axiosInstance.get('/admin/booking-delivery-transfers'),
+        transferQueue: (filters = {}) => axiosInstance.get('/admin/booking-delivery-transfers', { params: filters }),
     },
     deliveries: {
         getAll: (filters = {}) =>
@@ -265,6 +271,7 @@ export const adminAPI = {
         dispatchAllToCouriers: () => axiosInstance.post('/admin/deliveries/dispatch-all'),
     },
     refunds: {
+        rejectionResult: (id) => axiosInstance.get(`/admin/refunds/${id}/rejection-result`),
         getAll: (filters = {}) => axiosInstance.get('/admin/refunds', { params: filters }),
         approveCancellation: (id) => axiosInstance.post(`/admin/refunds/${id}/approve-cancellation`),
         processing: (id) => axiosInstance.post(`/admin/refunds/${id}/processing`),

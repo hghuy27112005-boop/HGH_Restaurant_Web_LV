@@ -85,6 +85,8 @@ class Admin_StockController extends Controller
                 'available' => $available,
                 'purchase_unit' => $ingredient->purchase_unit,
                 'purchase_to_stock_factor' => $ingredient->purchase_to_stock_factor,
+                'cost_per_unit' => $ingredient->cost_per_unit,
+                'ingredient_price' => $ingredient->cost_per_unit === null ? null : \App\Support\StockDecimal::mul($ingredient->cost_per_unit,$ingredient->purchase_to_stock_factor ?? 1,4),
                 'ingredient_stock_id' => $stock?->ingredient_stock_id,
                 'lots' => $stock?->lots()->orderBy('expiry_date')->orderBy('received_at')->get()->map(fn ($lot) => [
                     'inventory_lot_id' => $lot->inventory_lot_id,

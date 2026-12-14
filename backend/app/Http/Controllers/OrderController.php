@@ -364,6 +364,10 @@ class OrderController extends Controller
                     $orders->where('order_type', 'delivery')
                         ->orWhereHas('delivery');
                 });
+            } elseif ($request->order_type === 'booking_table') {
+                // Keep converted bookings in delivery history, including legacy rows
+                // whose order_type predates the transfer workflow update.
+                $query->where('order_type', 'booking_table')->whereDoesntHave('delivery');
             } else {
                 $query->where('order_type', $request->order_type);
             }
@@ -395,8 +399,8 @@ class OrderController extends Controller
             $firstBooking = $bookingRows->first();
             $transferDeadline = null;
             if ($bookingRows->isNotEmpty()) {
-                $latestEnd = $bookingRows->map(fn ($booking) => $booking->startsAt()->setTimeFromTimeString((string) $booking->end_time))->max();
-                $transferDeadline = $latestEnd;
+                $firstArrival = $bookingRows->map(fn ($booking) => $booking->startsAt()->setTimeFromTimeString((string) $booking->start_time))->min();
+                $transferDeadline = $firstArrival;
             }
 
             $refundRequest = \App\Models\RefundRequest::where('order_id', $order->order_id)->first();
@@ -405,9 +409,9 @@ class OrderController extends Controller
                 'bill_id'              => $bill->bill_id,
                 'order_id'             => $order->order_id,
                 'order_stt'            => $order->order_stt,
-                'order_type'           => $order->order_type,
-                'guest_count'          => $order->guest_count,
-                'seating_together'     => $order->seating_together,
+                'order_type'           => $delivery ? 'delivery' : $order->order_type,
+                'guest_count'          => $delivery ? null : $order->guest_count,
+                'seating_together'     => $delivery ? null : $order->seating_together,
                 'subtotal_price'       => $order->subtotal_price,   // giá gốc trước khi giảm giá
                 'total_price'          => $bill->total_price,        // số tiền đã ghi nhận trên bill (sau ưu đãi VNPay nếu có)
                 'sale_off_percentage'  => $bill->sale_off_percentage,   // % giảm giá sự kiện đã áp dụng (null nếu không dùng)
@@ -418,7 +422,7 @@ class OrderController extends Controller
                 'refund_request' => $refundRequest ? ['status' => $refundRequest->status, 'amount' => (float) $refundRequest->amount] : null,
                 'created_at'     => $order->created_at,
                 'stock_deducted_at' => $order->stock_deducted_at,
-                'booking_table'  => $firstBooking ? [
+                'booking_table'  => $firstBooking && !$delivery ? [
                     // Shared info (same for all tables in this order)
                     'booking_date'     => $firstBooking->booking_date?->format('Y-m-d'),
                     'start_time'       => \Carbon\Carbon::parse($firstBooking->start_time)->format('H:i'),
@@ -440,7 +444,7 @@ class OrderController extends Controller
                     // All table numbers for this order
                     'table_numbers'    => $bookingRows->pluck('table_number')->sort()->values(),
                 ] : null,
-                'booking_delivery_transfer' => $transfer ? [
+                'booking_delivery_transfer' => $transfer && !$delivery ? [
                     'transfer_id' => $transfer->transfer_id,
                     'status' => $transfer->status,
                     'address' => $transfer->address,

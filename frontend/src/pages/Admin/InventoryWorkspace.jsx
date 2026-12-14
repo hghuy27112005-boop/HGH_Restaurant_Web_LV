@@ -24,6 +24,7 @@ const blankIngredient = {
   quantity_unit: 'g',
   purchase_unit: 'kg',
   purchase_to_stock_factor: '1000',
+  ingredient_price: '',
   preparation_basis: 'input_weight',
   yield_percent: '',
   minimum_stock: '0',
@@ -55,6 +56,7 @@ export default function InventoryWorkspace() {
   const [holdsLast, setHoldsLast] = useState(1);
   const [usageType, setUsageType] = useState('consumed');
   const [documentsLoading, setDocumentsLoading] = useState(true);
+  const [missingDishIngredients, setMissingDishIngredients] = useState([]);
   const [dishIngredientIds, setDishIngredientIds] = useState(null);
   const [catalogFilter, setCatalogFilter] = useState({mode: '', value: ''});
   const [documentFilter, setDocumentFilter] = useState({});
@@ -82,7 +84,7 @@ export default function InventoryWorkspace() {
     [ingredientDetail, setIngredientDetail] = useState(null),
     [correction, setCorrection] = useState(null);
   const fail = e => setError(typeof e === 'string' ? e : (Object.values(e.response?.data?.errors || {}).flat().join('\n') || e.response?.data?.message || tr('failed')));
-  const resetCatalogSearch = () => {setDishIngredientIds(null);setCatalogFilter({mode: '', value: ''}); setSort({field: 'ingredientCode', direction: 'asc'});};
+  const resetCatalogSearch = () => {setMissingDishIngredients([]);setDishIngredientIds(null);setCatalogFilter({mode: '', value: ''}); setSort({field: 'ingredientCode', direction: 'asc'});};
   const resetDocumentSearch = () => {documentRequest.current += 1; setDocumentFilter({}); setPage(1); setDocs({data: []}); setDocumentsLoading(true);};
   const changeTab = next => {
     if (next === tab) return;
@@ -206,7 +208,7 @@ export default function InventoryWorkspace() {
  {tab === 'reports' ? <InventoryReport /> : <>
  
  {tab === 'documents' && <div className="inventory-toolbar"><DocumentSearch onApply={filters => {setPage(1); setDocumentFilter(filters);}} onReset={resetDocumentSearch} onError={fail} /></div>}
- {tab === 'catalog' && <><div className="inventory-toolbar inventory-catalog-toolbar"><InventoryDishSearch rows={rows} onIngredientApply={setCatalogFilter} onApply={setDishIngredientIds} onReset={resetCatalogSearch} onError={fail} /><div className="inventory-create-actions flex flex-wrap gap-2"><button onClick={() => setEditor({
+ {tab === 'catalog' && <><div className="inventory-toolbar inventory-catalog-toolbar"><InventoryDishSearch onMissingChange={setMissingDishIngredients} rows={rows} onIngredientApply={setCatalogFilter} onApply={setDishIngredientIds} onReset={resetCatalogSearch} onError={fail} /><div className="inventory-create-actions flex flex-wrap gap-2"><button onClick={() => setEditor({
               ...blankIngredient
             })}>{tr('create')}</button><button onClick={() => openDocument('receipt')}>{tr('newReceipt')}</button><button onClick={() => openDocument('issue')}>{tr('newIssue')}</button></div></div>
  <div className="inventory-catalog-scroll"><table className="inventory-catalog-table inventory-main-catalog-table"><colgroup>{[13,15,12,7,7,7,7,32].map((width, index) => <col key={index} style={{width: `${width}%`}} />)}</colgroup><thead><tr>{['ingredientCode','ingredientColumn','statusColumn','unitColumn','onHand','held','available','actionsColumn'].map(key => <th key={key} aria-sort={['ingredientCode','onHand','held','available'].includes(key) ? (sort.field === key ? (sort.direction === 'desc' ? 'descending' : 'ascending') : 'none') : undefined}>{['ingredientCode','onHand','held','available'].includes(key) ? <button className="inventory-sort-button" type="button" onClick={() => setSort(previous => nextInventorySort(previous, key))}>{tr(key)}<svg aria-hidden="true" width="12" height="16" viewBox="0 0 12 16"><polygon points="6,0 0,6 12,6" fill="white"/><polygon points="0,10 12,10 6,16" fill="white"/></svg></button> : tr(key)}</th>)}</tr></thead><tbody>{filtered.map(r => <tr key={r.ingredient_id}><td>{r.ingredient_code}</td><td><strong>{name(r)}</strong></td><td><span className={`inventory-status inventory-status-${ingredientStatus(r)}`}>{tr(ingredientStatus(r))}</span></td><td>{r.unit_code}</td><td>{r.on_hand} {r.unit_code}</td><td>{r.reserved} {r.unit_code}</td><td><strong>{r.available} {r.unit_code}</strong></td><td>
@@ -227,12 +229,12 @@ export default function InventoryWorkspace() {
                   setCountCost('');
                   setReason('');
                 }}>{tr('count')}</button><button className="inventory-action-details" onClick={() => setIngredientDetail(r)}>{tr('details')}</button></div>
- </td></tr>)}{!filtered.length && <tr><td colSpan={8}>{tr('empty')}</td></tr>}</tbody></table></div></>}
+ </td></tr>)}{!filtered.length && <tr><td colSpan={8}>{tr('empty')}</td></tr>}</tbody></table></div>{missingDishIngredients.length > 0 && <p className="inventory-missing-ingredients" role="status">{t('inventory.missingDishIngredients', {names: [...new Set(missingDishIngredients.map(row => displayName(en ? row.name_en : row.name_vi)).filter(Boolean))].join(', ')})}</p>}</>}
  {tab === 'documents' && <>{documentsLoading && <p role="status">{tr('loading')}</p>}<InventoryDocumentsTable documents={docs.data} rows={rows} loading={documentsLoading} busy={busy} onPdf={download} onCorrection={startCorrection} onEdit={document => { setKind(document.kind); setLines(document.draft_items.map(line => ({...blankLine(), ...line}))); setReason(document.reason || ''); setRequestKey(document.request_key); }} onTransition={(document, action) => run(() => api.post(`/admin/stocks/documents/${document.id}/transition`, {action}))} /></>}
  {tab === 'history' && <InventoryHistory dates={historyDates} onDatesChange={value => {setHistoryPage(1); setHistoryDates(value);}} active={historyTab} onTabChange={value => {setHistoryPage(1); setUsageType('consumed'); setHolds([]); setHistoryTab(value);}} usageType={usageType} onUsageTypeChange={value => {setHistoryPage(1); setHolds([]); setUsageType(value);}} movements={history} reservations={holds} loading={historyLoading} />}
  </>}
  <InventoryCatalogEditor editor={editor} setEditor={setEditor} busy={busy} onError={fail} onSave={() => run(async () => {
-    const payload = Object.fromEntries(['ingredient_name_vi','ingredient_name','ingredient_group','purchase_unit','purchase_to_stock_factor','minimum_stock','expiry_warning_days','stock_kind','preparation_basis','yield_percent'].map(key => [key, editor[key]]));
+    const payload = Object.fromEntries(['ingredient_name_vi','ingredient_name','ingredient_group','purchase_unit','purchase_to_stock_factor','ingredient_price','minimum_stock','expiry_warning_days','stock_kind','preparation_basis','yield_percent'].map(key => [key, editor[key]]));
     payload.quantity_unit = editor.stock_kind === 'solid' ? 'g' : 'ml';
     payload.yield_percent = editor.yield_percent || null;
     if (editor.ingredient_id) await api.put(`/admin/stocks/catalog/${editor.ingredient_id}`, payload);

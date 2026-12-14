@@ -1,4 +1,6 @@
 export const inventoryVi = {
+ingredientPrice: 'Giá nguyên liệu',
+ingredientPriceHint: 'Giá cấu hình cho một đơn vị mua, dùng tính định lượng; không phải giá nhập của từng lô.',
 missingDishIngredients: 'Nguyên liệu chưa có trong kho: {{names}}',
 filterDishName: 'Tên món ăn',
 
@@ -240,6 +242,8 @@ originalDocument: "Phiếu gốc",
   cost: 'Giá trị'
 };
 export const inventoryEn = {
+ingredientPrice: 'Ingredient price',
+ingredientPriceHint: 'Configured price per purchase unit for recipe costing; separate from individual receipt lot prices.',
 missingDishIngredients: 'Ingredients not yet in the inventory catalog: {{names}}',
 filterDishName: 'Dish name',
 

@@ -20,19 +20,38 @@ class RefundController extends Controller
 {
     public function mine(Request $request)
     {
-        return response()->json(['data' => RefundRequest::where('user_id', $request->user()->getKey())
-            ->where('refund_method', 'vnpay')->with('order:order_id,order_type')
-            ->orderByDesc('refund_request_id')->paginate(20)]);
+        $refunds = RefundRequest::where('user_id', $request->user()->getKey())
+            ->where('refund_method', 'vnpay')->with(['order:order_id,order_type', 'order.bill:bill_id,order_id', 'order.delivery:delivery_id,order_id'])
+            ->orderByDesc('refund_request_id')->paginate(20);
+        $refunds->getCollection()->each(function (RefundRequest $refund) {
+            if ($refund->order?->delivery) $refund->order->setAttribute('order_type', 'delivery');
+        });
+        return response()->json(['data' => $refunds]);
     }
 
     public function requestCancellation(Request $request, string $orderId)
     {
-        $data = $request->validate([
+        $english = PreferredLanguage::fromRequest($request) === 'en';
+        $validator = \Illuminate\Support\Facades\Validator::make($request->all(), [
             'request_reason' => 'required|string|min:3|max:500',
             'bank_account_number' => 'required|string|min:5|max:40',
             'bank_name' => 'required|string|min:2|max:120',
             'account_holder_name' => 'required|string|min:2|max:120',
+        ], $english ? [
+            'required'=>'Please enter :attribute.', 'string'=>':attribute must be text.',
+            'min.string'=>':attribute must contain at least :min characters.', 'max.string'=>':attribute must not exceed :max characters.',
+        ] : [
+            'required'=>'Vui lòng nhập :attribute.', 'string'=>':attribute phải là văn bản.',
+            'min.string'=>':attribute phải có ít nhất :min ký tự.', 'max.string'=>':attribute không được vượt quá :max ký tự.',
+        ], $english ? [
+            'request_reason'=>'the request reason', 'bank_account_number'=>'the refund bank account number',
+            'bank_name'=>'the bank name', 'account_holder_name'=>'the account holder name',
+        ] : [
+            'request_reason'=>'lý do / ghi chú yêu cầu', 'bank_account_number'=>'số tài khoản nhận hoàn',
+            'bank_name'=>'ngân hàng', 'account_holder_name'=>'tên chủ tài khoản',
         ]);
+        if ($validator->fails()) return response()->json(['message'=>$validator->errors()->first(), 'errors'=>$validator->errors()], 422);
+        $data = $validator->validated();
         $actorId = (int) $request->user()->getKey();
 
         try {
@@ -102,7 +121,9 @@ class RefundController extends Controller
                     $delivery->delivery_status = 'cancellation_pending';
                     $delivery->save();
                 }
-                if ($bookings->isNotEmpty()) {
+                // Once a transfer is accepted, the booking rows are historical
+                // audit data. Cancellation must change only the active Delivery.
+                if ($bookings->isNotEmpty() && !$linkedDelivery) {
                     foreach ($bookings as $booking) {
                         $booking->booking_status = 'cancellation_pending';
                         $booking->save();
@@ -112,7 +133,7 @@ class RefundController extends Controller
                     $linkedDelivery->delivery_status = 'cancellation_pending';
                     $linkedDelivery->save();
                 }
-                if ($transfer && in_array($transfer->status, ['awaiting_dispatch', 'accepted'], true)) {
+                if ($transfer && $transfer->status === 'awaiting_dispatch') {
                     $from = $transfer->status;
                     $transfer->status = 'cancelled';
                     $transfer->reviewed_by = $actorId;
@@ -142,7 +163,7 @@ class RefundController extends Controller
                             'title' => $english ? 'Order cancellation requested' : 'Khách yêu cầu hủy đơn',
                             'message' => json_encode([
                                 'kind' => 'cancellation_request',
-                                'order_type' => $order->order_type,
+                                'order_type' => ($delivery || $linkedDelivery) ? 'delivery' : $order->order_type,
                                 'bill_id' => $billCode,
                                 'username' => (string) $order->user->username,
                             ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),

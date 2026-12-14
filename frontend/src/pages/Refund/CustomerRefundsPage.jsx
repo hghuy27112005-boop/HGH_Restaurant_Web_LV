@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Pagination } from '../Admin/Orders/orderTools';
 import i18n from '../../i18n.js';
 import { refundAPI } from '../../services/api.js';
 import { formatCurrency } from '../../utils/formatCurrency.js';
@@ -9,6 +10,8 @@ const dateTime = (value) => value
 
 export default function CustomerRefundsPage() {
     const [rows, setRows] = useState([]);
+    const [page, setPage] = useState(1);
+    const [lastPage, setLastPage] = useState(1);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(null);
@@ -16,15 +19,16 @@ export default function CustomerRefundsPage() {
     const load = useCallback(async () => {
         setLoading(true);
         try {
-            const response = await refundAPI.mine();
+            const response = await refundAPI.mine({ page });
             setRows(response.data?.data?.data || []);
+            setLastPage(response.data?.data?.last_page || 1);
             setError('');
         } catch (requestError) {
             setError(requestError.response?.data?.message || i18n.t('refunds.loadFailed'));
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [page]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -58,7 +62,7 @@ export default function CustomerRefundsPage() {
                     : <div className="space-y-3">{rows.map((row) => <article key={row.refund_request_id} className="min-w-0 rounded-xl border bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-900">
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                             <div className="min-w-0">
-                                <h3 className="break-all font-semibold text-gray-900 dark:text-gray-100">{i18n.t('refunds.order')} {row.order_id}</h3>
+                                <h3 className="break-all font-semibold text-gray-900 dark:text-gray-100">{i18n.t('refunds.invoice')} {row.order?.bill?.bill_id || row.order_id}</h3>
                                 <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">{i18n.t('refunds.status')}: <strong>{i18n.t(`refunds.statuses.${row.status}`)}</strong></p>
                                 <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">{i18n.t('refunds.requestedAt')}: {dateTime(row.requested_at)}</p>
                                 {row.request_reason && <p className="mt-2 whitespace-pre-wrap text-sm text-gray-600 dark:text-gray-300">{i18n.t('refunds.reason')}: {row.request_reason}</p>}
@@ -73,6 +77,7 @@ export default function CustomerRefundsPage() {
                             </div>
                         </div>
                     </article>)}</div>}
+            <Pagination currentPage={page} lastPage={lastPage} onChange={setPage} />
         </main>
     );
 }

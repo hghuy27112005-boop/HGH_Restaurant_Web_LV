@@ -20,7 +20,7 @@ class RecommendationController extends Controller
             'favorite_dish_ids' => 'required|array|min:1|max:3',
             'favorite_dish_ids.*' => [
                 'required', 'integer', 'distinct',
-            Rule::exists('dishes', 'dish_id')->where('is_active', true),
+            Rule::exists('dishes', 'dish_id')->where('is_active', true)->whereNull('deleted_at'),
             ],
         ]);
         $favoriteIds = array_map('intval', $data['favorite_dish_ids']);

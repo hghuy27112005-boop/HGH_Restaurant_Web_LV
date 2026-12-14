@@ -19,6 +19,7 @@ class DishProposalController extends Controller
     private function cycle(): string { return now()->format('Y-m'); }
     private function closesAt(?string $cycleKey = null): \Illuminate\Support\Carbon
     {
+
         $month = $cycleKey
             ? \Illuminate\Support\Carbon::createFromFormat('!Y-m', $cycleKey, config('app.timezone'))
             : now();

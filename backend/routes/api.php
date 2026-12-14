@@ -150,6 +150,7 @@ Route::middleware(['auth:sanctum', 'locked', 'admin'])->group(function () {
     // Dashboard
     Route::get('admin/dashboard/summary', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'summary']);
     Route::get('admin/dashboard/financial-summary', [\App\Http\Controllers\Admin\Admin_DashboardController::class, 'financialSummary']);
+    Route::get('admin/refunds/{refund}/rejection-result', [\App\Services\SandboxRejectionCheckout::class, 'result']);
     Route::get('admin/refunds', [\App\Http\Controllers\Admin\Admin_RefundController::class, 'index']);
     Route::post('admin/refunds/{refund}/approve-cancellation', [\App\Http\Controllers\Admin\Admin_RefundController::class, 'approveCancellation']);
     Route::post('admin/refunds/{refund}/processing', [\App\Http\Controllers\Admin\Admin_RefundController::class, 'processing']);
@@ -223,6 +224,7 @@ Route::middleware(['auth:sanctum', 'locked', 'admin'])->group(function () {
     Route::post('admin/dishes/confirm-ingredients', [\App\Http\Controllers\DishController::class, 'confirmIngredients']);
     Route::post('admin/dishes/discard-confirmed-ingredients', [\App\Http\Controllers\DishController::class, 'discardConfirmedIngredients']);
     Route::post('admin/dishes/preview-recipe', [\App\Http\Controllers\DishController::class, 'previewDishRecipe']);
+    Route::post('admin/dishes/recipe-budget', [\App\Http\Controllers\DishController::class, 'checkRecipeBudget']);
     Route::post('admin/dishes/preview-tiered-recipe', [\App\Http\Controllers\DishController::class, 'previewTieredDishRecipe']);
     Route::post('admin/dish-recipe-drafts', [\App\Http\Controllers\DishController::class, 'saveRecipeDraft']);
     Route::post('admin/dishes', [\App\Http\Controllers\DishController::class, 'addDish']);

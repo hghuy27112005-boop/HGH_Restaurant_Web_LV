@@ -28,7 +28,9 @@
 <body>
     @php
         $order = $bill->order;
-        $isBooking = $order->order_type === 'booking_table';
+        // A delivery relation is authoritative for converted booking orders, including
+        // legacy rows whose order_type was not rewritten during transfer approval.
+        $isBooking = $order->order_type === 'booking_table' && !$order->delivery;
         $isPaid = $bill->payment_method !== 'unpaid';
 
         $language = ($language ?? 'vi') === 'en' ? 'en' : 'vi';
@@ -96,6 +98,22 @@
         </table>
         @endif
 
+        @if(!$isBooking && $order->delivery)
+        <div class="section-title">{{ $isEnglish ? 'Delivery schedule' : 'Lịch giao hàng' }}</div>
+        <table style="width: 100%; border: none;">
+            <tr>
+                <td style="border: none; padding: 5px 0;">
+                    <strong>{{ $isEnglish ? 'Estimated delivery start:' : 'Bắt đầu giao dự kiến:' }}</strong>
+                    {{ $order->delivery->ship_at ? \Carbon\Carbon::parse($order->delivery->ship_at)->format($isEnglish ? 'm/d/Y H:i' : 'd/m/Y H:i') : '—' }}
+                </td>
+                <td style="border: none; padding: 5px 0; text-align: right;">
+                    <strong>{{ $isEnglish ? 'Estimated arrival:' : 'Thời gian đến dự kiến:' }}</strong>
+                    {{ $order->delivery->estimated_completion_at ? \Carbon\Carbon::parse($order->delivery->estimated_completion_at)->format($isEnglish ? 'm/d/Y H:i' : 'd/m/Y H:i') : '—' }}
+                </td>
+            </tr>
+        </table>
+        @endif
+
         <div class="section-title">{{ $isEnglish ? 'Order details' : 'Chi tiết đơn hàng' }}</div>
         <table class="items">
             <thead>
@@ -137,10 +155,6 @@
                 $subtotal = $order->subtotal_price ?? $bill->total_price;
                 $total = $bill->total_price;
                 $discount = $subtotal - $total;
-
-                // Phí ship chỉ áp dụng cho đơn giao hàng, thu riêng khi nhận hàng,
-                // không cộng vào tổng tiền hóa đơn.
-                $shippingFee = !$isBooking ? ($order->delivery->shipping_fee ?? null) : null;
             @endphp
             
             @if($bill->sale_off_percentage !== null)
@@ -158,9 +172,6 @@
                 <p style="font-size: 14px; color: #E67E22; margin-bottom: 5px;">{{ $isEnglish ? 'Discount:' : 'Giảm giá:' }} -{{ $formatAmount($discount) }}</p>
                 @endif
                 <p class="total-amount">{{ $isEnglish ? 'Amount paid:' : 'Số tiền đã trả:' }} {{ $formatAmount($total) }}</p>
-                @if($shippingFee !== null)
-                <p style="font-size: 16px; margin-bottom: 5px;">{{ $isEnglish ? 'Delivery fee (paid separately):' : 'Phí ship trả riêng:' }} {{ $formatAmount($shippingFee) }}</p>
-                @endif
             @endif
         </div>
         

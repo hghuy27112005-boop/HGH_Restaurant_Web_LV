@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Delivery;
 use App\Models\BookingDeliveryTransfer;
+use App\Models\BookingTable;
 use App\Models\Bill;
 use App\Models\KitchenOrderRun;
 use App\Models\Dish;
@@ -241,9 +242,21 @@ class DeliveryWorkflowTest extends TestCase
         UserOrderTaskPermission::create(['user_id' => $otherCourier->user_id, 'permissions' => ['courier']]);
         $order = Order::create([
             'order_id' => 'D-COURIER-01', 'user_id' => $customer->user_id,
-            'order_type' => 'delivery', 'subtotal_price' => 1000, 'stock_deducted_at' => now(),
+            'order_type' => 'booking_table', 'subtotal_price' => 1000, 'stock_deducted_at' => now(),
         ]);
         $order->forceFill(['stock_deducted_at' => now()])->save();
+        BookingTable::create([
+            'booking_id' => 'BK-COURIER-01', 'order_id' => $order->order_id,
+            'table_number' => 1, 'booking_date' => today()->toDateString(),
+            'start_time' => '12:00:00', 'end_time' => '13:00:00',
+            'B_payment_status' => 'paid', 'booking_status' => 'converted_to_delivery',
+        ]);
+        BookingDeliveryTransfer::create([
+            'order_id' => $order->order_id, 'requested_by' => $customer->user_id,
+            'status' => 'accepted', 'address' => 'Test address', 'distance_km' => 1,
+            'estimated_duration_minutes' => 5, 'deadline_at' => now()->addHour(), 'requested_at' => now(), 'reviewed_at' => now(),
+            'estimated_delivery_start_at' => now(), 'estimated_arrival_at' => now()->addMinutes(5),
+        ]);
         $delivery = Delivery::create([
             'delivery_id' => 'D-COURIER-01', 'order_id' => $order->order_id, 'address' => 'Test address',
             'courier_dispatch_published_at' => now(), 'ready_at' => now(), 'preparation_started_at' => now()->subMinutes(10),

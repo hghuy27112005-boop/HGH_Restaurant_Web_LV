@@ -1,3 +1,4 @@
+import { refundPaymentStatus } from '../../utils/refundPaymentStatus';
 import SaveInvoiceMenu from '../../components/Chatbot/SaveInvoiceMenu';
 import { useSearchParams } from 'react-router-dom';
 import { formatCurrency } from '../../utils/formatCurrency.js';
@@ -493,7 +494,7 @@ const OrdersPage = () => {
                                                         <Badge variant={BOOKING_STATUS_INFO[bookingDisplayStatus(booking)]?.variant ?? 'warning'}>
                                                             {BOOKING_STATUS_INFO[bookingDisplayStatus(booking)]?.label ?? orderStatusLabel('booking', booking?.booking_status)}
                                                         </Badge>
-                                                        {booking?.B_payment_status && booking.B_payment_status !== 'paid' && <Badge variant="warning">{i18n.t(`orders.paymentStatus.${booking.B_payment_status}`, { defaultValue: booking.B_payment_status })}</Badge>}
+                                                        {booking?.B_payment_status && refundPaymentStatus(booking.B_payment_status, bill.refund_request) !== 'paid' && <Badge variant="warning">{i18n.t(`orders.paymentStatus.${refundPaymentStatus(booking.B_payment_status, bill.refund_request)}`, { defaultValue: booking.B_payment_status })}</Badge>}
                                                     </div>
                                                 </div>
                                             </div>
@@ -516,6 +517,7 @@ const OrdersPage = () => {
                                                     <Badge variant={getStatusColor(delivery?.delivery_status)}>
                                                         {getStatusText(delivery?.delivery_status)}
                                                     </Badge>
+                                                    {delivery?.D_payment_status && refundPaymentStatus(delivery.D_payment_status, bill.refund_request) !== 'paid' && <Badge variant="warning">{i18n.t(`orders.paymentStatus.${refundPaymentStatus(delivery.D_payment_status, bill.refund_request)}`, {defaultValue: delivery.D_payment_status})}</Badge>}
                                                 </div>
                                             </div>
                                         )}
@@ -564,25 +566,14 @@ const OrdersPage = () => {
                             <div><span className="text-gray-600">{i18n.t("Giờ:", { ns: 'legacy', keySeparator: false })}</span> <span className="font-semibold">{formatTime(detailBill.booking_table.start_time)} - {formatTime(detailBill.booking_table.end_time)}</span></div>
                         </div>
                     )}
-                    {detailBill.delivery && (detailBill.order_type === 'delivery' || detailBill.booking_delivery_transfer) && (
+                    {detailBill.delivery && detailBill.order_type === 'delivery' && (
                         <div className="bg-gray-50 rounded p-3 mb-4 text-sm space-y-1">
                             <div className="font-bold text-gray-800 mb-2 border-b pb-1">{i18n.t("Đặt ship", { ns: 'legacy', keySeparator: false })}</div>
                             <div><span className="text-gray-600">{i18n.t("Địa chỉ giao:", { ns: 'legacy', keySeparator: false })}</span> <span className="font-semibold">{detailBill.delivery.address || '—'}</span></div>
+                            <div><span className="text-gray-600">{i18n.t('orders.estimatedDeliveryStart')}:</span> <span className="font-semibold">{formatDateTime(detailBill.delivery.ship_at)}</span></div>
+                            <div><span className="text-gray-600">{i18n.t('orders.estimatedDeliveryArrival')}:</span> <span className="font-semibold">{formatDateTime(detailBill.delivery.estimated_completion_at)}</span></div>
                             <div>{i18n.t('Trạng thái giao hàng', { ns: 'legacy', keySeparator: false })}: {orderStatusLabel('delivery', detailBill.delivery.delivery_status)}</div>
                             {detailBill.delivery.delivery_status === 'awaiting_customer' && <button type="button" disabled={deliveryReceiptBusy} onClick={() => confirmDeliveryReceived(detailBill.delivery.delivery_id, detailBill.order_id)} className="mt-2 min-h-11 rounded bg-green-700 px-4 py-2 font-semibold text-white hover:bg-green-800 disabled:opacity-50">{i18n.t('orders.confirmDeliveryReceived')}</button>}
-                        </div>
-                    )}
-
-                    {detailBill.booking_delivery_transfer && detailBill.delivery && (
-                        <div className="rounded border border-indigo-200 bg-indigo-50 p-3 mb-4 text-sm text-gray-800 dark:border-indigo-700 dark:bg-indigo-950 dark:text-indigo-100">
-                            <div className="font-bold mb-1">{i18n.t('Yêu cầu chuyển sang giao hàng', { ns: 'legacy', keySeparator: false })}</div>
-                            <p>{i18n.t('Trạng thái', { ns: 'legacy', keySeparator: false })}: {i18n.t(`bookingTransfer.${detailBill.booking_delivery_transfer.status}`, { defaultValue: detailBill.booking_delivery_transfer.status })}</p>
-                            <p>{i18n.t('Địa chỉ giao:', { ns: 'legacy', keySeparator: false })} {detailBill.booking_delivery_transfer.address}</p>
-                            <p>{i18n.t('orders.transferReason')}: {detailBill.booking_delivery_transfer.request_reason || '—'}</p>
-                            <p>{i18n.t('orders.estimatedDeliveryStart')}: {formatDateTime(detailBill.booking_delivery_transfer.estimated_delivery_start_at)}</p>
-                            <p>{i18n.t('orders.estimatedDeliveryArrival')}: {formatDateTime(detailBill.booking_delivery_transfer.estimated_arrival_at)}</p>
-                            {detailBill.delivery && <p>{i18n.t('Trạng thái giao hàng', { ns: 'legacy', keySeparator: false })}: {orderStatusLabel('delivery', detailBill.delivery.delivery_status)}</p>}
-                            {detailBill.booking_delivery_transfer.decision_reason && <p>{detailBill.booking_delivery_transfer.decision_reason}</p>}
                         </div>
                     )}
 

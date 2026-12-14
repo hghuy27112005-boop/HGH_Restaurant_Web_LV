@@ -38,6 +38,8 @@ class BookingTransferPaymentTest extends TestCase
         $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'delivery_status' => 'scheduled', 'D_payment_status' => 'paid', 'shipping_fee' => 0]);
         $this->assertDatabaseHas('booking_tables', ['order_id' => $order->order_id, 'booking_status' => 'converted_to_delivery']);
         $this->assertSame('booking_table', $order->fresh()->order_type);
+        $this->getJson('/api/admin/deliveries')->assertOk()
+            ->assertJsonPath('data.0.booking_transfer.status', 'accepted');
         $this->assertDatabaseCount('bills', 1);
         $this->assertDatabaseCount('booking_delivery_transfer_payments', 0);
     }
@@ -87,15 +89,48 @@ class BookingTransferPaymentTest extends TestCase
     public function test_customer_cancellation_after_transfer_waits_for_admin_and_refunds_only_original_bill(): void
     {
         [$transfer, $order, $admin] = $this->requestTransfer('CANCEL');
+        $bill = Bill::where('order_id', $order->order_id)->firstOrFail();
+        $bill->forceFill([
+            'vnp_txn_ref' => $order->order_id . '_1234567890',
+            'vnp_transaction_no' => '12345',
+            'vnp_paid_at' => now()->subMinutes(5),
+        ])->save();
         Sanctum::actingAs($admin);
         $this->postJson("/api/booking-delivery-transfers/{$transfer->transfer_id}/review", ['action' => 'accept'])->assertOk();
         Sanctum::actingAs($order->user);
         $id = $this->postJson("/api/orders/{$order->order_id}/refund-request", ['request_reason' => 'Unable to attend', 'bank_account_number' => '1234567890', 'bank_name' => 'Test Bank', 'account_holder_name' => 'Test Customer'])->assertOk()->assertJsonPath('data.status', 'cancellation_pending')->json('data.refund_request_id');
         $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'delivery_status' => 'cancellation_pending', 'D_payment_status' => 'paid']);
+        $this->assertDatabaseHas('booking_tables', ['order_id' => $order->order_id, 'booking_status' => 'converted_to_delivery']);
+        $this->assertSame('accepted', $transfer->fresh()->status);
         Sanctum::actingAs($admin);
+        $this->getJson('/api/admin/deliveries?status=cancellation_pending')->assertOk()
+            ->assertJsonPath('data.0.delivery_status', 'cancellation_pending')
+            ->assertJsonPath('data.0.booking_transfer.status', 'accepted');
+        $this->assertCount(0, $this->getJson('/api/admin/refunds')->assertOk()->json('data.data'));
         $this->postJson("/api/admin/refunds/{$id}/approve-cancellation")->assertOk();
         $this->assertDatabaseHas('refund_requests', ['order_id' => $order->order_id, 'status' => 'pending', 'amount' => 1000]);
         $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'delivery_status' => 'cancelled', 'D_payment_status' => 'refund_pending']);
+        $this->assertDatabaseHas('booking_tables', ['order_id' => $order->order_id, 'booking_status' => 'converted_to_delivery']);
+        $this->assertSame('accepted', $transfer->fresh()->status);
+        $this->getJson('/api/admin/refunds')->assertOk()
+            ->assertJsonPath('data.data.0.order_type', 'delivery')
+            ->assertJsonPath('data.data.0.status', 'pending');
+        $this->getJson('/api/admin/refunds?bill_id=B-CANCEL')->assertOk()
+            ->assertJsonPath('data.data.0.order_id', $order->order_id);
+        $this->getJson('/api/admin/refunds?bill_id=NO-MATCH')->assertOk()
+            ->assertJsonCount(0, 'data.data');
+        $secret = 'converted-booking-refund-secret';
+        Http::fake(['https://vnpay.test/*' => Http::response($this->signedRefundResponse($order->order_id, $bill->vnp_txn_ref, $secret), 200)]);
+        config(['vnpay.tmn_code' => 'TESTCODE', 'vnpay.hash_secret' => $secret,
+            'vnpay.api_url' => 'https://vnpay.test/merchant/refund', 'vnpay.api_ip' => '192.0.2.20']);
+        $this->postJson("/api/admin/refunds/{$id}/complete")->assertOk()
+            ->assertJsonPath('data.status', 'refunded');
+        $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'D_payment_status' => 'refunded']);
+        Sanctum::actingAs($order->user);
+        $this->postJson("/api/refunds/{$id}/received")->assertOk()
+            ->assertJsonPath('data.status', 'refund_received');
+        $this->assertDatabaseHas('booking_tables', ['order_id' => $order->order_id, 'booking_status' => 'converted_to_delivery', 'B_payment_status' => 'refunded']);
+        Http::assertSentCount(1);
         $this->assertDatabaseCount('booking_delivery_transfer_payments', 0);
     }
 
@@ -111,7 +146,25 @@ class BookingTransferPaymentTest extends TestCase
         $this->app->instance(DeliveryDistanceService::class, $route);
         Sanctum::actingAs($customer);
         $response = $this->postJson('/api/booking-delivery-transfers', ['order_id' => $id, 'address' => '10 Test Road', 'reason' => 'Please deliver instead'])->assertOk()->assertJsonPath('data.status', 'awaiting_dispatch');
+        Sanctum::actingAs($admin);
+        $this->getJson('/api/admin/booking-delivery-transfers?bill_id=B-' . $id)->assertOk()
+            ->assertJsonPath('data.data.0.transfer_id', $response->json('data.transfer_id'));
+        $this->getJson('/api/admin/booking-delivery-transfers?bill_id=NO-MATCH')->assertOk()
+            ->assertJsonCount(0, 'data.data');
 
         return [BookingDeliveryTransfer::findOrFail($response->json('data.transfer_id')), $order, $admin];
+    }
+
+    private function signedRefundResponse(string $orderId, string $txnRef, string $secret): array
+    {
+        $payload = [
+            'vnp_ResponseId' => 'RESP-CONVERTED-1', 'vnp_Command' => 'refund', 'vnp_ResponseCode' => '00',
+            'vnp_Message' => 'Refund request accepted', 'vnp_TmnCode' => 'TESTCODE', 'vnp_TxnRef' => $txnRef,
+            'vnp_Amount' => '100000', 'vnp_BankCode' => 'NCB', 'vnp_PayDate' => now()->format('YmdHis'),
+            'vnp_TransactionNo' => '998877', 'vnp_TransactionType' => '02', 'vnp_TransactionStatus' => '06',
+            'vnp_OrderInfo' => 'Refund order ' . $orderId,
+        ];
+        $payload['vnp_SecureHash'] = hash_hmac('sha512', implode('|', array_values($payload)), $secret);
+        return $payload;
     }
 }

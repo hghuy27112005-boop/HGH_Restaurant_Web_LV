@@ -47,7 +47,8 @@ return [
     ],
 
     'gemini' => [
-        'api_key' => env('GEMINI_API_KEY'),
+        'api_key_admin' => env('GEMINI_API_KEY_ADMIN'),
+        'api_key_user' => env('GEMINI_API_KEY_USER'),
         'model' => env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
         'request_timeout' => 45,
         // Keep a margin below the Gemini Free tier's observed 15 RPM cap.

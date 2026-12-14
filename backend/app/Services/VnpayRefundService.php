@@ -7,6 +7,7 @@ use App\Models\RefundRequest;
 use App\Models\User;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class VnpayRefundService
@@ -20,9 +21,13 @@ class VnpayRefundService
         $txnRef = trim((string) $bill->vnp_txn_ref);
         $providerTransactionNo = trim((string) $bill->vnp_transaction_no);
         $paidAt = $bill->vnp_paid_at;
+        $paymentCreateTimestamp = null;
+        if (preg_match('/_(\d{10})$/', $txnRef, $matches)) {
+            $paymentCreateTimestamp = (int) $matches[1];
+        }
         $amount = (int) round((float) $refund->amount);
 
-        if ($merchant === '' || $secret === '' || $apiUrl === '' || !$paidAt
+        if ($merchant === '' || $secret === '' || $apiUrl === '' || !$paidAt || !$paymentCreateTimestamp
             || !preg_match('/^\d{1,15}$/', $providerTransactionNo)
             || !preg_match('/^[A-Za-z0-9_-]{1,100}$/', $txnRef)
             || $amount < 1 || $amount > (int) round((float) ($bill->sale_off_total_price ?? $bill->total_price))) {
@@ -30,9 +35,15 @@ class VnpayRefundService
         }
 
         $requestDate = now()->format('YmdHis');
-        $requestId = 'RF' . $refund->refund_request_id . '-' . $refund->requested_at->format('Ymd');
+        // VNPAY requires a unique request id for each API request (max 32 chars).
+        $requestId = strtoupper(str_replace('-', '', (string) Str::uuid()));
         $amountMinor = (string) ($amount * 100);
-        $transactionDate = $paidAt->format('YmdHis');
+        // VNPAY requires the original PAY request's vnp_CreateDate here, not
+        // the later bank settlement time returned as vnp_PayDate.
+        $transactionDate = \Illuminate\Support\Carbon::createFromTimestamp(
+            $paymentCreateTimestamp,
+            config('app.timezone')
+        )->format('YmdHis');
         $createBy = Str::limit(trim((string) ($actor->username ?: $actor->getKey())), 245, '');
         $serverIp = trim((string) config('vnpay.api_ip')) ?: trim($ip) ?: trim((string) ($_SERVER['SERVER_ADDR'] ?? ''));
         if ($serverIp === '' && app()->environment('local', 'testing')) $serverIp = '127.0.0.1';
@@ -63,16 +74,37 @@ class VnpayRefundService
         try {
             $response = Http::acceptJson()->asJson()->timeout(15)->post($apiUrl, $fields);
         } catch (ConnectionException $exception) {
+            Log::warning('VNPay refund request received no HTTP response.', [
+                'refund_request_id' => $refund->refund_request_id,
+                'bill_id' => $bill->bill_id,
+                'api_host' => parse_url($apiUrl, PHP_URL_HOST),
+                'exception' => class_basename($exception),
+            ]);
             return ['confirmed' => false, 'unavailable' => true, 'code' => 'vnpay_refund_response_unavailable'];
         }
 
         $payload = $response->json();
-        if (!$response->successful() || !is_array($payload) || !$this->hasValidResponseSignature($payload, $secret)
-            || (string) ($payload['vnp_Command'] ?? '') !== 'refund'
-            || !hash_equals($merchant, trim((string) ($payload['vnp_TmnCode'] ?? '')))
-            || !hash_equals($txnRef, trim((string) ($payload['vnp_TxnRef'] ?? '')))
-            || (string) ($payload['vnp_Amount'] ?? '') !== $amountMinor
-            || (string) ($payload['vnp_TransactionType'] ?? '') !== '02') {
+        $checks = [
+            'http_success' => $response->successful(),
+            'json_payload' => is_array($payload),
+            'signature_present' => is_array($payload) && trim((string) ($payload['vnp_SecureHash'] ?? '')) !== '',
+            'signature_valid' => is_array($payload) && $this->hasValidResponseSignature($payload, $secret),
+            'command_matches' => is_array($payload) && (string) ($payload['vnp_Command'] ?? '') === 'refund',
+            'merchant_matches' => is_array($payload) && hash_equals($merchant, trim((string) ($payload['vnp_TmnCode'] ?? ''))),
+            'transaction_reference_matches' => is_array($payload) && hash_equals($txnRef, trim((string) ($payload['vnp_TxnRef'] ?? ''))),
+            'amount_matches' => is_array($payload) && (string) ($payload['vnp_Amount'] ?? '') === $amountMinor,
+            'transaction_type_matches' => is_array($payload) && (string) ($payload['vnp_TransactionType'] ?? '') === '02',
+        ];
+        if (in_array(false, $checks, true)) {
+            Log::warning('VNPay refund response failed verification.', [
+                'refund_request_id' => $refund->refund_request_id,
+                'bill_id' => $bill->bill_id,
+                'api_host' => parse_url($apiUrl, PHP_URL_HOST),
+                'http_status' => $response->status(),
+                'payload_keys' => is_array($payload) ? array_values(array_filter(array_keys($payload), 'is_string')) : [],
+                'response_code' => is_array($payload) ? (string) ($payload['vnp_ResponseCode'] ?? '') : null,
+                'checks' => $checks,
+            ]);
             return ['confirmed' => false, 'unavailable' => true, 'code' => 'vnpay_refund_response_unverified'];
         }
 
@@ -109,7 +141,7 @@ class VnpayRefundService
         $fields = [
             'vnp_ResponseId', 'vnp_Command', 'vnp_ResponseCode', 'vnp_Message', 'vnp_TmnCode',
             'vnp_TxnRef', 'vnp_Amount', 'vnp_BankCode', 'vnp_PayDate', 'vnp_TransactionNo',
-            'vnp_TransactionType', 'vnp_TransactionStatus', 'vnp_OrderInfo', 'vnp_PromotionCode', 'vnp_PromotionAmount',
+            'vnp_TransactionType', 'vnp_TransactionStatus', 'vnp_OrderInfo',
         ];
         $values = array_map(fn (string $field) => (string) ($payload[$field] ?? ''), $fields);
         $expected = strtolower(hash_hmac('sha512', implode('|', $values), $secret));

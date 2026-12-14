@@ -70,18 +70,25 @@ class Admin_RefundController extends Controller
             : 'Đã chấp nhận hủy đơn. Yêu cầu hoàn tiền được chuyển sang chờ xử lý.']);
     }
 
-    public function index()
+    public function index(Request $request)
     {
-        $rows = RefundRequest::with(['order:order_id,order_type', 'user:user_id,username'])
+        $filters = $request->validate([
+            'bill_id' => ['nullable', 'string', 'regex:/\A[A-Za-z0-9_-]{1,30}\z/'],
+            'refund_request_id' => ['nullable', 'integer', 'min:1'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+        ]);
+        $rows = RefundRequest::with(['order:order_id,order_type', 'order.delivery:delivery_id,order_id', 'user:user_id,username'])
             ->where('refund_method', 'vnpay')
             ->where('status', '<>', 'cancellation_pending')
+            ->when(!empty($filters['refund_request_id']), fn ($query) => $query->where('refund_request_id', $filters['refund_request_id']))
+            ->when(!empty($filters['bill_id']), fn ($query) => $query->whereHas('order.bill', fn ($bill) => $bill->where('bill_id', 'like', '%' . $filters['bill_id'] . '%')))
             ->orderByRaw("CASE status WHEN 'pending' THEN 0 WHEN 'processing' THEN 1 WHEN 'failed' THEN 2 WHEN 'refunded' THEN 3 ELSE 4 END")
             ->orderBy('requested_at')->paginate(25);
         $rows->getCollection()->transform(function (RefundRequest $refund) {
             $bill = Bill::where('order_id', $refund->order_id)->first();
             return [
-                'refund_request_id' => $refund->refund_request_id, 'order_id' => $refund->order_id,
-                'order_type' => $refund->order?->order_type, 'customer' => $refund->user?->username,
+                'refund_request_id' => $refund->refund_request_id, 'order_id' => $refund->order_id, 'bill_id' => $bill?->bill_id,
+                'order_type' => $refund->order?->delivery ? 'delivery' : $refund->order?->order_type, 'customer' => $refund->user?->username,
                 'refund_method' => $refund->refund_method, 'status' => $refund->status,
                 'amount' => (float) $refund->amount, 'customer_cancelled' => $refund->customer_cancelled,
                 'source_payment_method' => $refund->source_payment_method, 'request_reason' => $refund->request_reason,
@@ -124,8 +131,35 @@ class Admin_RefundController extends Controller
 
     public function complete(Request $request, int $refundId)
     {
+        $refund = RefundRequest::findOrFail($refundId);
+        if (app(\App\Services\AdminOrderRejectionService::class)->isRejection($refund)) {
+            return app(\App\Services\SandboxRejectionCheckout::class)->start($request, $refund);
+        }
+        if ($refund->customer_cancelled && config('app.env') === 'local'
+            && parse_url((string) config('vnpay.url'), PHP_URL_HOST) === 'sandbox.vnpayment.vn') {
+            return app(\App\Services\SandboxRejectionCheckout::class)->startCancellation($request, $refund);
+        }
+        if ($refund->status === 'processing') {
+            return response()->json([
+                'code' => 'vnpay_refund_reconciliation_required',
+                'message' => PreferredLanguage::fromRequest($request) === 'en'
+                    ? 'A VNPay refund request has already been submitted but its result is unverified. Reconcile it with VNPay before sending another request.'
+                    : 'Yêu cầu hoàn đã gửi nhưng chưa xác minh được kết quả. Hãy đối soát với VNPay trước khi gửi lại để tránh hoàn trùng.',
+            ], 409);
+        }
+        $lock = \Illuminate\Support\Facades\Cache::lock('vnpay-refund-send:'.$refundId,60);
+        if (!$lock->get()) return response()->json(['message'=>PreferredLanguage::fromRequest($request) === 'en'
+            ? 'This VNPay refund is already being submitted.' : 'Yêu cầu hoàn VNPay này đang được gửi, vui lòng chờ kết quả.'],409);
+        try { return $this->completeLocked($request,$refundId); }
+        finally { $lock->release(); }
+    }
+
+    private function completeLocked(Request $request, int $refundId)
+    {
         $actor = $request->user();
         $work = DB::transaction(function () use ($refundId, $actor) {
+            $orderId = RefundRequest::whereKey($refundId)->value('order_id');
+            Order::whereKey($orderId)->lockForUpdate()->firstOrFail();
             $refund = RefundRequest::whereKey($refundId)->lockForUpdate()->firstOrFail();
             if ($refund->refund_method !== 'vnpay') {
                 throw ValidationException::withMessages(['refund' => 'Chỉ hỗ trợ hoàn qua VNPay.']);
@@ -170,9 +204,9 @@ class Admin_RefundController extends Controller
         $providerResult = app(VnpayRefundService::class)->requestFullRefund(
             $work['bill'], $work['refund'], $actor, (string) $request->server('SERVER_ADDR', '')
         );
-        if (!empty($providerResult['unavailable'])) {
+        if (!empty($providerResult['unavailable']) || (empty($providerResult['confirmed']) && empty($providerResult['rejected']))) {
             return response()->json([
-                'code' => $providerResult['code'],
+                'code' => $providerResult['code'] ?? 'vnpay_refund_not_final',
                 'message' => PreferredLanguage::fromRequest($request) === 'en'
                     ? 'VNPay has not provided a verified refund result. The request remains in processing; reconcile it with VNPay before retrying.'
                     : 'Chưa nhận được phản hồi hoàn tiền đã xác thực từ VNPay. Yêu cầu vẫn đang xử lý; cần đối soát với VNPay trước khi thử lại.',
@@ -180,7 +214,9 @@ class Admin_RefundController extends Controller
         }
         if (!empty($providerResult['rejected'])) {
             $refund = DB::transaction(function () use ($refundId, $providerResult, $actor) {
-                $refund = RefundRequest::whereKey($refundId)->lockForUpdate()->firstOrFail();
+                $orderId = RefundRequest::whereKey($refundId)->value('order_id');
+            Order::whereKey($orderId)->lockForUpdate()->firstOrFail();
+            $refund = RefundRequest::whereKey($refundId)->lockForUpdate()->firstOrFail();
                 if ($refund->status !== 'processing') return $refund;
                 $refund->status = 'failed';
                 $refund->failure_reason = $providerResult['failure_reason'];
@@ -195,7 +231,15 @@ class Admin_RefundController extends Controller
                 ? 'VNPay rejected the refund request. No refund was recorded.' : 'VNPay đã từ chối yêu cầu hoàn. Hệ thống chưa ghi nhận đã hoàn.'], 422);
         }
 
+        return $this->recordVerifiedRefund($refundId, $providerResult, $actor, $request);
+    }
+
+    /** Shared settlement after a verified gateway result (API or sandbox checkout). */
+    public function recordVerifiedRefund(int $refundId, array $providerResult, User $actor, Request $request)
+    {
         $result = DB::transaction(function () use ($refundId, $providerResult, $actor) {
+            $orderId = RefundRequest::whereKey($refundId)->value('order_id');
+            Order::whereKey($orderId)->lockForUpdate()->firstOrFail();
             $refund = RefundRequest::whereKey($refundId)->lockForUpdate()->firstOrFail();
             if (in_array($refund->status, ['refunded', 'refund_received'], true)) return ['refund' => $refund, 'user' => null, 'bill' => null];
             if ($refund->status !== 'processing') throw ValidationException::withMessages(['refund' => 'Trạng thái yêu cầu đã thay đổi. Vui lòng tải lại hàng đợi.']);
@@ -209,10 +253,14 @@ class Admin_RefundController extends Controller
             $refund->processed_by = $actor->getKey();
             $refund->failure_reason = null;
             $refund->save();
+            app(\App\Services\AdminOrderRejectionService::class)->finalize($refund,(int) $actor->getKey());
             $this->markOrderRefunded($refund->order_id, (string) $order->order_type);
             $this->reverseEarnedBenefitsOnce($bill, $order, $user);
             if ($refund->customer_cancelled) $user->consumeCancelAttemptAfterRefund($refund->order_id);
-            $this->event($refund, 'vnpay_refund_recorded', 'processing', 'refunded', (int) $actor->getKey(), 'VNPay API returned a valid signed accepted refund result.');
+            $eventReason = str_starts_with((string) ($providerResult['provider_reference'] ?? ''), 'SANDBOX-')
+                ? 'VNPay sandbox checkout callback signature, merchant, amount, and success result were verified.'
+                : 'VNPay API returned a valid signed accepted refund result.';
+            $this->event($refund, 'vnpay_refund_recorded', 'processing', 'refunded', (int) $actor->getKey(), $eventReason);
             app(UserNotificationService::class)->sendRefundRecorded($user, $bill, $refund);
             return ['refund' => $refund, 'user' => $user, 'bill' => $bill];
         });
@@ -228,9 +276,18 @@ class Admin_RefundController extends Controller
             catch (\Throwable $exception) { report(new \RuntimeException('VNPay refund update email could not be sent.')); }
         }
 
-        return response()->json(['data' => $result['refund'], 'message' => PreferredLanguage::fromRequest($request) === 'en'
-            ? 'VNPay confirmed the refund request. The customer can confirm receipt after the funds arrive.'
-            : 'VNPay đã xác nhận yêu cầu hoàn. Khách có thể xác nhận đã nhận sau khi tiền về tài khoản.']);
+        $delivery = Delivery::where('order_id', $result['refund']->order_id)->exists();
+        $orderType = $delivery ? 'delivery' : 'booking_table';
+        $billId = (string) $result['bill']->bill_id;
+        $username = (string) $result['user']->username;
+        $english = PreferredLanguage::fromRequest($request) === 'en';
+        $successMessage = $english
+            ? 'Refund recorded for '.($delivery ? 'delivery order' : 'table booking').' '.$billId.' for customer '.$username.'.'
+            : 'Đã hoàn tiền cho '.($delivery ? 'đơn ship' : 'đơn đặt bàn').' '.$billId.' của khách '.$username.'.';
+        return response()->json(['data' => $result['refund'], 'refund_completed' => [
+            'bill_id' => $billId, 'username' => $username, 'order_type' => $orderType,
+            'message' => $successMessage,
+        ], 'message' => $successMessage]);
     }
 
     public function fail(Request $request, int $refundId)

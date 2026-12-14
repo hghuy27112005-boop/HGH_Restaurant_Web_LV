@@ -120,6 +120,7 @@ class DemoMenuReadySeeder extends Seeder
                         'name_vi' => $ingredient->ingredient_name_vi,
                         'name_en' => $ingredient->ingredient_name,
                         'role' => $rule->role,
+                        'quantity_category' => $measurement->is_variable ? $ingredient->quantity_category : 'fixed',
                         'quantities' => [
                             'unit' => $measurement->quantity_unit,
                             'low' => (float) $measurement->quantity_low,
@@ -144,6 +145,34 @@ class DemoMenuReadySeeder extends Seeder
                     }
                 }
                 $profile = $dish->priceProfile;
+                if (!$profile) throw new RuntimeException("Dish {$dish->dish_id} has no seed price profile.");
+                $budgetService = app(\App\Services\DishRecipeBudget::class);
+                // Keep seeded portions and catalog costs. Raise only to an existing price
+                // group; preserve the margin where possible, never go below the allowed 5%.
+                $fitted = null;
+                foreach (\App\Services\TieredRecipeService::PRICE_GROUPS as $group => $prices) {
+                    if ($prices['standard'] < $profile->price_standard) continue;
+                    $margin = (float) $profile->minimum_gross_margin_percent;
+                    $pricing = ['price_group'=>$group, 'prices'=>$prices, 'minimum_gross_margin_percent'=>$margin,
+                        'tax_percent_included'=>(float) $profile->tax_percent_included, 'fixed_cost_per_serving'=>(float) $profile->fixed_cost_per_serving];
+                    $report = $budgetService->evaluate($rows,$pricing);
+                    if (collect($report['tiers'])->every(fn ($tier) => $tier['status'] === 'within')) { $fitted=$pricing; break; }
+                }
+                if (!$fitted) {
+                    $prices = \App\Services\TieredRecipeService::PRICE_GROUPS['large'];
+                    for ($margin = floor((float) $profile->minimum_gross_margin_percent); $margin >= 5; $margin--) {
+                        $pricing = ['price_group'=>'large','prices'=>$prices,'minimum_gross_margin_percent'=>$margin,
+                            'tax_percent_included'=>(float) $profile->tax_percent_included,'fixed_cost_per_serving'=>(float) $profile->fixed_cost_per_serving];
+                        $report = $budgetService->evaluate($rows,$pricing);
+                        if (collect($report['tiers'])->every(fn ($tier) => $tier['status'] === 'within')) { $fitted=$pricing; break; }
+                    }
+                }
+                if (!$fitted) throw new RuntimeException("Dish {$dish->dish_id}: seed portions cannot fit any permitted price group.");
+                $budgetService->assertAffordable($report,'vi');
+                $profile->forceFill(['price_group'=>$fitted['price_group'], 'price_low'=>$fitted['prices']['low'],
+                    'price_standard'=>$fitted['prices']['standard'], 'price_high'=>$fitted['prices']['high'],
+                    'minimum_gross_margin_percent'=>$fitted['minimum_gross_margin_percent']])->save();
+                $dish->forceFill(['price'=>$fitted['prices']['standard']])->save();
                 $snapshot = [
                     'dish_name' => $dish->dish_name,
                     'dish_name_en' => $dish->dish_name_en,

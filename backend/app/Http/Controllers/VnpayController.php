@@ -127,12 +127,15 @@ class VnpayController extends Controller
         $vnp_Url        = config('vnpay.url');
         $vnp_ReturnUrl  = config('vnpay.return_url');
 
+        // Dùng cùng một instant cho TxnRef và CreateDate để refund có thể
+        // khôi phục chính xác vnp_TransactionDate theo payment CreateDate gốc.
+        $paymentCreatedAt = now();
         // 🔑 Sử dụng order_id + timestamp làm TxnRef (không phải bill_id)
         // Bill ID sẽ được sinh khi IPN thành công
-        $vnp_TxnRef     = $orderId . '_' . time();
+        $vnp_TxnRef     = $orderId . '_' . $paymentCreatedAt->timestamp;
         $vnp_Amount     = $amount * 100;
-        $vnp_CreateDate = now()->format('YmdHis');
-        $vnp_ExpireDate = now()->addMinutes(15)->format('YmdHis');
+        $vnp_CreateDate = $paymentCreatedAt->format('YmdHis');
+        $vnp_ExpireDate = $paymentCreatedAt->copy()->addMinutes(15)->format('YmdHis');
         $vnp_OrderInfo  = 'Thanh toan don hang ' . $orderId;
 
         // Lấy IP khách hàng
@@ -185,6 +188,7 @@ class VnpayController extends Controller
             'order_id' => $orderId,
             'amount' => $amount,
             'txn_ref' => $vnp_TxnRef,
+            'transaction_date' => $vnp_CreateDate,
         ]);
 
         return response()->json(['payment_url' => $paymentUrl]);
@@ -196,6 +200,16 @@ class VnpayController extends Controller
 
         $result = $this->verifyAndGetResult($request);
         $vnp_TxnRef = $result['data']['vnp_TxnRef'] ?? '';
+        if (str_starts_with($vnp_TxnRef, 'RF')) {
+            $checkout = app(\App\Services\SandboxRejectionCheckout::class);
+            $id = $result['is_valid_signature'] && $this->matchesMerchant($result['data']) ? $checkout->settle($request, $result['data']) : null;
+            return redirect()->away($checkout->cancellationResultUrl($id));
+        }
+        if (str_starts_with($vnp_TxnRef, 'RJ')) {
+            $checkout = app(\App\Services\SandboxRejectionCheckout::class);
+            $id = $result['is_valid_signature'] && $this->matchesMerchant($result['data']) ? $checkout->settle($request, $result['data']) : null;
+            return redirect()->away($checkout->resultUrl($id));
+        }
         $vnp_OrderInfo = (string) ($result['data']['vnp_OrderInfo'] ?? '');
         $isRefund = str_contains(strtolower($vnp_OrderInfo), 'hoan tien');
         $localSettlementRejected = false;
@@ -277,6 +291,14 @@ class VnpayController extends Controller
         }
 
         $data = $result['data'];
+        if (str_starts_with((string) ($data['vnp_TxnRef'] ?? ''), 'RF')) {
+            $id = app(\App\Services\SandboxRejectionCheckout::class)->settle($request, $data);
+            return response()->json(['RspCode'=>$id ? '00' : '04', 'Message'=>$id ? 'Sandbox cancellation checkout recorded' : 'Checkout not found or amount mismatch']);
+        }
+        if (str_starts_with((string) ($data['vnp_TxnRef'] ?? ''), 'RJ')) {
+            $id = app(\App\Services\SandboxRejectionCheckout::class)->settle($request, $data);
+            return response()->json(['RspCode'=>$id ? '00' : '04', 'Message'=>$id ? 'Sandbox rejection checkout recorded' : 'Checkout not found or amount mismatch']);
+        }
         if (($data['vnp_ResponseCode'] ?? '') !== '00' || ($data['vnp_TransactionStatus'] ?? '') !== '00') {
             return response()->json(['RspCode' => '00', 'Message' => 'Payment was not successful']);
         }
@@ -369,6 +391,10 @@ class VnpayController extends Controller
 
                 $bill = Bill::where('order_id', $orderId)->lockForUpdate()->first();
                 if (!$bill) $bill = $this->createBillForOrder($order, $vndAmount, $txnRef);
+                // The bill may have been created before the VNPay callback. Always
+                // persist the exact confirmed attempt reference used for refunds.
+                $bill->vnp_txn_ref = $txnRef;
+                $bill->save();
                 $processed = $this->processPaymentConfirmation(
                     $bill->bill_id,
                     $vndAmount,

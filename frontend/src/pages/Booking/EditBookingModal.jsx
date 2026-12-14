@@ -6,7 +6,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { bookingService } from '../../services/api';
 import { Modal } from '../../components/Shared';
 import { getTableSelectionLimitMessage } from '../../i18nMessageFormatters';
-import { earliestBookingArrival, preparationMinutesForPortions } from '../../utils/orderSchedule';
+import { earliestBookingArrivalForDate, preparationMinutesForPortions } from '../../utils/orderSchedule';
 
 // Modal chỉnh sửa đơn đặt bàn ĐÃ thanh toán: ngày giờ, số lượng + loại bàn, số thứ tự bàn.
 // Dùng state riêng, không dùng chung với wizard đặt bàn mới ở BookingsPage (wizard gắn chặt
@@ -199,10 +199,10 @@ function LegacyEditBookingModal({ isOpen, bill, attemptsLeft, getServerNow, onCl
     const serverNow = getServerNow();
     const portionCount = (bill?.items || bill?.order?.items || []).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
     const preparationMinutes = preparationMinutesForPortions(portionCount);
-    const earliestStart = earliestBookingArrival(serverNow, preparationMinutes);
-    const earliestStartLabel = earliestStart.toLocaleString(i18n.resolvedLanguage === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'short', timeStyle: 'short' });
     const minDate = toLocalDateStr(serverNow);
     const maxDate = toLocalDateStr(new Date(serverNow.getTime() + 60 * 24 * 60 * 60 * 1000));
+    const earliestStart = earliestBookingArrivalForDate(serverNow, bookingDate || minDate, preparationMinutes);
+    const earliestStartLabel = earliestStart.toLocaleString(i18n.resolvedLanguage === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'short', timeStyle: 'short' });
 
     const typesTotal = tableTypes.type5 + tableTypes.type10 + tableTypes.type15;
     const sortedSelected = [...selectedTables].sort((a, b) => a - b);

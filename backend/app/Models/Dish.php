@@ -4,9 +4,11 @@ namespace App\Models;
 
 use App\Services\OrderCodeGenerator;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Dish extends Model
 {
+    use SoftDeletes;
     protected $table = 'dishes';
     protected $primaryKey = 'dish_id';
     public $timestamps = false;

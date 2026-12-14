@@ -184,11 +184,11 @@ class Delivery extends Model
 
         $preferredAt = $now->copy()->setTimeFromTimeString($preferredTime);
         if ($preferredAt->lte($now)) $preferredAt->addDay();
-        if ($preferredAt->gt($now->copy()->setTime(self::RESTAURANT_CLOSE_HOUR, 0, 0))) {
+        if ($preferredAt->gt($preferredAt->copy()->setTime(self::RESTAURANT_CLOSE_HOUR, 0, 0))) {
             return false;
         }
 
-        return $preferredAt->lt(self::earliestArrivalAt($now, $durationMinutes, $preparationMinutes));
+        return $preferredAt->lt(self::earliestArrivalForEdit($now, $durationMinutes, $preparationMinutes, $preferredTime));
     }
 
     /**
@@ -283,9 +283,49 @@ class Delivery extends Model
     }
 
     /** Same earliest-arrival rule for editing an already-paid order. */
-    public static function earliestArrivalForEdit(Carbon $now, int $durationMinutes, ?int $preparationMinutes = null): Carbon
+    public static function earliestArrivalForEdit(
+        Carbon $now,
+        int $durationMinutes,
+        ?int $preparationMinutes = null,
+        ?string $preferredTime = null
+    ): Carbon
     {
-        return self::earliestArrivalAt($now, $durationMinutes, $preparationMinutes);
+        if (!$preferredTime) {
+            return self::earliestArrivalAt($now, $durationMinutes, $preparationMinutes);
+        }
+
+        $preferredAt = self::preferredArrivalForEdit($preferredTime, $now);
+        $afterClosing = $preferredAt->gt($preferredAt->copy()->setTime(self::RESTAURANT_CLOSE_HOUR, 0, 0));
+        $start = $preferredAt->copy()->startOfDay()->setTime(self::PREPARATION_OPEN_HOUR, 0, 0);
+        if ($afterClosing) {
+            $start->addDay();
+        } elseif ($preferredAt->isSameDay($now)) {
+            $start = self::earliestPreparationStartAt($now);
+        }
+
+        return self::arrivalForPreparationStart($start, $durationMinutes, $preparationMinutes);
+    }
+
+    private static function preferredArrivalForEdit(string $preferredTime, Carbon $now): Carbon
+    {
+        $preferredAt = $now->copy()->setTimeFromTimeString($preferredTime);
+        if ($preferredAt->lte($now)) {
+            $preferredAt->addDay();
+        }
+
+        return $preferredAt;
+    }
+
+    private static function arrivalForPreparationStart(Carbon $start, int $durationMinutes, ?int $preparationMinutes): Carbon
+    {
+        $prepAndDelivery = max(0, $preparationMinutes ?? self::PREP_MINUTES) + max(0, $durationMinutes);
+        $arrival = $start->copy()->addMinutes($prepAndDelivery);
+        if ($arrival->gt($start->copy()->setTime(self::RESTAURANT_CLOSE_HOUR, 0, 0))) {
+            $nextStart = $start->copy()->addDay()->setTime(self::PREPARATION_OPEN_HOUR, 0, 0);
+            $arrival = $nextStart->addMinutes($prepAndDelivery);
+        }
+
+        return self::ceilToMinute($arrival);
     }
 
     /** Giống isPreferredArrivalTooEarly nhưng theo quy tắc sửa đơn. Hẹn sau 22:00 thì không coi là quá sớm. */
@@ -295,13 +335,12 @@ class Delivery extends Model
             return false;
         }
 
-        $preferredAt = $now->copy()->setTimeFromTimeString($preferredTime);
-        if ($preferredAt->lte($now)) $preferredAt->addDay();
-        if ($preferredAt->gt($now->copy()->setTime(self::RESTAURANT_CLOSE_HOUR, 0, 0))) {
+        $preferredAt = self::preferredArrivalForEdit($preferredTime, $now);
+        if ($preferredAt->gt($preferredAt->copy()->setTime(self::RESTAURANT_CLOSE_HOUR, 0, 0))) {
             return false;
         }
 
-        return $preferredAt->lt(self::earliestArrivalForEdit($now, $durationMinutes, $preparationMinutes));
+        return $preferredAt->lt(self::earliestArrivalForEdit($now, $durationMinutes, $preparationMinutes, $preferredTime));
     }
 
     /** Lịch dự kiến khi sửa đơn (không lưu DB), kèm giờ tới sớm nhất theo quy tắc sửa. */
@@ -319,7 +358,7 @@ class Delivery extends Model
             'cooking_at' => $draft->cooking_at?->toIso8601String(),
             'ship_at' => $draft->ship_at?->toIso8601String(),
             'estimated_completion_at' => $draft->estimated_completion_at?->toIso8601String(),
-            'earliest_arrival_at' => self::earliestArrivalForEdit($now, $durationMinutes, $preparationMinutes)->toIso8601String(),
+            'earliest_arrival_at' => self::earliestArrivalForEdit($now, $durationMinutes, $preparationMinutes, $preferredTime)->toIso8601String(),
             'preferred_time_too_early' => self::isPreferredArrivalTooEarlyForEdit($preferredTime, $durationMinutes, $now, $preparationMinutes),
             'estimated_notice' => 'Estimated times only; actual preparation and delivery progress require staff confirmation.',
         ];
@@ -338,18 +377,21 @@ class Delivery extends Model
             $this->paid_at = $this->paid_at ?? $paidAt;
             return;
         }
-        $earliestCook = self::earliestPreparationStartAt($paidAt);
         if ($this->preferred_delivery_time) {
             $preferred = $paidAt->copy()->setTimeFromTimeString((string) $this->preferred_delivery_time);
             if ($preferred->lte($paidAt)) $preferred->addDay();
-            if ($preferred->gt($paidAt->copy()->setTime(self::RESTAURANT_CLOSE_HOUR, 0, 0))) {
-                $cookAt = $paidAt->copy()->addDay()->setTime(self::PREPARATION_OPEN_HOUR, 0, 0);
+            if ($preferred->gt($preferred->copy()->setTime(self::RESTAURANT_CLOSE_HOUR, 0, 0))) {
+                $cookAt = self::earliestPreparationStartAt($paidAt->copy()->addDay());
             } else {
+                $earliestCook = $preferred->copy()->startOfDay()->setTime(self::PREPARATION_OPEN_HOUR, 0, 0);
+                if ($preferred->isSameDay($paidAt)) {
+                    $earliestCook = self::earliestPreparationStartAt($paidAt);
+                }
                 $cookAt = $preferred->copy()->subMinutes($prepMinutes + $duration);
                 if ($cookAt->lt($earliestCook)) $cookAt = $earliestCook->copy();
             }
         } else {
-            $cookAt = $earliestCook->copy();
+            $cookAt = self::earliestPreparationStartAt($paidAt);
         }
         $estimatedArrival = $cookAt->copy()->addMinutes($prepMinutes + $duration);
         $closing = $cookAt->copy()->setTime(self::RESTAURANT_CLOSE_HOUR, 0, 0);

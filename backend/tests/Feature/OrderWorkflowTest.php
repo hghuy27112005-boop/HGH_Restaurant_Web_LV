@@ -14,6 +14,7 @@ use App\Models\IngredientStock;
 use App\Models\IngredientStockTransaction;
 use App\Models\KitchenOrderRun;
 use App\Models\Order;
+use App\Models\OrderWorkflowEvent;
 use App\Models\OrderItem;
 use App\Models\RefundRequest;
 use App\Models\RestaurantTable;
@@ -450,61 +451,133 @@ class OrderWorkflowTest extends TestCase
         $this->assertNull($order->fresh()->stock_deducted_at);
     }
 
-    public function test_delivery_rejection_releases_hold_and_sets_refund_pending_not_refunded(): void
+    private function rejectionCheckoutFixture(string $type = 'delivery'): array
     {
-        [$order] = $this->orderWithReservedIngredient('FLOW-REJECT-1');
-        $admin = User::create(['username' => 'reject-admin', 'email' => 'reject-admin@example.test', 'role' => 'admin']);
-        Bill::create([
-            'bill_id' => 'FLOW-BILL-REJECT', 'order_id' => $order->order_id, 'user_id' => $order->user_id,
-            'total_price' => 1000, 'payment_method' => 'vnpay', 'payment_confirmed_at' => now(),
-        ]);
-        $delivery = Delivery::create([
-            'delivery_id' => 'FLOW-DELIVERY-2', 'order_id' => $order->order_id, 'address' => '2 Test Road',
-            'D_payment_status' => 'paid', 'delivery_status' => 'waiting_approval',
-        ]);
+        config(['vnpay.url'=>'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html', 'vnpay.tmn_code'=>'DEMO', 'vnpay.hash_secret'=>'sandbox-test-secret', 'vnpay.return_url'=>'http://localhost:8000/vnpay/return']);
+        [$order] = $this->orderWithReservedIngredient('RJ-'.$type, $type);
+        Bill::create(['bill_id'=>$type === 'delivery' ? '1312260001' : '1312260002', 'order_id'=>$order->order_id, 'user_id'=>$order->user_id,
+            'total_price'=>1000, 'payment_method'=>'vnpay', 'payment_confirmed_at'=>now()]);
+        if ($type === 'delivery') {
+            $row = Delivery::create(['delivery_id'=>'RJ-DEL', 'order_id'=>$order->order_id, 'address'=>'Test', 'D_payment_status'=>'paid', 'delivery_status'=>'waiting_approval']);
+            $endpoint = '/api/admin/deliveries/'.$row->delivery_id.'/workflow';
+        } else {
+            $row = BookingTable::create(['booking_id'=>'RJ-BOOK', 'order_id'=>$order->order_id, 'table_number'=>1,
+                'booking_date'=>today()->addDays(2)->toDateString(), 'start_time'=>'12:00:00', 'end_time'=>'13:00:00', 'B_payment_status'=>'paid', 'booking_status'=>'waiting_approval']);
+            $endpoint = '/api/admin/bookings/'.$order->order_id.'/workflow';
+        }
+        $admin = User::create(['username'=>'reject-admin', 'email'=>'reject-admin@example.test', 'role'=>'admin']);
         Sanctum::actingAs($admin);
-
-        $this->postJson("/api/admin/deliveries/{$delivery->delivery_id}/workflow", ['action' => 'reject'])->assertOk();
-
-        $this->assertSame('released', IngredientReservation::where('order_id', $order->order_id)->value('status'));
-        $this->assertSame('refund_pending', $delivery->fresh()->D_payment_status);
-        $this->assertSame('1000.000', IngredientStock::first()->quantity_left);
+        return [$order,$row,$endpoint,$admin];
     }
 
-    public function test_admin_rejection_queues_vnpay_refund_for_customer_lifecycle(): void
+    private function rejectionCallback(string $url, array $overrides = [], bool $valid = true): string
     {
-        [$order] = $this->orderWithReservedIngredient('REJ-VNP', 'booking_table');
-        $customer = $order->user;
-        Bill::create([
-            'bill_id' => 'B-REJ-VNP', 'order_id' => $order->order_id, 'user_id' => $customer->user_id,
-            'total_price' => 1000, 'sale_off_total_price' => 1000, 'payment_method' => 'vnpay',
-            'payment_confirmed_at' => now(), 'vnp_transaction_no' => '123456789', 'vnp_txn_ref' => 'TEST-REF', 'vnp_paid_at' => now(),
-        ]);
-        BookingTable::create([
-            'booking_id' => 'BR-VNP', 'order_id' => $order->order_id, 'table_number' => 1,
-            'booking_date' => today()->addDays(2)->toDateString(), 'start_time' => '12:00:00', 'end_time' => '13:00:00',
-            'B_payment_status' => 'paid', 'booking_status' => 'waiting_approval',
-        ]);
-        $admin = User::create(['username' => 'refund-reject-admin', 'email' => 'refund-reject-admin@example.test', 'role' => 'admin']);
+        parse_str(parse_url($url, PHP_URL_QUERY), $fields);
+        unset($fields['vnp_SecureHash']);
+        $fields = array_merge($fields, ['vnp_ResponseCode'=>'00','vnp_TransactionStatus'=>'00','vnp_TransactionNo'=>'123456789'], $overrides);
+        ksort($fields);
+        $query = http_build_query($fields, '', '&', PHP_QUERY_RFC1738);
+        return '/vnpay/return?'.$query.'&vnp_SecureHash='.($valid ? hash_hmac('sha512',$query,config('vnpay.hash_secret')) : 'wrong');
+    }
+
+    public function test_delivery_rejection_opens_sandbox_and_only_signed_success_finalizes_both_sides(): void
+    {
+        [$order,$delivery,$endpoint] = $this->rejectionCheckoutFixture();
+        $url = $this->postJson($endpoint,['action'=>'reject'])->assertOk()->json('payment_url');
+        $this->assertStringStartsWith('https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?', $url);
+        $this->assertSame($url,$this->postJson($endpoint,['action'=>'reject'])->assertOk()->json('payment_url'));
+        $refund = RefundRequest::where('order_id',$order->order_id)->firstOrFail();
+        $this->assertSame('processing',$refund->status);
+        $this->assertSame('waiting_approval',$delivery->fresh()->delivery_status);
+        $this->assertSame('paid',$delivery->fresh()->D_payment_status);
+        $this->assertSame('active',IngredientReservation::where('order_id',$order->order_id)->value('status'));
+        $this->postJson($endpoint,['action'=>'accept'])->assertStatus(409);
+        $callback = $this->rejectionCallback($url);
+        $this->get(str_replace('/vnpay/return?', '/vnpay/ipn?', $callback))->assertOk()->assertJsonPath('RspCode','00');
+        $this->assertSame(1, Bill::where('order_id',$order->order_id)->count());
+        $this->get($callback)->assertRedirect(app(\App\Services\SandboxRejectionCheckout::class)->resultUrl($refund->getKey()));
+        $this->get($callback)->assertRedirect(); // replay does not release/reverse twice
+        $this->assertSame('rejected',$delivery->fresh()->delivery_status);
+        $this->assertSame('refunded',$delivery->fresh()->D_payment_status);
+        $this->assertSame('released',IngredientReservation::where('order_id',$order->order_id)->value('status'));
+        $this->assertSame(1,OrderWorkflowEvent::where('order_id',$order->order_id)->where('action','reject')->count());
+        $this->getJson('/api/admin/refunds/'.$refund->getKey().'/rejection-result')->assertOk()->assertJsonPath('bill_id','1312260001')->assertJsonPath('username',$order->user->username)->assertJsonPath('status','refunded');
+        $this->getJson('/api/admin/deliveries?status=rejected')->assertOk()->assertJsonFragment(['delivery_status'=>'rejected','D_payment_status'=>'refunded']);
+        Sanctum::actingAs($order->user);
+        $this->getJson('/api/my-bills')->assertOk()->assertJsonFragment(['delivery_status'=>'rejected','D_payment_status'=>'refunded']);
+        $this->getJson('/api/refunds')->assertOk()->assertJsonPath('data.data.0.status','refunded');
+        $this->postJson('/api/refunds/'.$refund->getKey().'/received')->assertOk()->assertJsonPath('data.status','refund_received');
+        $this->getJson('/api/my-bills')->assertOk()->assertJsonFragment(['status'=>'refund_received']);
+        Http::assertNothingSent();
+    }
+
+    public function test_booking_rejection_cannot_finalize_from_tampered_or_wrong_amount_callback(): void
+    {
+        [$order,$booking,$endpoint] = $this->rejectionCheckoutFixture('booking_table');
+        $url = $this->postJson($endpoint,['action'=>'reject'])->assertOk()->json('payment_url');
+        $refund = RefundRequest::where('order_id',$order->order_id)->firstOrFail();
+        $this->get($this->rejectionCallback($url, [], false))->assertRedirect();
+        $this->get($this->rejectionCallback($url, ['vnp_Amount'=>'999999']))->assertRedirect();
+        $this->assertSame('waiting_approval',$booking->fresh()->booking_status);
+        $this->assertSame('processing',$refund->fresh()->status);
+        Sanctum::actingAs($order->user);
+        $this->postJson('/api/refunds/'.$refund->getKey().'/received')->assertStatus(422);
+        $this->get($this->rejectionCallback($url))->assertRedirect();
+        $this->assertSame('rejected',$booking->fresh()->booking_status);
+        $this->assertSame('refunded',$booking->fresh()->B_payment_status);
+        $this->getJson('/api/my-bills')->assertOk()->assertJsonFragment(['booking_status'=>'rejected']);
+        Http::assertNothingSent();
+    }
+
+    public function test_local_customer_cancellation_refund_uses_hosted_vnpay_checkout_and_signed_callback(): void
+    {
+        config(['app.env'=>'local', 'vnpay.url'=>'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+            'vnpay.tmn_code'=>'DEMO', 'vnpay.hash_secret'=>'sandbox-test-secret',
+            'vnpay.return_url'=>'http://localhost:8000/vnpay/return']);
+        [$order] = $this->orderWithReservedIngredient('CANCEL-SANDBOX-01', 'booking_table');
+        Bill::create(['bill_id'=>'1412267001','order_id'=>$order->order_id,'user_id'=>$order->user_id,'total_price'=>1000,
+            'payment_method'=>'vnpay','payment_confirmed_at'=>now(),'vnp_txn_ref'=>$order->order_id.'_1234567890',
+            'vnp_transaction_no'=>'12345','vnp_paid_at'=>now()]);
+        BookingTable::create(['booking_id'=>'CANCEL-SANDBOX-B','order_id'=>$order->order_id,'table_number'=>1,
+            'booking_date'=>today()->addDays(2)->toDateString(),'start_time'=>'12:00:00','end_time'=>'13:00:00',
+            'B_payment_status'=>'paid','booking_status'=>'scheduled']);
+        Sanctum::actingAs($order->user);
+        $refund = $this->postJson('/api/orders/'.$order->order_id.'/refund-request', [
+            'request_reason'=>'Demo cancellation','bank_account_number'=>'123456789','bank_name'=>'Test Bank',
+            'account_holder_name'=>'Test Customer',
+        ])->assertOk()->json('data');
+        $admin = User::create(['username'=>'cancel-sandbox-admin','email'=>'cancel-sandbox-admin@example.test','role'=>'admin']);
         Sanctum::actingAs($admin);
+        $this->postJson('/api/admin/refunds/'.$refund['refund_request_id'].'/approve-cancellation')->assertOk();
 
-        $this->postJson("/api/admin/bookings/{$order->order_id}/workflow", ['action' => 'reject'])->assertOk();
-        $this->postJson("/api/admin/bookings/{$order->order_id}/workflow", ['action' => 'reject'])->assertStatus(409);
-        $refund = RefundRequest::where('order_id', $order->order_id)->firstOrFail();
-        $this->assertSame('vnpay', $refund->refund_method);
-        $this->assertSame('pending', $refund->status);
-        $this->assertSame('refund_pending', BookingTable::where('order_id', $order->order_id)->value('B_payment_status'));
-        $this->assertSame('released', IngredientReservation::where('order_id', $order->order_id)->value('status'));
-        $this->getJson('/api/admin/refunds')->assertOk()->assertJsonFragment(['refund_method' => 'vnpay', 'status' => 'pending']);
+        $url = $this->postJson('/api/admin/refunds/'.$refund['refund_request_id'].'/complete')->assertOk()->json('payment_url');
+        $this->assertStringStartsWith('https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?', $url);
+        $this->assertSame('processing', RefundRequest::findOrFail($refund['refund_request_id'])->status);
+        $this->get($this->rejectionCallback($url, [], false))->assertRedirect();
+        $this->assertSame('processing', RefundRequest::findOrFail($refund['refund_request_id'])->status);
+        $this->get($this->rejectionCallback($url))->assertRedirect();
+        $this->assertSame('refunded', RefundRequest::findOrFail($refund['refund_request_id'])->status);
+        $this->assertDatabaseHas('booking_tables', ['order_id'=>$order->order_id,'booking_status'=>'cancelled','B_payment_status'=>'refunded']);
+        Http::assertNothingSent();
+    }
 
-        $this->postJson('/api/admin/refunds/'.$refund->refund_request_id.'/processing')->assertOk();
-        $provider = \Mockery::mock(VnpayRefundService::class);
-        $provider->shouldReceive('requestFullRefund')->once()->andReturn(['confirmed' => true, 'provider_reference' => 'DEMO-REF-1', 'provider_response_id' => 'TEST-RESPONSE']);
-        $this->app->instance(VnpayRefundService::class, $provider);
-        $this->postJson('/api/admin/refunds/'.$refund->refund_request_id.'/complete')->assertOk();
-        $this->assertDatabaseHas('refund_requests', ['refund_request_id' => $refund->refund_request_id, 'status' => 'refunded', 'payment_reference' => 'DEMO-REF-1']);
-        Sanctum::actingAs($customer);
-        $this->postJson('/api/refunds/'.$refund->refund_request_id.'/received')->assertOk()->assertJsonPath('data.status', 'refund_received');
+    public function test_cancelled_sandbox_checkout_keeps_order_and_supports_retry_of_old_processing_request(): void
+    {
+        [$order,$delivery,$endpoint,$admin] = $this->rejectionCheckoutFixture();
+        // A processing request left by the previous API flow must also open checkout.
+        $refund = RefundRequest::create(['order_id'=>$order->order_id,'user_id'=>$order->user_id,'refund_method'=>'vnpay','status'=>'processing','amount'=>1000,
+            'customer_cancelled'=>false,'source_payment_method'=>'vnpay','idempotency_key'=>\App\Services\AdminOrderRejectionService::PREFIX.$order->order_id,'requested_by'=>$admin->getKey(),'requested_at'=>now()]);
+        $url = $this->postJson($endpoint,['action'=>'reject'])->assertOk()->json('payment_url');
+        $this->get($this->rejectionCallback($url,['vnp_ResponseCode'=>'24','vnp_TransactionStatus'=>'02']))->assertRedirect();
+        $this->assertSame('failed',$refund->fresh()->status);
+        $this->assertSame('waiting_approval',$delivery->fresh()->delivery_status);
+        $this->assertSame('active',IngredientReservation::where('order_id',$order->order_id)->value('status'));
+        $newUrl = $this->postJson('/api/admin/refunds/'.$refund->getKey().'/complete')->assertOk()->json('payment_url');
+        $this->assertNotSame($url,$newUrl);
+        $this->get($this->rejectionCallback($newUrl))->assertRedirect();
+        $this->assertSame('refunded',$refund->fresh()->status);
+        $this->assertSame(1,RefundRequest::where('order_id',$order->order_id)->count());
+        Http::assertNothingSent();
     }
 
     public function test_automatic_no_show_releases_unconsumed_hold_and_blocks_late_cooking(): void
@@ -948,7 +1021,7 @@ class OrderWorkflowTest extends TestCase
     {
         $customer = User::create(['username' => 'cancel-booking-customer', 'email' => 'cancel-booking-customer@example.test', 'cancel_attempts_left' => 2]);
         $order = Order::create(['order_id' => 'CANCEL-BOOKING-VNP', 'user_id' => $customer->user_id, 'order_type' => 'booking_table', 'subtotal_price' => 1000]);
-        Bill::create(['bill_id' => 'CANCEL-BOOKING-BILL', 'order_id' => $order->order_id, 'user_id' => $customer->user_id, 'total_price' => 1000, 'payment_method' => 'vnpay', 'payment_confirmed_at' => now()]);
+        Bill::create(['bill_id' => 'CANCEL-BOOKING-BILL', 'order_id' => $order->order_id, 'user_id' => $customer->user_id, 'total_price' => 1000, 'payment_method' => 'vnpay', 'payment_confirmed_at' => now(), 'vnp_txn_ref' => $order->order_id . '_1234567890', 'vnp_transaction_no' => '12345', 'vnp_paid_at' => now()->subMinutes(5)]);
         BookingTable::create([
             'booking_id' => 'CANCEL-BOOKING-ROW', 'order_id' => $order->order_id, 'table_number' => 1,
             'booking_date' => today()->toDateString(), 'start_time' => now()->addHour()->format('H:i:s'), 'end_time' => now()->addHours(2)->format('H:i:s'),
@@ -972,6 +1045,21 @@ class OrderWorkflowTest extends TestCase
         $this->assertSame(1, RefundRequest::where('order_id', $order->order_id)->count());
         $this->assertSame(2, (int) $customer->fresh()->cancel_attempts_left);
         $this->assertSame(1, $customer->fresh()->availableCancelAttempts());
+
+        $secret = 'booking-cancel-refund-secret';
+        $payload = $this->signedRefundResponse($order->order_id, $order->order_id . '_1234567890', $secret);
+        Http::fake(['https://vnpay.test/*' => Http::response($payload, 200)]);
+        config(['vnpay.tmn_code' => 'TESTCODE', 'vnpay.hash_secret' => $secret,
+            'vnpay.api_url' => 'https://vnpay.test/merchant/refund', 'vnpay.api_ip' => '192.0.2.20']);
+        Sanctum::actingAs($admin);
+        $this->postJson('/api/admin/refunds/'.$refundId.'/complete')->assertOk()
+            ->assertJsonPath('data.status', 'refunded');
+        $this->assertDatabaseHas('booking_tables', ['order_id' => $order->order_id, 'booking_status' => 'cancelled', 'B_payment_status' => 'refunded']);
+        Sanctum::actingAs($customer);
+        $this->postJson('/api/refunds/'.$refundId.'/received')->assertOk()
+            ->assertJsonPath('data.status', 'refund_received');
+        $this->assertSame(1, (int) $customer->fresh()->cancel_attempts_left);
+        Http::assertSentCount(1);
     }
 
     public function test_kitchen_completion_requires_every_portion_and_rejects_extra_prepared_events(): void
@@ -1045,6 +1133,84 @@ class OrderWorkflowTest extends TestCase
         $this->assertSame(1, DB::table('order_workflow_events')->where('order_id', $secondOrder->order_id)->where('action', 'courier_claimed')->count());
     }
 
+    public function test_delivery_cancellation_requires_all_refund_fields_in_the_selected_language(): void
+    {
+        [$order,$delivery] = $this->deliveryWorkflowFixture('CANCEL-FORM');
+        Sanctum::actingAs($order->user);
+        $url = '/api/orders/'.$order->order_id.'/refund-request';
+        $this->postJson($url,['request_reason'=>'Please cancel'],['Accept-Language'=>'vi'])->assertUnprocessable()
+            ->assertJsonPath('message','Vui lòng nhập số tài khoản nhận hoàn.')
+            ->assertJsonValidationErrors(['bank_account_number','bank_name','account_holder_name']);
+        $this->postJson($url,['request_reason'=>'Please cancel'],['Accept-Language'=>'en'])->assertUnprocessable()
+            ->assertJsonPath('message','Please enter the refund bank account number.');
+        $this->assertSame('waiting_approval',$delivery->fresh()->delivery_status);
+        $this->assertSame(0,RefundRequest::where('order_id',$order->order_id)->count());
+        $this->postJson($url,['request_reason'=>'Please cancel','bank_account_number'=>'123456789','bank_name'=>'Test bank','account_holder_name'=>'TEST CUSTOMER'],['Accept-Language'=>'vi'])
+            ->assertOk()->assertJsonPath('data.status','cancellation_pending');
+        $this->assertDatabaseHas('refund_requests',['order_id'=>$order->order_id,'bank_account_number'=>'123456789','bank_name'=>'Test bank','account_holder_name'=>'TEST CUSTOMER']);
+    }
+
+    public function test_new_dish_paid_delivery_blocks_deletion_through_workflow_then_allows_after_completion(): void
+    {
+        [$order,$ingredient] = $this->orderWithReservedIngredient('SOFT-DELETE-FLOW',reserve:false);
+        $dish = $order->items->first()->dish;
+        \App\Models\DishRecipeVersion::create(['dish_id'=>$dish->dish_id,'version'=>1,'status'=>'published','snapshot'=>['ingredients'=>[['ingredient_id'=>$ingredient->ingredient_id,'role'=>'required_fixed','quantities'=>['unit'=>'g','standard'=>100]]]]]);
+        $delivery = Delivery::create(['delivery_id'=>'0412262999','order_id'=>$order->order_id,'address'=>'Test Road','D_payment_status'=>'unpaid','delivery_status'=>'waiting_payment','estimated_duration_minutes'=>20]);
+        $admin = User::factory()->create(['role'=>'admin']);
+        $kitchen = User::factory()->create(['role'=>'kitchen']);
+        $courier = User::factory()->create(['role'=>'staff']);
+        UserOrderTaskPermission::create(['user_id'=>$courier->user_id,'permissions'=>['courier']]);
+        config(['vnpay.tmn_code'=>'TESTCODE','vnpay.hash_secret'=>'test-signing-key','vnpay.url'=>'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html','vnpay.return_url'=>'http://localhost:8000/vnpay/return']);
+        Sanctum::actingAs($order->user);
+        $paymentUrl = $this->postJson('/api/vnpay/create-payment-url',['order_id'=>$order->order_id])->assertOk()->json('payment_url');
+        parse_str(parse_url($paymentUrl, PHP_URL_QUERY),$data);
+        unset($data['vnp_SecureHash']);
+        $data = array_merge($data,['vnp_TxnRef'=>$order->order_id.'_'.now()->timestamp,'vnp_ResponseCode'=>'00','vnp_TransactionStatus'=>'00','vnp_TransactionNo'=>'123456789','vnp_PayDate'=>now()->format('YmdHis')]);
+        ksort($data);
+        $data['vnp_SecureHash']=hash_hmac('sha512',http_build_query($data,'','&',PHP_QUERY_RFC1738),'test-signing-key');
+        $this->getJson('/api/vnpay/ipn?'.http_build_query($data))->assertOk()->assertJsonPath('RspCode','00');
+        $settledBill = Bill::where('order_id',$order->order_id)->firstOrFail();
+        $this->assertNotNull($settledBill->payment_confirmed_at);
+        $this->assertSame($data['vnp_TxnRef'], $settledBill->vnp_txn_ref);
+        $this->assertSame('waiting_approval',$delivery->fresh()->delivery_status);
+        $this->assertSame('paid',$delivery->fresh()->D_payment_status);
+        Sanctum::actingAs($admin);
+        $this->postJson('/api/admin/dishes/'.$dish->dish_id.'/toggle-status')->assertOk();
+        $delete = '/api/admin/dishes/'.$dish->dish_id;
+        $workflow = '/api/admin/deliveries/'.$delivery->delivery_id.'/workflow';
+        $this->deleteJson($delete)->assertConflict()->assertJsonPath('code','dish_has_open_orders');
+        $this->postJson($workflow,['action'=>'accept'])->assertOk();
+        $this->assertSame('scheduled',$delivery->fresh()->delivery_status);
+        $this->deleteJson($delete)->assertConflict();
+        $this->startKitchen($order,$admin,$kitchen);
+        Sanctum::actingAs($admin);
+        $this->postJson($workflow,['action'=>'prep_start'])->assertOk();
+        $this->deleteJson($delete)->assertConflict();
+        $this->finishKitchen($order,$kitchen);
+        Sanctum::actingAs($admin);
+        $this->postJson($workflow,['action'=>'ready'])->assertOk();
+        $this->deleteJson($delete)->assertConflict();
+        $this->claimForCourier($delivery,$admin,$courier);
+        Sanctum::actingAs($admin);
+        $this->postJson($workflow,['action'=>'start_delivery'])->assertOk();
+        $this->deleteJson($delete)->assertConflict();
+        Sanctum::actingAs($courier);
+        $this->postJson('/api/courier/deliveries/'.$delivery->delivery_id.'/arrived')->assertOk();
+        Sanctum::actingAs($admin);
+        $this->postJson($workflow,['action'=>'confirm_arrival'])->assertOk();
+        $this->deleteJson($delete)->assertConflict();
+        Sanctum::actingAs($order->user);
+        $this->postJson('/api/deliveries/'.$delivery->delivery_id.'/confirm-received')->assertOk();
+        $this->assertSame('completed',$delivery->fresh()->delivery_status);
+        Sanctum::actingAs($admin);
+        $this->deleteJson($delete)->assertOk();
+        $this->assertSoftDeleted('dishes',['dish_id'=>$dish->dish_id]);
+        $this->assertSame($dish->dish_id,$order->items->first()->fresh()->dish->dish_id);
+        Sanctum::actingAs($order->user);
+        $this->getJson('/api/my-bills')->assertOk()->assertJsonFragment(['dish_id'=>$dish->dish_id,'delivery_status'=>'completed']);
+        Http::assertNothingSent();
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -1111,6 +1277,19 @@ class OrderWorkflowTest extends TestCase
         $this->postJson('/api/admin/deliveries/dispatch-all')->assertOk();
         Sanctum::actingAs($courier);
         $this->postJson("/api/courier/deliveries/{$delivery->delivery_id}/claim")->assertOk();
+    }
+
+    private function signedRefundResponse(string $orderId, string $txnRef, string $secret): array
+    {
+        $payload = [
+            'vnp_ResponseId' => 'RESP-BOOKING-1', 'vnp_Command' => 'refund', 'vnp_ResponseCode' => '00',
+            'vnp_Message' => 'Refund request accepted', 'vnp_TmnCode' => 'TESTCODE', 'vnp_TxnRef' => $txnRef,
+            'vnp_Amount' => '100000', 'vnp_BankCode' => 'NCB', 'vnp_PayDate' => now()->format('YmdHis'),
+            'vnp_TransactionNo' => '998877', 'vnp_TransactionType' => '02', 'vnp_TransactionStatus' => '06',
+            'vnp_OrderInfo' => 'Refund order ' . $orderId,
+        ];
+        $payload['vnp_SecureHash'] = hash_hmac('sha512', implode('|', array_values($payload)), $secret);
+        return $payload;
     }
 
     private function orderWithReservedIngredient(string $orderId, string $type = 'delivery', bool $reserve = true): array

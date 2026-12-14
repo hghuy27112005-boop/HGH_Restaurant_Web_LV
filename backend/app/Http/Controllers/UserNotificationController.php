@@ -14,7 +14,7 @@ class UserNotificationController extends Controller
     {
         $validated = $request->validate([
             'type' => ['nullable', 'in:kitchen_prep_reminder'],
-            'types' => ['nullable', 'string', 'max:100'],
+            'types' => ['nullable', 'string', 'max:255'],
             'limit' => ['sometimes', 'integer', 'min:1', 'max:50'],
             'cursor' => ['sometimes', 'string', 'max:512'],
         ]);
@@ -106,6 +106,7 @@ class UserNotificationController extends Controller
             if ($notification->type === 'cancellation_request') return 'Khách yêu cầu hủy đơn';
             if ($notification->type === 'courier_claimed') return 'Shipper đã nhận đơn';
             if ($notification->type === 'courier_arrived') return 'Shipper đã tới nơi';
+            if ($notification->type === 'delivery_arrived') return 'Đơn giao hàng đã đến';
             return $notification->title;
         }
 
@@ -115,6 +116,7 @@ class UserNotificationController extends Controller
             'kitchen_stock_shortage' => 'Kitchen paused because stock is low',
             'courier_claimed' => 'Courier claimed a delivery',
             'courier_arrived' => 'Courier has arrived',
+            'delivery_arrived' => 'Your delivery has arrived',
             'booking_reminder' => str_contains($notification->message, 'đang trong quá trình nấu')
                 ? 'Booking preparation started' : 'Upcoming booking',
             'delivery_preparing' => 'Delivery order is being prepared',
@@ -143,6 +145,11 @@ class UserNotificationController extends Controller
             $invoice = (string) ($payload['bill_id'] ?? '');
             $customer = (string) ($payload['username'] ?? '');
             $delivery = ($payload['order_type'] ?? '') === 'delivery';
+            // Converted bookings retain their original order_type for audit, but
+            // their active workflow and admin destination are delivery.
+            if (!$delivery && preg_match('/^customer-cancellation-request:([^:]+):/', (string) $notification->event_key, $matches)) {
+                $delivery = \App\Models\Delivery::where('order_id', $matches[1])->exists();
+            }
             if ($language === 'en') {
                 return 'The ' . ($delivery ? 'delivery' : 'table booking') . " order {$invoice} from user {$customer} has requested cancellation. Please accept the cancellation and process the refund.";
             }
@@ -162,6 +169,14 @@ class UserNotificationController extends Controller
                 : ($language === 'en'
                     ? "Delivery {$bill} for user {$username} has arrived with {$courier}. Please confirm arrival to the customer."
                     : "Đơn ship {$bill} của người dùng {$username} đã tới nơi cùng {$courier}. Vui lòng xác nhận hàng đã đến với khách.");
+        }
+        if ($notification->type === 'delivery_arrived') {
+            $payload = json_decode($notification->message, true);
+            if (!is_array($payload)) return $notification->message;
+            $bill = (string) ($payload['bill_id'] ?? '');
+            return $language === 'en'
+                ? "Your delivery order {$bill} has arrived. Please receive it."
+                : "Đơn giao hàng {$bill} của bạn đã đến, vui lòng nhận hàng.";
         }
 
         if ($notification->type === 'monthly_dish_winner'

@@ -139,16 +139,22 @@ class UserNotificationService
     {
         $english = $user->preferred_language === 'en';
         $bill = $delivery->order?->bill;
-        $code = (string) ($bill?->bill_id ?? $delivery->delivery_id);
+        $code = (string) ($bill?->bill_id ?? '');
+        if ($code === '') {
+            report(new \RuntimeException('Delivery arrival notification skipped because the invoice bill_id is missing.'));
+            return;
+        }
+
         $message = $english
             ? "Your delivery order {$code} has arrived. Please receive it."
             : "Đơn giao hàng {$code} của bạn đã đến, vui lòng nhận hàng.";
+        $payload = json_encode(['bill_id' => $code], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 
         $this->record(
             $user,
             'delivery_arrived',
             $english ? 'Your delivery has arrived' : 'Đơn giao hàng đã đến',
-            $message,
+            $payload,
             "delivery-arrived:{$eventId}"
         );
 

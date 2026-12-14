@@ -35,9 +35,9 @@ Các đường dẫn trong bảng tương đối so với gốc repository. Ki�
 | `/dish-details/:id?` | `pages/Menu/DishDetailPage.jsx` | `DishController::show`, `SellableDishService`, `TieredRecipeService`; món chưa có recipe published bị ẩn/không mở được; xem công thức nhà hàng, chọn khẩu phần/giá và snapshot định lượng theo tier |
 | `/cart` | `pages/Cart/CartLayout.jsx`, `utils/cartStorage.js` | Hai giỏ riêng theo tài khoản, tự chọn giỏ có việc; rỗng vẫn vào tab xem đơn cũ được |
 | Ảnh không gian và từng bàn (01/12/2026) | `components/RestaurantGallery.jsx`, `pages/Home/HomeApp.jsx`, `pages/Booking/BookingsPage.jsx`, `pages/Delivery/DeliveriesPage.jsx`; quản trị tại `pages/Admin/AdminRestaurantPage.jsx` | `RestaurantGalleryController`, `RestaurantPhoto`, migration `2026_12_01_000001_create_restaurant_photos_table`; banner trang chủ có điều khiển/tự chuyển 30 giây, ảnh/chú thích Việt–Anh, ảnh bàn mặc định từ thư viện `public/tables`, ảnh bàn xem độc lập với chọn, dữ liệu trống không được suy đoán |
-| `/cart/bookings` | `pages/Booking/BookingsPage.jsx`, `EditBookingModal.jsx`, `EditAssistedBookingModal.jsx`, `components/SeatingSelection.jsx`, `components/SeatingPicker.jsx`, `hooks/useSeatingReview.js` | `BookingTableController`, `BillController`, `SeatingController`, `VnpayController`, `Admin/OrderWorkflowController`, `Delivery`, `BookingTable`, `User`; thanh toán rồi chờ duyệt, lead time món đặt trước theo tổng khẩu phần, theo dõi khách đến/phục vụ/rời và dọn bàn |
+| `/cart/bookings` | `pages/Booking/BookingsPage.jsx`, `EditBookingModal.jsx`, `EditAssistedBookingModal.jsx`, `components/SeatingSelection.jsx`, `components/SeatingPicker.jsx`, `hooks/useSeatingReview.js` | `BookingTableController`, `BillController`, `SeatingController`, `VnpayController`, `Admin/OrderWorkflowController`, `Delivery`, `BookingTable`, `User`; thanh toán rồi chờ duyệt, lead time món đặt trước theo tổng khẩu phần; cả hai modal chỉnh đơn tính giờ sớm nhất theo ngày chọn và số phần, chặn kiểm tra bàn/AI khi giờ chưa hợp lệ; theo dõi khách đến/phục vụ/rời và dọn bàn |
 | Sơ đồ chọn bàn và quản lý loại/bàn (02/12/2026) | `components/SeatingPicker.jsx`, quản trị `pages/Admin/AdminRestaurantPage.jsx` | `RestaurantLayout`, `RestaurantTablesSeeder`, `RestaurantGalleryController`, `RestaurantTableZone`; bố trí mặc định 27 bàn/4 tầng, quản trị có thể thêm loại/bàn, kéo đổi vị trí, thêm/xóa hàng cột và ẩn bàn; khách chỉ thấy bàn hoạt động và lưới đã lưu; booking giữ ID bàn ổn định và số bàn lịch sử khi số hiển thị được tái dùng |
-| `/cart/deliveries` | `pages/Delivery/DeliveriesPage.jsx`, `EditDeliveryModal.jsx` | `OrderController`, `DeliveryController`, `Admin/OrderWorkflowController`, `Delivery`, `DeliveryDistanceService`, `User`; thanh toán rồi chờ duyệt, lịch dự tính và mốc thực tế, trạng thái bếp/bàn giao/giao |
+| `/cart/deliveries` | `pages/Delivery/DeliveriesPage.jsx`, `EditDeliveryModal.jsx` | `OrderController`, `DeliveryController`, `Admin/OrderWorkflowController`, `Delivery`, `DeliveryDistanceService`, `User`; thanh toán rồi chờ duyệt, lịch dự tính và mốc thực tế, trạng thái bếp/bàn giao/giao; sửa hẹn giờ không chọn ngày, suy ngày đích từ giờ hiện tại và kiểm tra lead time theo tổng phần của đơn trước khi lưu |
 | Thanh toán, ưu đãi | Hộp thanh toán ở Booking/Delivery, `pages/Payment/PaymentResultPage.jsx` | `VnpayController`, `SaleOffEvent`; thu riêng phí ship trực tiếp bởi shipper |
 | `/profile` | `pages/User/ProfileLayout.jsx`, `ProfilePage.jsx` | `UserController`; giới hạn sửa hồ sơ khác đăng ký, đổi/cắt/lưu avatar, đổi mật khẩu, vé bình chọn và quota đơn |
 | `/profile/orders` | `pages/Order/OrdersPage.jsx`, `components/Chatbot/SaveInvoiceMenu.jsx` | `OrderController::myBillsJson`, `BillController::exportPDF`, `ChatbotController::saveInvoice`, `DeliveryReceiptController`; xem đơn, chuyển booking sang giao, báo chưa nhận |
@@ -53,10 +53,10 @@ Các đường dẫn trong bảng tương đối so với gốc repository. Ki�
 - Một tính năng phải có cả vị trí lẫn điều kiện; hỏi nhiều phần không chỉ trả phần lý do.
 - “Chưa thấy” cần đường tìm từ mốc khách đang thấy. Không thấy trong viewport không đồng nghĩa không tồn tại.
 - Rating có phần đánh giá và luồng đề xuất/bình chọn món mới; không có mục công thức khách hàng.
-- Đặt bàn bắt buộc có ít nhất một món đặt trước và phải đủ thời gian chuẩn bị dự tính: 20 phút + 10 phút mỗi phần trong toàn bộ số lượng. UI và API chặn giỏ trống; checkout kiểm tra lại lead time theo tổng số phần. Chỉnh/hủy vẫn được khi đã qua mốc nấu dự kiến nếu admin chưa xác nhận bếp bắt đầu; giờ chuẩn bị là ước tính, không phải cam kết.
+- Đặt bàn bắt buộc có ít nhất một món đặt trước và phải đủ thời gian chuẩn bị dự tính: 20 phút + 10 phút mỗi phần trong toàn bộ số lượng. UI và API chặn giỏ trống; checkout và cả hai modal chỉnh đơn kiểm tra lại lead time theo tổng số phần và ngày chọn trước khi truy vấn bàn/đề xuất AI. Chỉnh/hủy vẫn được khi đã qua mốc nấu dự kiến nếu admin chưa xác nhận bếp bắt đầu; giờ chuẩn bị là ước tính, không phải cam kết.
 - Lịch ship mới và lịch sau sửa dùng cùng công thức: bắt đầu nấu sớm nhất tại thời điểm muộn hơn giữa hiện tại và 07:00 ngày hoạt động phù hợp; sau đó cộng thời gian chuẩn bị theo số phần và thời gian giao theo địa chỉ. Hẹn quá giờ đóng cửa được xử lý sang ngày hoạt động tiếp theo; các mốc là ước tính.
 - Không hẹn giờ trong giờ phục vụ và kịp giao hôm đó thì nấu ngay sau thanh toán; ngoài giờ/cận đóng cửa có thể dời lịch. Dựa mốc nấu thật, không chỉ nhãn chờ chuẩn bị.
-- Ship nhập giờ/phút, không chọn ngày nhận tự do. Cả ngày/giờ giao dự kiến có thể thay đổi theo lịch.
+- Ship nhập giờ/phút, không chọn ngày nhận tự do; khi sửa, giờ bằng hoặc trước giờ hiện tại được hiểu là ngày mai và lịch được kiểm tra với tổng số phần của đơn. Cả ngày/giờ giao dự kiến có thể thay đổi theo lịch.
 - Sửa hồ sơ không dùng giới hạn email/điện thoại/tên của đăng ký.
 - Lưu hóa đơn là dropdown PDF/chat; ngôn ngữ là công tắc, không phải item English để bấm.
 - Nội dung mẫu không được quảng cáo thành đánh giá khách đã mua/trải nghiệm được xác minh.
@@ -178,16 +178,25 @@ Sửa lỗi xác nhận tạo đơn: `OrderCodeGenerator::generateBillId` khóa 
 ## Chuyển đặt bàn sang giao hàng (02/12/2026)
 - Nguồn điều kiện: customer_rules.txt mục [booking_delivery_transfer]; nguồn thao tác: customer_layout.txt trang /profile/orders; nguồn tư vấn: website_knowledge.txt mục Chuyển đặt bàn sang giao hàng.
 - CustomerWebsiteKnowledge::PAGE_TOPICS cho /profile/orders bổ sung booking/delivery để tư vấn deadline, trạng thái yêu cầu và báo phí.
-- Yêu cầu gồm địa chỉ/lý do; hệ thống lưu thời gian giao dự kiến riêng với booking gốc. Điều phối chấp nhận thì tạo delivery thật và giải phóng bàn; không thu khoản chuyển/đóng gói bổ sung.
+- Nút chuyển chỉ áp dụng sau khi booking đã được admin nhận (`scheduled` trở đi) và trước `start_time`/giờ khách đến. Điều phối chấp nhận thì tạo delivery thật, đổi loại order sang delivery, giải phóng bàn; giữ booking rows/transfer event nội bộ làm audit. Customer API/PDF chỉ hiển thị delivery và món; mốc giao dùng `Delivery.ship_at` + `estimated_completion_at`, giữ `preparation_estimated_at` gốc.
 
 ## Cập nhật luồng đặt bàn, hoàn tiền và chuyển đơn (05/12/2026)
 - Nguồn hành vi/điều kiện: customer_rules.txt mục [booking], [payment_refund], [booking_delivery_transfer]; nguồn vị trí/thao tác: customer_layout.txt phần lịch sử đơn, yêu cầu hoàn và chuyển đơn; nguồn tư vấn: website_knowledge.txt các phần trạng thái booking, VNPay và chuyển đơn.
 - Khách báo đến/rời là tín hiệu; admin xác nhận theo start_time và điều kiện món. No-show tự sinh tại end_time nếu thiếu xác nhận đến từ user/admin. Bồi thường do món trễ được xử lý trực tiếp tại chỗ.
-- Chuyển booking chỉ yêu cầu địa chỉ/lý do, có queue riêng, giữ order ID và booking audit; không có khoản phí phát sinh.
+- Chuyển booking chỉ yêu cầu địa chỉ/lý do sau khi admin nhận đơn và trước giờ khách đến; preview tuyến hiển thị phí ship thu riêng khi nhận hàng, không cộng vào hóa đơn món. Sau khi chấp nhận, đơn chuyển sang tab Đặt ship, PDF ghi loại đơn Giao hàng và không in chi tiết bàn; booking gốc vẫn nằm trong dữ liệu audit.
 - Hoàn tiền chỉ hiển thị hoàn tất sau xác nhận VNPay; docs không hướng dẫn chatbot nói đã hoàn nếu kết quả provider chưa xác nhận.
 - Bắt đầu chuẩn bị booking dựa trên `start_time - (20 phút + 10 phút mỗi phần)`; scheduler chỉ nhắc admin, còn admin bấm xác nhận mới consume kho và thông báo khách. Web notification luôn bật; email theo opt-in.
 - Transfer được gửi sau thanh toán tới trước `end_time` nếu đơn chưa terminal/cancelled, kể cả đã bắt đầu chuẩn bị. Hủy do món trễ được nhà hàng bồi thường trực tiếp, không tạo refund VNPay.
 - Hoàn hủy qua VNPay cần phản hồi API có chữ ký hợp lệ; thiếu metadata, timeout hoặc trạng thái chưa cuối cùng vẫn giữ yêu cầu đang xử lý để đối soát.
+
+## Bổ sung kiểm tra tuyến chuyển đặt bàn sang ship (14/12/2026)
+- Nguồn điều kiện: customer_rules.txt mục [booking_delivery_transfer]; nguồn thao tác: customer_layout.txt trang /profile/orders; nguồn tư vấn: website_knowledge.txt mục Chuyển đặt bàn sang giao hàng.
+- Modal chuyển đơn tự hiển thị khoảng cách, thời gian dự kiến và phí sau khi lấy GPS hoặc nhập địa chỉ. GPS/cặp tọa độ truyền tọa độ trực tiếp tới API; địa chỉ chữ tự geocode sau khi dừng nhập. Yêu cầu chỉ gửi được khi preview tuyến khớp địa chỉ hiện tại; không có nút “Tính khoảng cách và phí ship”.
+- PAGE_TOPICS `/profile/orders` đã có các chủ đề booking/delivery nên không cần thay đổi chỉ mục.
+
+## Điều kiện và hiển thị booking đã chuyển sang ship (14/12/2026)
+- Nút Chuyển đơn chỉ hiện với booking đã `scheduled` (hoặc đang/đã chuẩn bị) và trước `start_time`; request API kiểm tra cùng điều kiện. Admin chấp nhận sẽ đổi `orders.order_type` sang `delivery`; booking rows còn lại chỉ phục vụ audit và không giữ bàn.
+- `/profile/orders` loại booking đã có Delivery khỏi tab Đặt bàn, phân loại vào Đặt ship và ẩn bàn/ngày/giờ/metadata transfer. PDF nhận diện Delivery relation cho cả đơn cũ, ghi Giao hàng, địa chỉ và hai mốc giao; không hiển thị booking details.
 
 ## Điều phối shipper và xác nhận nhận hàng (07/12/2026)
 - Nguồn hành vi: customer_rules.txt mục `[delivery_dispatch]`; thao tác: customer_layout.txt mục Xác nhận nhận đơn ship; tư vấn: website_knowledge.txt mục Luồng đơn ship.
@@ -220,3 +229,17 @@ Sửa lỗi xác nhận tạo đơn: `OrderCodeGenerator::generateBillId` khóa 
 Chỉ mục `stock` của các trang món/đặt bàn/giao hàng tiếp tục sử dụng; kịch bản điều hướng khách không thay đổi.
 
 - Ngày 09/12/2026: đối chiếu mốc giữ nguyên liệu tại Admin/OrderWorkflowController::booking/delivery, VnpayController và Stock; cập nhật customer_rules.txt, customer_layout.txt, website_knowledge.txt. Thanh toán không giữ, Admin duyệt mới giữ, bếp nhận nấu mới trừ tồn.
+
+Chi tiết món phía khách: hành vi tải món chính/không chuyển nhầm món được đối chiếu từ `frontend/src/pages/Menu/DishDetailPage.jsx`, `frontend/src/pages/Menu/dishDetailData.js` và cổng bán `DishController::show`; cập nhật trong ba tài liệu kiến thức khách.
+
+| Trạng thái Đơn bị từ chối và hoàn VNPay trước khi từ chối | `BookingsPage.jsx`, `DeliveriesPage.jsx`, `OrdersPage.jsx`, hai tab Admin Orders | `AdminOrderRejectionService`, `Admin_RefundController::complete`, `VnpayRefundService`; thông tin hoàn tiền tách khỏi trạng thái nghiệp vụ |
+
+| Mã hóa đơn và xác nhận nhận tiền khi nhà hàng từ chối | `CustomerRefundsPage.jsx`, `AdminRefundsTab.jsx` | `RefundController::mine/confirmReceived`, `Admin_RefundController::index/complete`; trạng thái xử lý, phân trang và bill_id |
+
+| Từ chối đơn bằng thanh toán sandbox và trạng thái nhận hoàn | `SandboxRejectionCheckout`, `AdminOrderRejectionService`, `VnpayController` | `RejectionResultPage`, `refundPaymentStatus.js`, các trang đơn Admin/khách và `CustomerRefundsPage`; xác thực chữ ký/số tiền trước rejected, refunded |
+
+| Món xóa mềm và lịch sử còn nguyên | `Dish` (SoftDeletes), `DishController::deleteDish`, `OrderItem::dish`, `Rating::dish`, `SellableDishService` | Món đã xóa không bán/đánh giá mới; liên kết lịch sử vẫn truy xuất được. Không thêm giao diện khách |
+
+| Form hủy ship đồng nhất đặt bàn, lỗi Việt/Anh | `DeliveriesPage::confirmCancelOrder`, `RefundController::requestCancellation` | Bốn trường nhận hoàn được gửi đầy đủ; kiểm tra backend trả lỗi đúng ngôn ngữ, form giữ dữ liệu khi lỗi |
+
+| Kiểm tra ứng viên gợi ý theo yêu thích | `GeminiChatbotService::recommendDishesByFavorites`, `RecommendationController` | Schema giới hạn mã ứng viên; backend kiểm tra tập ứng viên, trùng/thiếu và điểm số trước khi xếp hạng, ánh xạ về ID món; giữ nguyên giao diện và rubric |

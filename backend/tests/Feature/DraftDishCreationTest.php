@@ -154,10 +154,6 @@ class DraftDishCreationTest extends TestCase
         foreach ($cases as $changes) {
             $snapshot = $base;
             foreach ($changes as $path => $value) data_set($snapshot, $path, $value);
-            if (array_intersect(array_keys($changes), ['ingredients.0.quantities.standard', 'ingredients.0.quantities.low', 'instructions'])) {
-                $this->postJson('/api/admin/dish-recipe-drafts', $snapshot)->assertUnprocessable();
-                continue;
-            }
             $saved = $this->save($snapshot);
             $id = $saved['dish_id'];
             $this->postJson("/api/admin/dishes/$id/recipe-drafts/1/publish")->assertUnprocessable();
@@ -356,21 +352,71 @@ class DraftDishCreationTest extends TestCase
         Dish::whereKey($id)->update(['is_active' => false]);
         $this->deleteJson("/api/admin/dishes/$id")->assertOk();
         $this->assertGreaterThan(0, $orderChecks);
-        $this->assertDatabaseMissing('dishes', ['dish_id' => $id]);
+        $this->assertSoftDeleted('dishes', ['dish_id' => $id]);
     }
 
-    public function test_draft_save_requires_recipe_and_every_serving_quantity_without_creating_partial_records(): void
+    public function test_create_checks_budget_before_saving_any_draft_and_leaves_existing_draft_unchanged(): void
     {
-        foreach (['recipe', 'quantities', 'one_quantity', 'unit'] as $missing) {
+        $ingredient = $this->ingredient();
+        $snapshot = $this->snapshot($ingredient);
+        $snapshot['ingredients'][0]['quantities'] = ['unit'=>'g','low'=>1000,'standard'=>2000,'high'=>3000];
+        $this->postJson('/api/admin/dish-recipe-drafts',[...$snapshot,'create_now'=>true],['Accept-Language'=>'vi'])->assertUnprocessable()
+            ->assertJsonPath('errors.recipe_budget.0','Định lượng nguyên liệu đang vượt ngân sách ở các mức giá: Nhỏ, Vừa, Lớn');
+        $this->assertDatabaseCount('dishes',0);
+        $this->assertDatabaseCount('dish_recipe_versions',0);
+        $ingredient->update(['cost_per_unit'=>null]);
+        $this->postJson('/api/admin/dish-recipe-drafts',[...$snapshot,'create_now'=>true])->assertUnprocessable()->assertJsonValidationErrors('recipe_budget');
+        $this->assertDatabaseCount('dish_recipe_versions',0);
+        $ingredient->update(['cost_per_unit'=>100]);
+        $saved = $this->save($snapshot); // Explicit save draft is still allowed.
+        $this->postJson('/api/admin/dish-recipe-drafts',[...$snapshot,'dish_id'=>$saved['dish_id'],'create_now'=>true])->assertUnprocessable();
+        $this->assertDatabaseCount('dish_recipe_versions',1);
+        $this->assertDatabaseHas('dish_recipe_versions',['dish_id'=>$saved['dish_id'],'version'=>1,'status'=>'draft']);
+    }
+
+    public function test_create_and_publish_are_atomic_even_when_a_later_validation_fails(): void
+    {
+        $ingredient = $this->ingredient();
+        $snapshot = $this->snapshot($ingredient);
+        $snapshot['image_url'] = '';
+        $this->postJson('/api/admin/dish-recipe-drafts',[...$snapshot,'create_now'=>true])->assertUnprocessable();
+        $this->assertDatabaseCount('dishes',0);
+        $this->assertDatabaseCount('dish_recipe_versions',0);
+        $ingredient->update(['purchase_unit'=>'kg','purchase_to_stock_factor'=>1000]);
+        app(\App\Services\InventoryLedgerService::class)->receivePurchase($ingredient->ingredient_id,1,'kg',100000,null);
+        $response = $this->postJson('/api/admin/dish-recipe-drafts',[...$this->snapshot($ingredient),'create_now'=>true])->assertCreated()->assertJsonPath('status','published');
+        $this->assertDatabaseCount('dish_recipe_versions',1);
+        $this->assertDatabaseHas('dishes',['dish_id'=>$response->json('dish_id'),'is_active'=>false]);
+    }
+
+    public function test_over_budget_draft_keeps_every_quantity_but_publish_checks_all_three_tiers(): void
+    {
+        $ingredient = $this->ingredient();
+        $snapshot = $this->snapshot($ingredient);
+        $snapshot['ingredients'][0]['quantities'] = ['unit'=>'g','low'=>1000,'standard'=>2000,'high'=>3000];
+        $saved = $this->save($snapshot);
+        $this->postJson('/api/admin/dishes/'.$saved['dish_id'].'/recipe-drafts/1/publish')->assertUnprocessable()->assertJsonPath('errors.recipe_budget.0','Định lượng nguyên liệu đang vượt ngân sách ở các mức giá: Nhỏ, Vừa, Lớn')->assertJsonCount(1,'errors.recipe_budget');
+        $this->getJson('/api/admin/dishes/'.$saved['dish_id'].'/recipe-drafts/latest')->assertOk()->assertJsonPath('data.snapshot.ingredients.0.quantities.high',3000);
+        $this->assertDatabaseMissing('dish_recipe_measurements',['dish_id'=>$saved['dish_id']]);
+    }
+
+    public function test_incomplete_drafts_preserve_progress_but_cannot_be_published(): void
+    {
+        foreach (['recipe', 'quantities', 'one_quantity', 'unit', 'ingredients', 'all'] as $missing) {
             $snapshot = $this->snapshot();
-            if ($missing === 'recipe') unset($snapshot['instructions'], $snapshot['instructions_en']);
+            if (in_array($missing, ['recipe', 'all'])) unset($snapshot['instructions'], $snapshot['instructions_en']);
             if ($missing === 'quantities') unset($snapshot['ingredients'][0]['quantities']);
             if ($missing === 'one_quantity') $snapshot['ingredients'][0]['quantities']['high'] = null;
             if ($missing === 'unit') $snapshot['ingredients'][0]['quantities']['unit'] = '';
-            $this->postJson('/api/admin/dish-recipe-drafts', $snapshot)->assertUnprocessable();
+            if (in_array($missing, ['ingredients', 'all'])) $snapshot['ingredients'] = [];
+            $saved = $this->save($snapshot);
+            $draft = $this->getJson('/api/admin/dishes/'.$saved['dish_id'].'/recipe-drafts/latest')->assertOk()->json('data.snapshot');
+            $this->assertCount(count($snapshot['ingredients']), $draft['ingredients']);
+            $this->assertSame($snapshot['instructions'] ?? '', $draft['instructions']);
+            if ($missing === 'one_quantity') $this->assertNull($draft['ingredients'][0]['quantities']['high']);
+            $this->postJson('/api/admin/dishes/'.$saved['dish_id'].'/recipe-drafts/'.$saved['version'].'/publish')->assertUnprocessable();
+            $this->assertDatabaseHas('dishes', ['dish_id'=>$saved['dish_id'], 'is_active'=>false]);
         }
-        $this->assertDatabaseCount('dishes', 0);
-        $this->assertDatabaseCount('dish_recipe_versions', 0);
         $this->assertDatabaseCount('ingredients', 0);
     }
 
@@ -399,9 +445,35 @@ class DraftDishCreationTest extends TestCase
         $this->assertTrue(collect($stock)->firstWhere('ingredient_id', $beef->ingredient_id)['is_discontinued']);
         $legacy = Dish::create(['dish_name' => 'Bò nháp cũ', 'type_id' => $this->typeId, 'price' => 30000, 'image_url' => '', 'is_active' => false]);
         DishRecipeVersion::create(['dish_id' => $legacy->dish_id, 'version' => 1, 'status' => 'draft', 'snapshot' => ['ingredients' => [['ingredient_id' => $beef->ingredient_id]]]]);
-        $this->getJson('/api/admin/dishes/'.$legacy->dish_id.'/ingredient-stock')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/admin/dishes/'.$legacy->dish_id.'/ingredient-stock')->assertOk()->assertJsonCount(1, 'data');
         $this->getJson('/api/admin/dishes/999999/ingredient-stock')->assertNotFound();
         $this->getJson('/api/admin/stocks/ingredients/by-dish?dish_name=beef')->assertNotFound();
+    }
+
+    public function test_fixed_quantity_error_names_the_ingredient_instead_of_requiring_a_draft_save(): void
+    {
+        $ingredient=$this->ingredient();
+        $snapshot=$this->snapshot($ingredient);
+        $snapshot['ingredients'][0]['quantity_category']='fixed';
+        $snapshot['ingredients'][0]['quantities']=['unit'=>'g','low'=>260,'standard'=>270,'high'=>280];
+        $saved=$this->save($snapshot);
+        $this->postJson('/api/admin/dishes/'.$saved['dish_id'].'/recipe-drafts/1/publish',[],['Accept-Language'=>'vi'])->assertUnprocessable()
+            ->assertJsonPath('errors.recipe.0','Nguyên liệu cố định phải có cùng định lượng ở cả ba khẩu phần: Thịt bò.');
+    }
+
+    public function test_atomic_creation_translates_only_at_create_and_translation_failure_keeps_original_draft(): void
+    {
+        $ingredient=$this->ingredient();
+        $snapshot=$this->snapshot($ingredient);
+        unset($snapshot['dish_name_en'],$snapshot['instructions_en'],$snapshot['ingredients_text_en']);
+        $this->mock(GeminiChatbotService::class)->shouldNotReceive('translateDishContent');
+        $saved=$this->save($snapshot);
+        $snapshot['dish_id']=$saved['dish_id'];
+        $this->mock(GeminiChatbotService::class,fn ($mock) => $mock->shouldReceive('translateDishContent')->once()->andThrow(new \RuntimeException('Provider unavailable')));
+        $this->postJson('/api/admin/dish-recipe-drafts',[...$snapshot,'create_now'=>true])->assertStatus(503)->assertJsonPath('code','translation_unavailable');
+        $this->assertDatabaseCount('dish_recipe_versions',1);
+        $this->assertDatabaseHas('dish_recipe_versions',['dish_id'=>$saved['dish_id'],'version'=>1,'status'=>'draft']);
+        $this->assertDatabaseMissing('dish_recipe_measurements',['dish_id'=>$saved['dish_id']]);
     }
 
     public function test_draft_saves_do_not_translate_and_creation_translates_once_into_a_new_immutable_revision(): void
@@ -463,6 +535,53 @@ class DraftDishCreationTest extends TestCase
         $this->postJson("/api/admin/dishes/$id/recipe-drafts/1/publish")->assertOk();
         $this->assertSame('Bò hầm gừng', Dish::findOrFail($id)->dish_name);
         $this->assertSame('Ginger beef stew', Dish::findOrFail($id)->dish_name_en);
+    }
+
+    public function test_soft_delete_preserves_old_orders_reviews_image_and_recipe_and_excludes_new_sale(): void
+    {
+        $ingredient = $this->ingredient();
+        $id = $this->save($this->snapshot($ingredient))['dish_id'];
+        $this->postJson("/api/admin/dishes/$id/recipe-drafts/1/publish")->assertOk();
+        Dish::whereKey($id)->update(['is_active'=>false]);
+        $customer = User::create(['username'=>'history-customer','email'=>'history-customer@test.local','role'=>'user']);
+        $order = \App\Models\Order::create(['order_id'=>'DELETE-HISTORY','user_id'=>$customer->user_id,'order_type'=>'delivery','subtotal_price'=>30000]);
+        $item = \App\Models\OrderItem::create(['order_id'=>$order->order_id,'dish_id'=>$id,'quantity'=>1,'unit_price'=>30000]);
+        $delivery = \App\Models\Delivery::create(['delivery_id'=>'DELETE-DEL','order_id'=>$order->order_id,'address'=>'Test','D_payment_status'=>'paid','delivery_status'=>'completed']);
+        $rating = \App\Models\Rating::create(['dish_id'=>$id,'user_id'=>$customer->user_id,'order_item_id'=>$item->order_item_id,'rating'=>5,'comment'=>'Good']);
+        $this->deleteJson("/api/admin/dishes/$id")->assertOk();
+        $this->assertSoftDeleted('dishes',['dish_id'=>$id]);
+        $this->assertNull(Dish::find($id));
+        $this->assertSame($id,$item->fresh()->dish->dish_id);
+        $this->assertSame($id,$rating->fresh()->dish->dish_id);
+        $this->assertFileExists(public_path('dishes/'.$this->photo));
+        $this->assertDatabaseHas('dish_recipe_versions',['dish_id'=>$id,'status'=>'published']);
+        $this->getJson('/api/admin/dishes')->assertOk()->assertJsonMissing(['dish_id'=>$id]);
+        $this->getJson("/api/dishes/$id")->assertNotFound();
+        $this->assertFalse(app(\App\Services\SellableDishService::class)->isSellable($id));
+        $snapshot = $this->snapshot($ingredient);
+        $snapshot['dish_name'] = 'Bò hầm mới';
+        $snapshot['dish_name_en'] = 'New beef stew';
+        $nextId = $this->save($snapshot)['dish_id'];
+        $this->assertGreaterThan($id,$nextId);
+        $this->assertSame($id,$item->fresh()->dish_id);
+    }
+
+    public function test_soft_delete_is_blocked_until_order_is_terminal_and_keeps_refund_history(): void
+    {
+        $id = $this->save($this->snapshot($this->ingredient()))['dish_id'];
+        $this->postJson("/api/admin/dishes/$id/recipe-drafts/1/publish")->assertOk();
+        Dish::whereKey($id)->update(['is_active'=>false]);
+        $customer = User::create(['username'=>'open-order','email'=>'open-order@test.local','role'=>'user']);
+        $order = \App\Models\Order::create(['order_id'=>'DELETE-OPEN','user_id'=>$customer->user_id,'order_type'=>'delivery','subtotal_price'=>30000]);
+        \App\Models\OrderItem::create(['order_id'=>$order->order_id,'dish_id'=>$id,'quantity'=>1,'unit_price'=>30000]);
+        $delivery = \App\Models\Delivery::create(['delivery_id'=>'DELETE-OPEN-DEL','order_id'=>$order->order_id,'address'=>'Test','D_payment_status'=>'paid','delivery_status'=>'scheduled']);
+        $this->deleteJson("/api/admin/dishes/$id")->assertConflict()->assertJsonPath('code','dish_has_open_orders');
+        $delivery->update(['delivery_status'=>'cancelled','D_payment_status'=>'refunded']);
+        $refund = \App\Models\RefundRequest::create(['order_id'=>$order->order_id,'user_id'=>$customer->user_id,'refund_method'=>'vnpay','status'=>'refunded','amount'=>30000,'source_payment_method'=>'vnpay','idempotency_key'=>'delete-open','requested_by'=>$customer->user_id,'requested_at'=>now()]);
+        $this->deleteJson("/api/admin/dishes/$id")->assertOk();
+        $this->assertSame('refunded',$refund->fresh()->status);
+        $this->assertSoftDeleted('dishes',['dish_id'=>$id]);
+        $this->assertDatabaseHas('order_items',['order_id'=>$order->order_id,'dish_id'=>$id]);
     }
 
 }

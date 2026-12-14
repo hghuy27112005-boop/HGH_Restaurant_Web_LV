@@ -335,7 +335,7 @@ class StockDocumentsTest extends TestCase
     public function test_catalog_codes_are_automatic_and_fixed_options_are_validated(): void
     {
         $this->admin();
-        $payload = ['ingredient_name' => 'new rice', 'ingredient_name_vi' => 'gạo mới', 'ingredient_group' => 'starch', 'stock_kind' => 'solid', 'quantity_unit' => 'g', 'purchase_unit' => 'kg', 'purchase_to_stock_factor' => '999', 'preparation_basis' => 'input_weight', 'minimum_stock' => '0', 'expiry_warning_days' => 30];
+        $payload = ['ingredient_name' => 'new rice', 'ingredient_name_vi' => 'gạo mới', 'ingredient_group' => 'starch', 'stock_kind' => 'solid', 'quantity_unit' => 'g', 'purchase_unit' => 'kg', 'purchase_to_stock_factor' => '999', 'ingredient_price' => '65000', 'preparation_basis' => 'input_weight', 'minimum_stock' => '0', 'expiry_warning_days' => 30];
         $response = $this->postJson('/api/admin/stocks/catalog', $payload)->assertCreated()
             ->assertJsonPath('data.ingredient_name_vi', 'Gạo mới')->assertJsonPath('data.ingredient_name', 'New rice')
             ->assertJsonPath('data.purchase_to_stock_factor', '1000.0000');
@@ -348,7 +348,7 @@ class StockDocumentsTest extends TestCase
     public function test_catalog_rejects_duplicate_names_on_create_and_rename(): void
     {
         $this->admin();
-        $payload = ['ingredient_name' => 'Char siu', 'ingredient_name_vi' => 'Xá xíu', 'ingredient_group' => 'protein', 'stock_kind' => 'solid', 'quantity_unit' => 'g', 'purchase_unit' => 'kg', 'purchase_to_stock_factor' => '1000', 'preparation_basis' => 'input_weight', 'minimum_stock' => '0', 'expiry_warning_days' => 30];
+        $payload = ['ingredient_name' => 'Char siu', 'ingredient_name_vi' => 'Xá xíu', 'ingredient_group' => 'protein', 'stock_kind' => 'solid', 'quantity_unit' => 'g', 'purchase_unit' => 'kg', 'purchase_to_stock_factor' => '1000', 'ingredient_price' => '65000', 'preparation_basis' => 'input_weight', 'minimum_stock' => '0', 'expiry_warning_days' => 30];
         $first = $this->postJson('/api/admin/stocks/catalog', $payload)->assertCreated()->json('data.ingredient_id');
         $this->postJson('/api/admin/stocks/catalog', array_replace($payload, ['ingredient_name' => 'Different English', 'ingredient_name_vi' => '  xÁ   XÍU  ']))->assertUnprocessable()->assertJsonValidationErrors('ingredient_name_vi');
         $this->postJson('/api/admin/stocks/catalog', array_replace($payload, ['ingredient_name' => ' CHAR   SIU ', 'ingredient_name_vi' => 'Tên khác']))->assertUnprocessable()->assertJsonValidationErrors('ingredient_name');

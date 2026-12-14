@@ -84,8 +84,10 @@ class Admin_DeliveryController extends Controller
 
         $deliveries->getCollection()->each(function (Delivery $delivery) {
             $delivery->setAttribute('refund_request', \App\Models\RefundRequest::where('order_id', $delivery->order_id)->first(['refund_request_id', 'status']));
-            $delivery->setAttribute('booking_transfer', BookingDeliveryTransfer::with('payments')
-                ->where('order_id', $delivery->order_id)->first());
+            // Transfer-payment rows are not part of the delivery workflow payload.
+            // Loading an undefined `payments` relationship caused every delivery
+            // page request to fail for orders that had a transfer record.
+            $delivery->setAttribute('booking_transfer', BookingDeliveryTransfer::where('order_id', $delivery->order_id)->first());
         });
 
         return response()->json([

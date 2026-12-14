@@ -49,7 +49,7 @@ class DishRankingService
             DB::table('dishes')->update(['is_bestseller' => false]);
             if ($bestsellerIds->isNotEmpty()) {
                 DB::table('dishes')
-                    ->whereIn('dish_id', $bestsellerIds)
+                    ->whereIn('dish_id', $bestsellerIds)->whereNull('deleted_at')
                     ->update(['is_bestseller' => true]);
             }
         });

@@ -38,10 +38,12 @@ class OrderWorkflowController extends Controller
         }
 
         $actorId = (int) $request->user()->user_id;
+        if ($action === 'reject') return app(\App\Services\AdminOrderRejectionService::class)->reject($request,$orderId);
 
         return DB::transaction(function () use ($orderId, $action, $data, $actorId, $request) {
-            $rows = BookingTable::where('order_id', $orderId)->orderBy('booking_id')->lockForUpdate()->get();
             $order = Order::with('items', 'bill', 'user')->whereKey($orderId)->lockForUpdate()->firstOrFail();
+            $rows = BookingTable::where('order_id', $orderId)->orderBy('booking_id')->lockForUpdate()->get();
+            app(\App\Services\AdminOrderRejectionService::class)->assertNotProcessing($orderId,PreferredLanguage::fromRequest($request));
             if ($rows->contains(fn ($row) => !in_array($row->booking_status, ['waiting_approval', 'scheduled', 'preparing', 'prepared', 'diner_arrived', 'dining', 'guest_left', 'no_show', 'completed', 'converted_to_delivery'], true))) {
                 return response()->json(['message' => $this->workflowMessage($request, 'Trạng thái đặt bàn hiện không cho phép thao tác này.', 'The booking state does not allow this action.')], 409);
             }
@@ -64,14 +66,6 @@ class OrderWorkflowController extends Controller
                     $row->reviewed_at = $at;
                     $row->save();
                 }
-            } elseif ($action === 'reject' && $status === 'waiting_approval') {
-                $paymentStatus = $this->recordAdminRejectionRefund($order, $actorId, $request);
-                foreach ($rows as $row) {
-                    $row->booking_status = 'rejected';
-                    $row->B_payment_status = $paymentStatus;
-                    $row->save();
-                }
-                Stock::releaseReservationForOrder($order, 'admin_rejected_before_cooking', $actorId);
             } elseif ($action === 'prep_start' && in_array($status, ['scheduled', 'diner_arrived'], true)) {
                 if ($order->items->isEmpty()) return response()->json(['message' => $this->workflowMessage($request, 'Đặt bàn này không có món đặt trước để chuẩn bị.', 'This booking has no prepaid dishes to prepare.')], 409);
                 if ($rows->first()->preparation_started_at !== null) return response()->json(['message' => $this->workflowMessage($request, 'Bếp đã bắt đầu chuẩn bị món.', 'Kitchen preparation was already started.')], 409);
@@ -232,8 +226,12 @@ class OrderWorkflowController extends Controller
         }
 
         $actorId = (int) $user->user_id;
+        if ($action === 'reject') return app(\App\Services\AdminOrderRejectionService::class)->reject($request,Delivery::findOrFail($deliveryId)->order_id);
         return DB::transaction(function () use ($deliveryId, $action, $data, $actorId, $user, $request) {
+            $orderId = Delivery::whereKey($deliveryId)->value('order_id');
+            Order::whereKey($orderId)->lockForUpdate()->firstOrFail();
             $delivery = Delivery::with('order.items', 'order.user', 'order.bill')->whereKey($deliveryId)->lockForUpdate()->firstOrFail();
+            app(\App\Services\AdminOrderRejectionService::class)->assertNotProcessing($delivery->order_id,PreferredLanguage::fromRequest($request));
             if ($delivery->D_payment_status !== 'paid') {
                 return response()->json(['message' => $this->workflowMessage($request, 'Cần xác nhận thanh toán thành công trước.', 'Payment must be confirmed first.')], 409);
             }
@@ -247,12 +245,6 @@ class OrderWorkflowController extends Controller
                 $this->reserveAcceptedOrder($delivery->order, $plan['date'], $actorId);
                 $delivery->reviewed_at = $at;
                 $delivery->delivery_status = 'scheduled';
-            } elseif ($action === 'reject' && $status === 'waiting_approval') {
-                $delivery->rejection_reason = $data['reason'] ?? null;
-                $delivery->reviewed_at = $at;
-                $delivery->delivery_status = 'rejected';
-                $delivery->D_payment_status = $this->recordAdminRejectionRefund($delivery->order, $actorId, $request, $data['reason'] ?? null);
-                Stock::releaseReservationForOrder($delivery->order, 'admin_rejected_before_cooking', $actorId);
             } elseif ($action === 'prep_start' && $status === 'scheduled') {
                 if ($delivery->preparation_estimated_at && $at->lt($delivery->preparation_estimated_at)) {
                     return response()->json(['message' => $this->workflowMessage($request, 'Chưa tới giờ bắt đầu chuẩn bị dự kiến.', 'The estimated preparation window has not started.')], 422);

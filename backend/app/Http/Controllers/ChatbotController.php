@@ -391,7 +391,7 @@ class ChatbotController extends Controller
             ->where('bill_id', $matches[0][0])
             ->whereHas('order', fn ($query) => $query
                 ->where('user_id', $user->user_id)
-                ->where('order_type', 'delivery'))
+                ->where(fn ($type) => $type->where('order_type', 'delivery')->orWhereHas('delivery')))
             ->exists();
     }
 

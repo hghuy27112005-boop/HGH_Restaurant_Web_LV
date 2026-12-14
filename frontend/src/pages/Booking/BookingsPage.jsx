@@ -1,9 +1,10 @@
+import { refundPaymentStatus } from '../../utils/refundPaymentStatus';
 import SeatingSelection from '../../components/SeatingSelection';
 import { SeatingSummary, defaultSeatingPreferences } from '../../components/SeatingPicker';
 import { selectionDetails } from '../../utils/seating';
 import { useRestaurantGallery } from '../../components/RestaurantGallery';
 import { formatCurrency } from '../../utils/formatCurrency.js';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { bookingService, billService, vnpayService, extractListData, userAPI, orderService, serverTimeAPI, promotionAPI, seatingAPI, refundAPI, bookingDeliveryTransferAPI, shippingAPI } from '../../services/api';
 import { Loading, ErrorMessage, Card, Badge, EmptyState, Modal } from '../../components/Shared';
 import { useAuthContext } from '../../context/AuthContext';
@@ -33,7 +34,7 @@ const BOOKING_STATUS_INFO = {
     compensated: { get label() { return i18n.t('orders.status.booking.compensated'); }, variant: 'danger' },
     transfer_requested: { get label() { return i18n.t('orders.status.booking.transfer_requested'); }, variant: 'warning' },
     cancellation_pending: { get label() { return i18n.t('orders.status.booking.cancellation_pending'); }, variant: 'warning' },
-    rejected: { get label() { return i18n.t("Đã từ chối", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
+    rejected: { get label() { return i18n.t('orders.status.booking.rejected'); }, variant: 'danger' },
     cancelled: { get label() { return i18n.t("✕ Đã hủy", { ns: 'legacy', keySeparator: false }); }, variant: 'danger' },
 };
 
@@ -111,6 +112,12 @@ const BookingsPage = () => {
     const [transferBusy, setTransferBusy] = useState(false);
     const [transferLocationBusy, setTransferLocationBusy] = useState(false);
     const [transferLocationMessage, setTransferLocationMessage] = useState('');
+    const [transferPreview, setTransferPreview] = useState(null);
+    const [transferPreviewAddress, setTransferPreviewAddress] = useState('');
+    const [transferPreviewBusy, setTransferPreviewBusy] = useState(false);
+    const [transferPreviewMessage, setTransferPreviewMessage] = useState('');
+    const transferPreviewTimerRef = useRef(null);
+    const transferPreviewRequestRef = useRef(0);
     const [presenceBusyOrderId, setPresenceBusyOrderId] = useState(null);
     const [presenceError, setPresenceError] = useState({ orderId: null, message: '' });
 
@@ -602,7 +609,7 @@ const BookingsPage = () => {
 
     const canTransferBooking = (bill) => {
         const booking = bill.booking_table;
-        return !!booking && bill.is_paid && ['waiting_approval', 'scheduled', 'preparing', 'prepared'].includes(booking.booking_status)
+        return !!booking && bill.is_paid && ['scheduled', 'preparing', 'prepared'].includes(booking.booking_status)
             && !booking.transfer_requested_at && !bill.booking_delivery_transfer && !bill.delivery
             && new Date(booking.delivery_transfer_deadline_at) > getServerNow();
     };
@@ -751,13 +758,55 @@ const BookingsPage = () => {
     };
 
     const submitTransferRequest = async () => {
-        if (!transferRequestBill || transferBusy || !transferAddress.trim() || transferReason.trim().length < 3) return;
+        if (!transferRequestBill || transferBusy || !transferAddress.trim() || transferReason.trim().length < 3 || !transferPreview || transferPreviewAddress !== transferAddress.trim()) return;
         setTransferBusy(true);
         try {
-            await bookingDeliveryTransferAPI.request({ order_id: transferRequestBill.order_id, address: transferAddress.trim(), reason: transferReason.trim() });
+            await bookingDeliveryTransferAPI.request({
+                order_id: transferRequestBill.order_id,
+                address: transferAddress.trim(),
+                reason: transferReason.trim(),
+                destination_lat: transferPreview.lat,
+                destination_lng: transferPreview.lng,
+            });
             setTransferRequestBill(null); await fetchBookings();
         } catch (err) { setAlertMessage(err.response?.data?.message || i18n.t('orders.transferFailed')); }
         finally { setTransferBusy(false); }
+    };
+
+    const previewTransferRoute = async (address = transferAddress.trim(), coordinates = null) => {
+        if (!address) return null;
+        const requestId = ++transferPreviewRequestRef.current;
+        setTransferPreviewBusy(true);
+        setTransferPreview(null);
+        setTransferPreviewAddress('');
+        setTransferPreviewMessage('');
+        try {
+            const coordinateMatch = address.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+            const lat = coordinates?.lat ?? (coordinateMatch ? Number(coordinateMatch[1]) : null);
+            const lng = coordinates?.lng ?? (coordinateMatch ? Number(coordinateMatch[2]) : null);
+            const response = lat !== null && lng !== null
+                ? await shippingAPI.previewByCoordinates(lat, lng, null, 0)
+                : await shippingAPI.preview(address, null, 0);
+            const result = response.data?.data;
+            if (!result || !Number.isFinite(Number(result.distance_km)) || !Number.isFinite(Number(result.duration_minutes)) || !Number.isFinite(Number(result.shipping_fee))) {
+                throw new Error(i18n.t('orders.transferRouteFailed'));
+            }
+            const preview = { ...result, lat: Number(result.lat ?? lat), lng: Number(result.lng ?? lng) };
+            if (requestId !== transferPreviewRequestRef.current) return null;
+            const resolvedAddress = coordinates && result.address ? result.address : address;
+            setTransferPreview(preview);
+            setTransferPreviewAddress(resolvedAddress);
+            setTransferPreviewMessage('');
+            if (coordinates && result.address) setTransferAddress(result.address);
+            return result;
+        } catch (err) {
+            if (requestId === transferPreviewRequestRef.current) {
+                setTransferPreviewMessage(err.response?.data?.message || err.message || i18n.t('orders.transferRouteFailed'));
+            }
+            return null;
+        } finally {
+            if (requestId === transferPreviewRequestRef.current) setTransferPreviewBusy(false);
+        }
     };
 
     const useCurrentTransferLocation = () => {
@@ -767,11 +816,10 @@ const BookingsPage = () => {
         setTransferLocationBusy(true);
         navigator.geolocation.getCurrentPosition(async ({ coords }) => {
             try {
-                const response = await shippingAPI.previewByCoordinates(coords.latitude, coords.longitude, null, 0);
-                const address = response.data?.data?.address || '';
-                if (!address) throw new Error(i18n.t('orders.locationFailed'));
-                setTransferAddress(address);
-                setTransferLocationMessage(i18n.t('orders.locationResolved'));
+                const coordinatesAddress = `${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)}`;
+                setTransferAddress(coordinatesAddress);
+                const result = await previewTransferRoute(coordinatesAddress, { lat: coords.latitude, lng: coords.longitude });
+                setTransferLocationMessage(result ? i18n.t('orders.transferLocationResolved') : '');
             } catch (err) {
                 setTransferLocationMessage(err.response?.data?.message || err.message || i18n.t('orders.locationFailed'));
             } finally { setTransferLocationBusy(false); }
@@ -1094,14 +1142,16 @@ const BookingsPage = () => {
                 {transferRequestBill && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-3">
                     <section role="dialog" aria-modal="true" aria-labelledby="booking-transfer-title" className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-5 dark:bg-gray-900">
                         <h3 id="booking-transfer-title" className="-mx-5 -mt-5 mb-4 rounded-t-xl bg-red-600 px-5 py-4 text-lg font-bold text-white">{i18n.t('orders.transfer')}</h3>
-                        <label className="mt-4 block text-sm font-semibold">{i18n.t('orders.transferAddress')}<input value={transferAddress} onChange={event => setTransferAddress(event.target.value)} maxLength={500} className="mt-1 min-h-11 w-full rounded border bg-white px-3 text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100" /></label>
+                        <label className="mt-4 block text-sm font-semibold">{i18n.t('orders.transferAddress')}<input value={transferAddress} onChange={event => { const value = event.target.value; setTransferAddress(value); setTransferPreviewRequestRef.current += 1; setTransferPreviewBusy(false); if (transferPreviewTimerRef.current) clearTimeout(transferPreviewTimerRef.current); if (value.trim() !== transferPreviewAddress) { setTransferPreview(null); setTransferPreviewAddress(''); setTransferPreviewMessage(''); } setTransferLocationMessage(''); if (value.trim()) transferPreviewTimerRef.current = setTimeout(() => previewTransferRoute(value.trim()), 800); }} maxLength={500} className="mt-1 min-h-11 w-full rounded border bg-white px-3 text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100" /></label>
                         <button type="button" disabled={transferLocationBusy} onClick={useCurrentTransferLocation} className="mt-2 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-blue-700 disabled:cursor-wait disabled:opacity-60 dark:text-blue-300" aria-live="polite">
                             {transferLocationBusy && <span aria-hidden="true" className="h-4 w-4 animate-spin rounded-full border-2 border-blue-600 border-t-transparent dark:border-blue-300 dark:border-t-transparent" />}
                             {transferLocationBusy ? i18n.t('orders.locationLoading') : i18n.t('orders.useCurrentLocation')}
                         </button>
                         {transferLocationMessage && <p role="status" className={`mt-1 text-sm ${transferLocationMessage === i18n.t('orders.locationResolved') ? 'text-green-700 dark:text-green-300' : 'text-red-600 dark:text-red-400'}`}>{transferLocationMessage}</p>}
+                        {transferPreview && transferPreviewAddress === transferAddress.trim() && <div className="mt-3 space-y-2 rounded border border-blue-200 bg-blue-50 p-3 text-sm dark:border-blue-800 dark:bg-blue-950"><div className="flex justify-between gap-3"><span className="text-gray-600 dark:text-gray-300">{i18n.t('orders.transferDistance')}</span><strong>{transferPreview.distance_km} km</strong></div><div className="flex justify-between gap-3"><span className="text-gray-600 dark:text-gray-300">{i18n.t('orders.transferDuration')}</span><strong>{transferPreview.duration_minutes} {i18n.t('phút', { ns: 'legacy', keySeparator: false })}</strong></div><div className="flex justify-between gap-3"><span className="text-gray-600 dark:text-gray-300">{i18n.t('orders.transferShippingFee')}</span><strong className="text-red-600">{formatCurrency(transferPreview.shipping_fee)}</strong></div></div>}
+                        {transferPreviewMessage && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{transferPreviewMessage}</p>}
                         <label className="mt-3 block text-sm font-semibold">{i18n.t('orders.transferReason')}<textarea value={transferReason} onChange={event => setTransferReason(event.target.value)} maxLength={500} rows={3} className="mt-1 w-full rounded border bg-white p-3 text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100" /></label>
-                        <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setTransferRequestBill(null)} className="min-h-11 rounded border px-4">{i18n.t('common.close')}</button><button type="button" disabled={transferBusy || !transferAddress.trim() || transferReason.trim().length < 3} onClick={submitTransferRequest} className="min-h-11 rounded bg-red-600 px-4 font-semibold text-white hover:bg-red-700 disabled:opacity-50">{transferBusy ? i18n.t('refunds.loading') : i18n.t('orders.submitTransfer')}</button></div>
+                        <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setTransferRequestBill(null)} className="min-h-11 rounded border px-4">{i18n.t('common.close')}</button><button type="button" disabled={transferBusy || transferPreviewBusy || !transferAddress.trim() || transferReason.trim().length < 3 || !transferPreview || transferPreviewAddress !== transferAddress.trim()} onClick={submitTransferRequest} className="min-h-11 rounded bg-red-600 px-4 font-semibold text-white hover:bg-red-700 disabled:opacity-50">{transferBusy ? i18n.t('refunds.loading') : i18n.t('orders.submitTransfer')}</button></div>
                     </section>
                 </div>}
 
@@ -1230,7 +1280,7 @@ const BookingsPage = () => {
                                             <Badge variant={BOOKING_STATUS_INFO[bookingDisplayStatus(booking)]?.variant ?? 'warning'}>
                                                 {BOOKING_STATUS_INFO[bookingDisplayStatus(booking)]?.label ?? i18n.t("⏳ Chờ thanh toán", { ns: 'legacy', keySeparator: false })}
                                             </Badge>
-                                            {booking?.B_payment_status && booking.B_payment_status !== 'paid' && <Badge variant="warning">{i18n.t(`orders.paymentStatus.${booking.B_payment_status}`, { defaultValue: booking.B_payment_status })}</Badge>}
+                                            {booking?.B_payment_status && refundPaymentStatus(booking.B_payment_status, bill.refund_request) !== 'paid' && <Badge variant="warning">{i18n.t(`orders.paymentStatus.${refundPaymentStatus(booking.B_payment_status, bill.refund_request)}`, { defaultValue: booking.B_payment_status })}</Badge>}
                                         </div>
 
                                         {(canCancelBooking(bill) || canTransferBooking(bill) || canReportBookingArrival(bill) || canReportBookingLeave(bill) || hasPendingLeaveReport(bill)) && (
@@ -1247,7 +1297,7 @@ const BookingsPage = () => {
                                                     className="px-4 py-2 bg-red-600 text-white rounded font-bold text-sm hover:bg-red-700 transition disabled:opacity-50 disabled:cursor-not-allowed"
                                                 >{i18n.t(booking?.B_payment_status === 'refund_pending' ? 'Yêu cầu hoàn tiền' : "Hủy đơn hàng", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                                 </>}
-                                                {canTransferBooking(bill) && <button type="button" onClick={() => { setTransferRequestBill(bill); setTransferAddress(''); setTransferReason(''); }} className="min-h-11 rounded bg-red-600 px-4 font-bold text-white hover:bg-red-700">{i18n.t('orders.transfer')}</button>}
+                                                {canTransferBooking(bill) && <button type="button" onClick={() => { transferPreviewRequestRef.current += 1; if (transferPreviewTimerRef.current) clearTimeout(transferPreviewTimerRef.current); setTransferPreviewBusy(false); setTransferRequestBill(bill); setTransferAddress(''); setTransferReason(''); setTransferPreview(null); setTransferPreviewAddress(''); setTransferPreviewMessage(''); setTransferLocationMessage(''); }} className="min-h-11 rounded bg-red-600 px-4 font-bold text-white hover:bg-red-700">{i18n.t('orders.transfer')}</button>}
                                                 {canReportBookingLeave(bill) && <button type="button" disabled={presenceBusyOrderId === bill.order_id} onClick={() => reportBookingPresence(bill, 'wants_to_leave')} className="min-h-11 rounded border border-gray-700 bg-white px-4 font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-wait disabled:opacity-60 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800">{presenceBusyOrderId === bill.order_id ? i18n.t('refunds.loading') : i18n.t('orders.wantsToLeave')}</button>}
                                                 {canReportBookingArrival(bill) && <button type="button" disabled={presenceBusyOrderId === bill.order_id} onClick={() => reportBookingPresence(bill, 'arrived')} className="min-h-11 rounded border border-green-700 bg-white px-4 font-semibold text-green-700 hover:bg-green-50 disabled:cursor-wait disabled:opacity-60 dark:bg-gray-900 dark:hover:bg-green-950">{presenceBusyOrderId === bill.order_id ? i18n.t('refunds.loading') : i18n.t('orders.arrived')}</button>}
                                                 {hasPendingLeaveReport(bill) && <p role="status" className="self-center text-sm text-gray-700 dark:text-gray-300">{i18n.t('orders.leaveReported')}</p>}

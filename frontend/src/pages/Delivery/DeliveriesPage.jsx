@@ -1,3 +1,4 @@
+import { refundPaymentStatus } from '../../utils/refundPaymentStatus';
 import { formatCurrency } from '../../utils/formatCurrency.js';
 import React, { useState, useEffect, useRef } from 'react';
 import { deliveryService, deliveryAPI, billService, vnpayService, extractListData, userAPI, orderService, promotionAPI, shippingAPI, refundAPI } from '../../services/api';
@@ -79,8 +80,8 @@ const DeliveriesPage = () => {
     // Đánh dấu bỏ qua 1 lần chạy debounce preview theo địa chỉ chữ, dùng khi vừa tự
     // điền địa chỉ từ kết quả GPS (đã có preview chính xác rồi, không cần lookup lại).
     const skipNextPreviewRef = React.useRef(false);
-    // Giờ hẹn đã dùng ở lần preview gần nhất (null = không hẹn giờ), để biết khi nào cần tính lại lịch.
-    const scheduleTimeRef = React.useRef(null);
+    // Giờ hẹn và tổng số phần đã dùng ở preview gần nhất.
+    const scheduleInputRef = React.useRef(null);
 
     // Checkout uses VNPay only.
     const [payingWith, setPayingWith] = useState(null);
@@ -93,6 +94,10 @@ const DeliveriesPage = () => {
     const [cancelingBill, setCancelingBill] = useState(null);
     const [cancelErrorMessage, setCancelErrorMessage] = useState(null);
     const [refundRequestReason, setRefundRequestReason] = useState('');
+    const [refundBankAccount, setRefundBankAccount] = useState('');
+    const [refundBankName, setRefundBankName] = useState('');
+    const [refundAccountHolder, setRefundAccountHolder] = useState('');
+    const [cancelSubmitting, setCancelSubmitting] = useState(false);
     const [cancelAttemptsLeft, setCancelAttemptsLeft] = useState(0); // số lượt hủy còn lại lúc mở modal xác nhận
     const [checkingCancel, setCheckingCancel] = useState(false); // đang hỏi server số lượt, khóa nút tránh bấm đúp
 
@@ -199,6 +204,8 @@ const DeliveriesPage = () => {
         if (h > 23 || m > 59) return null;
         return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
     })();
+    const portionCount = deliveryCart.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+    const scheduleInputKey = `${previewPreferredTime ?? ''}|${portionCount}`;
 
     // Tự động kiểm tra phí ship sau khi khách ngừng gõ 800ms, tránh gọi API liên tục
     // theo từng ký tự gõ vào.
@@ -234,9 +241,8 @@ const DeliveriesPage = () => {
 
         shippingDebounceRef.current = setTimeout(async () => {
             try {
-                const portionCount = deliveryCart.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
                 const res = await shippingAPI.preview(address.trim(), previewPreferredTime, portionCount);
-                scheduleTimeRef.current = previewPreferredTime;
+                scheduleInputRef.current = scheduleInputKey;
                 setShippingPreview(res.data.data);
                 setPreviewedAddress(address.trim());
             } catch (err) {
@@ -255,29 +261,28 @@ const DeliveriesPage = () => {
     useEffect(() => {
         const trimmed = address.trim();
         if (checkoutStage !== 'info' || !trimmed || !shippingPreview || previewedAddress !== trimmed) return;
-        if (scheduleTimeRef.current === previewPreferredTime) return;
+        if (scheduleInputRef.current === scheduleInputKey) return;
 
         let cancelled = false;
         const timer = setTimeout(async () => {
             try {
-                const portionCount = deliveryCart.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
                 const res = await shippingAPI.previewSchedule(shippingPreview.duration_minutes, previewPreferredTime, portionCount);
                 if (cancelled) return;
                 setShippingPreview(prev => (prev ? { ...prev, schedule: res.data.data } : prev));
-                scheduleTimeRef.current = previewPreferredTime;
+                scheduleInputRef.current = scheduleInputKey;
                 setShippingError(null);
             } catch (err) {
                 if (cancelled) return;
                 setShippingPreview(null);
                 setShippingError(err.response?.data?.message || 'Không thể tính lại lịch giao hàng.');
             }
-        }, 800);
+        }, 250);
 
         return () => {
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [previewPreferredTime, address, previewedAddress, checkoutStage, deliveryCart]);
+    }, [previewPreferredTime, portionCount, scheduleInputKey, address, previewedAddress, checkoutStage]);
 
     // Kiểm tra có sự kiện giảm giá nào đang diễn ra không — chỉ gọi khi vào tới
     // bước thanh toán (checkoutStage === 'payment'), không cần gọi sớm hơn.
@@ -317,9 +322,8 @@ const DeliveriesPage = () => {
             async (position) => {
                 const { latitude, longitude } = position.coords;
                 try {
-                    const portionCount = deliveryCart.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
                     const res = await shippingAPI.previewByCoordinates(latitude, longitude, previewPreferredTime, portionCount);
-                    scheduleTimeRef.current = previewPreferredTime;
+                    scheduleInputRef.current = scheduleInputKey;
                     const data = res.data.data;
 
                     skipNextPreviewRef.current = data.address !== address;
@@ -402,7 +406,7 @@ const DeliveriesPage = () => {
         if (deliveryCart.length === 0 || !address.trim()) return;
         if (!shippingPreview || previewedAddress !== address.trim()) return;
         // Lịch dự kiến phải khớp giờ hẹn đang nhập (tránh bấm khi đang chờ tính lại).
-        if (scheduleTimeRef.current !== previewPreferredTime) return;
+        if (scheduleInputRef.current !== scheduleInputKey) return;
 
         if (!hasValidPreferredDeliveryTime()) {
             setPreferredTimeModalType('invalid');
@@ -604,6 +608,10 @@ const DeliveriesPage = () => {
             }
             setCancelAttemptsLeft(left);
             setCancelingBill(bill);
+            setRefundRequestReason('');
+            setRefundBankAccount('');
+            setRefundBankName('');
+            setRefundAccountHolder('');
             setCancelModalOpen(true);
         } catch (err) {
             setCancelErrorMessage(err.response?.data?.message || 'Không thể kiểm tra số lượt hủy đơn. Vui lòng thử lại.');
@@ -659,21 +667,26 @@ const DeliveriesPage = () => {
     };
 
     const confirmCancelOrder = async () => {
-        if (!cancelingBill) return;
+        if (!cancelingBill || cancelSubmitting || refundBankAccount.trim().length < 5 || refundBankName.trim().length < 2 || refundAccountHolder.trim().length < 2 || refundRequestReason.trim().length < 3) return;
+        setCancelSubmitting(true);
         try {
             if (cancelingBill.payment_method !== 'vnpay') {
                 setCancelErrorMessage(i18n.t("Không thể hủy đơn hàng này do phương thức thanh toán không hợp lệ.", { ns: 'legacy', keySeparator: false }));
                 return;
             }
-            const response = await refundAPI.request(cancelingBill.order_id, { request_reason: refundRequestReason.trim() || null });
+            const response = await refundAPI.request(cancelingBill.order_id, { request_reason: refundRequestReason.trim(), bank_account_number: refundBankAccount.trim(), bank_name: refundBankName.trim(), account_holder_name: refundAccountHolder.trim() });
             await fetchDeliveries();
             setModifySuccessMessage(response.data?.message || i18n.t('refunds.statuses.pending'));
-        } catch (err) {
-            setCancelErrorMessage(err.response?.data?.message || i18n.t('apiErrors.networkError'));
-        } finally {
             setCancelModalOpen(false);
             setCancelingBill(null);
             setRefundRequestReason('');
+            setRefundBankAccount('');
+            setRefundBankName('');
+            setRefundAccountHolder('');
+        } catch (err) {
+            setCancelErrorMessage(err.response?.data?.message || i18n.t('apiErrors.networkError'));
+        } finally {
+            setCancelSubmitting(false);
         }
     };
 
@@ -724,7 +737,6 @@ const DeliveriesPage = () => {
 
     const getStatusLabel = (bill) => {
         const status = bill.delivery?.delivery_status;
-        if (bill.delivery?.D_payment_status === 'refund_pending') return i18n.t('Đã hủy, đang chờ hoàn tiền', { ns: 'legacy', keySeparator: false });
         return DELIVERY_STATUS_INFO[status]?.label ?? status ?? '—';
     };
 
@@ -733,15 +745,19 @@ const DeliveriesPage = () => {
         return null;
     };
 
-    const formatExpectedDateTime = (value) => value
-        ? value.toLocaleString(i18n.language === 'en' ? 'en-US' : 'vi-VN', {
+    const formatExpectedDateTime = (value) => {
+        if (!value) return '—';
+        const date = value instanceof Date ? value : new Date(value);
+        if (Number.isNaN(date.getTime())) return '—';
+        return date.toLocaleString(i18n.resolvedLanguage?.startsWith('en') ? 'en-US' : 'vi-VN', {
             hour: '2-digit',
             minute: '2-digit',
+            hourCycle: 'h23',
             day: '2-digit',
             month: '2-digit',
             year: 'numeric',
-        })
-        : '—';
+        });
+    };
 
     // Khối tóm tắt ở bước thanh toán (dữ liệu chụp lúc đặt hàng; lịch nấu/giao chỉ là DỰ KIẾN).
     const renderOrderSummary = () => {
@@ -993,7 +1009,7 @@ const DeliveriesPage = () => {
 
                                         <button
                                             type="submit"
-                                            disabled={!address.trim() || deliveryCart.length === 0 || !shippingPreview || previewedAddress !== address.trim() || shippingLoading || scheduleTimeRef.current !== previewPreferredTime}
+                                            disabled={!address.trim() || deliveryCart.length === 0 || !shippingPreview || previewedAddress !== address.trim() || shippingLoading || scheduleInputRef.current !== scheduleInputKey}
                                             className="w-full bg-red-600 text-white font-bold py-3 rounded hover:bg-red-700 transition disabled:opacity-50 mt-4"
                                         >{i18n.t("Xác nhận thông tin đặt hàng", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                     </form>
@@ -1098,7 +1114,7 @@ const DeliveriesPage = () => {
                         onMouseDown={handleTimeWarningBackdropMouseDown}
                         onMouseUp={handleTimeWarningBackdropMouseUp}
                     >
-                        <div className="bg-white rounded-lg w-full max-w-md max-h-[90dvh] overflow-y-auto">
+                        <div className="bg-white rounded-lg w-full max-w-md max-h-[90dvh] overflow-y-auto dark:bg-gray-900 dark:text-gray-100">
                             <div className="bg-red-600 text-white font-bold text-lg text-center py-3">{i18n.t("Thông báo", { ns: 'legacy', keySeparator: false }) + " "}</div>
                             <div className="p-6">
                                 <p className="text-gray-700 mb-6">{i18n.t("Đơn hàng này được dự kiến là không thể hoàn tất giao trước 10h tối.", { ns: 'legacy', keySeparator: false }) + " "}<br /><br />{i18n.t("Quý khách vui lòng đổi địa chỉ giao hàng hoặc đợi đến sáng", { ns: 'legacy', keySeparator: false }) + " "}<strong className="text-red-600">{getNextMorningLabel()}</strong>{" " + i18n.t("thì chúng tôi mới bắt đầu chuẩn bị đơn hàng cho quý khách.", { ns: 'legacy', keySeparator: false }) + " "}<br /><br />{i18n.t("Nhà hàng đóng cửa lúc 22h và không giao hàng sau giờ đóng cửa. Giờ chuẩn bị dự kiến chuyển sang ngày hoạt động tiếp theo từ 7h sáng.", { ns: 'legacy', keySeparator: false }) + " "}</p>
@@ -1190,12 +1206,15 @@ const DeliveriesPage = () => {
                 </Modal>
                 {cancelModalOpen && (
                     <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
-                        <div className="bg-white rounded-lg w-full max-w-md max-h-[90dvh] overflow-y-auto">
+                        <div className="bg-white rounded-lg w-full max-w-md max-h-[90dvh] overflow-y-auto dark:bg-gray-900 dark:text-gray-100">
                             <div className="bg-red-600 text-white font-bold text-lg text-center py-3">{i18n.t("Hủy đơn hàng", { ns: 'legacy', keySeparator: false })}</div>
                             <div className="p-6">
                                 <p className="text-gray-700 text-center mb-3">{i18n.t("Bạn có chắc muốn hủy đơn hàng", { ns: 'legacy', keySeparator: false }) + " "}{cancelingBill?.order_stt || cancelingBill?.order_id}{" " + i18n.t("không?", { ns: 'legacy', keySeparator: false }) + " "}</p>
                                 <p className="mb-4 rounded border border-amber-200 bg-amber-50 p-3 text-center text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">{i18n.t('refunds.cancelQuotaNote', { count: cancelAttemptsLeft })}</p>
-                                <label className="mb-5 block text-sm font-medium">{i18n.t('refunds.reason')}<textarea value={refundRequestReason} onChange={(event) => setRefundRequestReason(event.target.value)} maxLength={500} rows={3} className="mt-1 min-h-20 w-full rounded border border-gray-300 bg-white p-3 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" /></label>
+                                <label className="mb-3 block text-sm font-medium">{i18n.t('refunds.bankAccountNumber')}<input required value={refundBankAccount} onChange={event => setRefundBankAccount(event.target.value)} maxLength={40} className="mt-1 min-h-11 w-full rounded border bg-white px-3 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" /></label>
+                                <label className="mb-3 block text-sm font-medium">{i18n.t('refunds.bankName')}<input required value={refundBankName} onChange={event => setRefundBankName(event.target.value)} maxLength={120} className="mt-1 min-h-11 w-full rounded border bg-white px-3 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" /></label>
+                                <label className="mb-3 block text-sm font-medium">{i18n.t('refunds.accountHolderName')}<input required value={refundAccountHolder} onChange={event => setRefundAccountHolder(event.target.value)} maxLength={120} className="mt-1 min-h-11 w-full rounded border bg-white px-3 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" /></label>
+                                <label className="mb-5 block text-sm font-medium">{i18n.t('refunds.reason')}<textarea required value={refundRequestReason} onChange={(event) => setRefundRequestReason(event.target.value)} minLength={3} maxLength={500} rows={3} className="mt-1 min-h-20 w-full rounded border border-gray-300 bg-white p-3 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" /></label>
                                 <div className="flex gap-4">
                                     <button
                                         onClick={() => {
@@ -1207,6 +1226,7 @@ const DeliveriesPage = () => {
                                     >{i18n.t("Đóng", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                     <button
                                         onClick={confirmCancelOrder}
+                                        disabled={cancelSubmitting || refundBankAccount.trim().length < 5 || refundBankName.trim().length < 2 || refundAccountHolder.trim().length < 2 || refundRequestReason.trim().length < 3}
                                         className="flex-1 bg-red-600 text-white font-bold py-2 rounded hover:bg-red-700 disabled:opacity-50"
                                     >{i18n.t("Xác nhận", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                 </div>
@@ -1303,7 +1323,7 @@ const DeliveriesPage = () => {
                                     </div>
                                     <div>
                                         <p className="text-sm text-gray-600">{i18n.t("Ngày đặt", { ns: 'legacy', keySeparator: false })}</p>
-                                        <p className="font-semibold">{bill.created_at ? new Date(bill.created_at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }) : '—'}</p>
+                                        <p className="font-semibold">{formatExpectedDateTime(bill.created_at)}</p>
                                     </div>
                                     <div>
                                         <p className="text-sm text-gray-600">{i18n.t("Phương thức thanh toán", { ns: 'legacy', keySeparator: false })}</p>
@@ -1315,8 +1335,8 @@ const DeliveriesPage = () => {
                                         <p className="text-sm text-gray-600">{i18n.t("Bắt đầu giao (dự kiến)", { ns: 'legacy', keySeparator: false })}</p>
                                         <p className="font-semibold">
                                             {formatExpectedDateTime(
-                                                bill.delivery?.delivery_started_at || bill.booking_delivery_transfer?.estimated_delivery_start_at || bill.delivery?.automatic_start_at
-                                                    ? new Date(bill.delivery?.delivery_started_at || bill.booking_delivery_transfer?.estimated_delivery_start_at || bill.delivery?.automatic_start_at)
+                                                bill.delivery?.delivery_started_at || bill.delivery?.ship_at || bill.booking_delivery_transfer?.estimated_delivery_start_at || bill.delivery?.automatic_start_at
+                                                    ? new Date(bill.delivery?.delivery_started_at || bill.delivery?.ship_at || bill.booking_delivery_transfer?.estimated_delivery_start_at || bill.delivery?.automatic_start_at)
                                                     : null
                                             )}
                                         </p>
@@ -1324,7 +1344,7 @@ const DeliveriesPage = () => {
                                     <div>
                                         <p className="text-sm text-gray-600">{i18n.t("Hàng tới (dự kiến)", { ns: 'legacy', keySeparator: false })}</p>
                                         <p className="font-semibold">
-                                            {formatExpectedDateTime(getExpectedDeliveryArrival(bill.delivery) || bill.booking_delivery_transfer?.estimated_arrival_at)}
+                                            {formatExpectedDateTime(bill.delivery?.estimated_completion_at || getExpectedDeliveryArrival(bill.delivery) || bill.booking_delivery_transfer?.estimated_arrival_at)}
                                         </p>
                                     </div>
                                     {bill.delivery?.preparation_started_at && <div>
@@ -1365,6 +1385,7 @@ const DeliveriesPage = () => {
                                         <Badge variant={bill.delivery ? getStatusColor(bill) : 'warning'}>
                                             {bill.delivery ? getStatusLabel(bill) : i18n.t('orders.status.booking.awaiting_review')}
                                         </Badge>
+                                        {bill.delivery?.D_payment_status && refundPaymentStatus(bill.delivery.D_payment_status, bill.refund_request) !== 'paid' && <Badge variant="warning">{i18n.t(`orders.paymentStatus.${refundPaymentStatus(bill.delivery.D_payment_status, bill.refund_request)}`, {defaultValue: bill.delivery.D_payment_status})}</Badge>}
                                         {bill.delivery?.delivery_status === 'shipping' && bill.delivery?.estimated_completion_at && (
                                             <CountdownTimer targetTime={bill.delivery.estimated_completion_at} />
                                         )}

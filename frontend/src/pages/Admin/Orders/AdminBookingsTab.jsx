@@ -1,3 +1,4 @@
+import { refundPaymentStatus } from '../../../utils/refundPaymentStatus';
 import { formatCurrency } from '../../../utils/formatCurrency.js';
 import i18n from '../../../i18n.js';
 import React, { useState, useEffect, useRef } from 'react';
@@ -44,7 +45,6 @@ const STAT_CARDS = [
     { key: 'prepared', get label() { return i18n.t('orders.status.delivery.prepared'); }, icon: 'fa-check', tone: 'green' },
     { key: 'dining', get label() { return i18n.t('orders.status.booking.dining'); }, icon: 'fa-utensils', tone: 'purple' },
     { key: 'completed', get label() { return i18n.t('orders.status.booking.completed'); }, icon: 'fa-circle-check', tone: 'green' },
-    { key: 'rejected', get label() { return i18n.t('orders.status.booking.rejected'); }, icon: 'fa-ban', tone: 'gray' },
     { key: 'cancelled', get label() { return i18n.t('orders.status.booking.cancelled'); }, icon: 'fa-ban', tone: 'gray' },
     { key: 'cancellation_pending', get label() { return i18n.t('orders.status.booking.cancellation_pending'); }, icon: 'fa-hourglass-half', tone: 'orange' },
 ];
@@ -113,12 +113,27 @@ const AdminBookingsTab = () => {
     }, []);
     const [noShowHandling, setNoShowHandling] = useState('waste');
     const [noShowReason, setNoShowReason] = useState('');
+    const [rejectionResult, setRejectionResult] = useState(null);
     const [workflowBusy, setWorkflowBusy] = useState(false);
     const performWorkflow = async (action, extra = {}) => {
         if (workflowBusy || !selected) return;
         setWorkflowBusy(true);
         try {
-            await adminAPI.bookings.workflow(selected.order_id, action, extra);
+            const response = await adminAPI.bookings.workflow(selected.order_id, action, extra);
+            if (action === 'reject' && response.data.payment_url) {
+                window.location.assign(response.data.payment_url);
+                return;
+            }
+            if (action === 'reject' && response.data.rejection_completed) {
+                setSelected(null);
+                setBookings(previous => previous.map(row => row.order_id === selected.order_id ? {...row, booking_status: 'rejected', B_payment_status: 'refunded'} : row));
+                setRejectionResult(response.data);
+                try {
+                    const refreshed = await adminAPI.bookings.getAll(listParams(page));
+                    setBookings(refreshed.data?.data || []);
+                } catch { /* Rejection already completed; do not replace success with a list-refresh error. */ }
+                return;
+            }
             const updated = await adminAPI.bookings.getAll(listParams(page));
             setBookings(updated.data?.data || []);
             setSelected(updated.data?.data?.find((row) => row.order_id === selected.order_id) || null);
@@ -440,13 +455,13 @@ const AdminBookingsTab = () => {
                     style={{ backgroundColor: 'rgba(0, 0, 0, 0.5)' }}
                     onClick={() => setSelected(null)}
                 >
-                    <div className="bg-white rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-                        <div className="sticky top-0 bg-red-600 px-6 py-4 flex justify-between items-center border-b">
+                    <div className="bg-white dark:bg-gray-900 dark:text-gray-100 rounded-lg max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+                        <div className="shrink-0 bg-red-600 px-6 py-4 flex justify-between items-center border-b">
                             <h2 className="text-xl font-bold text-white">{i18n.t("Chi tiết đặt bàn", { ns: 'legacy', keySeparator: false })}</h2>
                             <button onClick={() => setSelected(null)} className="text-2xl text-white hover:text-gray-200">×</button>
                         </div>
 
-                        <div className="p-6 space-y-6">
+                        <div className="min-h-0 flex-1 overflow-y-auto p-6 space-y-6">
                             <div>
                                 <h3 className="font-bold text-lg mb-3">{i18n.t("Thông tin đặt bàn", { ns: 'legacy', keySeparator: false })}</h3>
                                 <div className="grid grid-cols-2 gap-4">
@@ -565,7 +580,7 @@ const AdminBookingsTab = () => {
                                         <p className="text-xs text-gray-500">{i18n.t("Trạng thái thanh toán", { ns: 'legacy', keySeparator: false })}</p>
                                         <div className="mt-1">
                                             <Badge variant={PAYMENT_STATUS[selected.B_payment_status]?.color}>
-                                                {PAYMENT_STATUS[selected.B_payment_status]?.label || selected.B_payment_status || '—'}
+                                                {i18n.t(`orders.paymentStatus.${refundPaymentStatus(selected.B_payment_status, selected.refund_request)}`) || '—'}
                                             </Badge>
                                         </div>
                                     </div>
@@ -582,6 +597,12 @@ const AdminBookingsTab = () => {
                                 </div>
                             </div>
 
+                            {selected.booking_status === 'guest_left' && selected.guest_arrived_at && selected.customer_leave_reported_at && !selected.ready_at && <div className="rounded-lg border border-red-300 bg-red-50 p-4 dark:border-red-800 dark:bg-red-950">
+                                <p className="text-sm">{i18n.t('orders.bookingWorkflow.guestLeftCompensation')}</p>
+                                <textarea value={noShowReason} onChange={event => setNoShowReason(event.target.value)} maxLength={400} className="mt-3 min-h-20 w-full rounded border border-gray-300 bg-white p-2 text-gray-900 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100" />
+                                <button disabled={workflowBusy || noShowReason.trim().length < 3} onClick={() => performWorkflow('guest_late_leave', { reason: noShowReason.trim() })} className="mt-3 min-h-11 rounded bg-red-700 px-4 text-white disabled:opacity-50">{i18n.t('Xác nhận đã bồi thường', { ns: 'legacy', keySeparator: false })}</button>
+                            </div>}
+
                             {selected.delivery_transfer && <div className="border-t border-red-600 pt-4 text-sm">
                                 <h3 className="font-bold text-lg mb-2">{i18n.t('orders.transfer')}</h3>
                                 <p>{i18n.t('Trạng thái', { ns: 'legacy', keySeparator: false })}: {i18n.t(`bookingTransfer.${selected.delivery_transfer.status}`, { defaultValue: selected.delivery_transfer.status })}</p>
@@ -591,30 +612,34 @@ const AdminBookingsTab = () => {
                                 <p>{i18n.t('orders.estimatedDeliveryArrival')}: {formatDateTime(selected.delivery_transfer.estimated_arrival_at)}</p>
                             </div>}
 
-                            <div className="border-t border-red-600 pt-4 flex gap-2">
+                        </div>
+
+                        <div className="shrink-0 border-t border-red-600 bg-white px-6 py-4 dark:bg-gray-900 flex flex-wrap items-center gap-2">
                                 {selected.booking_status === 'cancellation_pending' && <button disabled={workflowBusy || !selected.refund_request?.refund_request_id} onClick={approveCancellation} className="min-h-11 rounded bg-red-700 px-4 font-semibold text-white disabled:opacity-50">{workflowBusy ? i18n.t('refunds.loading') : i18n.t('orders.approveCancellation')}</button>}
                                 {selected.booking_status === 'waiting_approval' && <><button disabled={workflowBusy} onClick={() => performWorkflow('accept')} className="min-h-11 px-4 bg-green-600 text-white rounded disabled:cursor-wait disabled:opacity-60">{workflowBusy ? <><i className="fas fa-spinner animate-spin mr-2" aria-hidden="true" />{i18n.t('Đang xử lý...', { ns: 'legacy', keySeparator: false })}</> : i18n.t('Nhận đơn', { ns: 'legacy', keySeparator: false })}</button><button disabled={workflowBusy} onClick={() => performWorkflow('reject')} className="min-h-11 px-4 bg-red-700 text-white rounded disabled:cursor-wait disabled:opacity-60">{workflowBusy ? <><i className="fas fa-spinner animate-spin mr-2" aria-hidden="true" />{i18n.t('Đang xử lý...', { ns: 'legacy', keySeparator: false })}</> : i18n.t('Từ chối / hoàn tiền', { ns: 'legacy', keySeparator: false })}</button></>}
                                 {['scheduled', 'diner_arrived'].includes(selected.booking_status) && (selected.items || []).length > 0 && !selected.preparation_started_at && <button disabled={workflowBusy || selected.kitchen_status !== 'cooking' || !selected.preparation_estimated_at || workflowClock < Date.parse(selected.preparation_estimated_at)} onClick={() => performWorkflow('prep_start')} className="min-h-11 px-4 bg-orange-600 text-white rounded disabled:cursor-not-allowed disabled:opacity-50" title={selected.kitchen_status !== 'cooking' || !selected.preparation_estimated_at || workflowClock < Date.parse(selected.preparation_estimated_at) ? i18n.t('orders.bookingWorkflow.prepStartDisabled') : undefined}>{i18n.t('Bếp xác nhận nấu', { ns: 'legacy', keySeparator: false })}</button>}
                                 {['preparing', 'diner_arrived'].includes(selected.booking_status) && selected.preparation_started_at && !selected.ready_at && <button disabled={workflowBusy || selected.kitchen_status !== 'completed'} onClick={() => performWorkflow('ready')} className="min-h-11 px-4 bg-blue-600 text-white rounded disabled:cursor-not-allowed disabled:opacity-50" title={selected.kitchen_status !== 'completed' ? i18n.t('orders.bookingWorkflow.readyDisabled') : undefined}>{workflowBusy ? i18n.t('Đang xử lý...', { ns: 'legacy', keySeparator: false }) : i18n.t('Món ăn đã sẵn sàng', { ns: 'legacy', keySeparator: false })}</button>}
                                 {['scheduled','preparing','prepared','diner_arrived','dining'].includes(selected.booking_status) && selected.customer_arrival_reported_at && !selected.guest_arrived_at && <button disabled={workflowBusy || workflowClock < Date.parse(`${String(selected.booking_date).slice(0,10)}T${selected.start_time}:00`)} onClick={() => performWorkflow('guest_arrived')} className="min-h-11 px-4 bg-green-700 text-white rounded disabled:cursor-not-allowed disabled:opacity-50">{i18n.t('orders.status.booking.diner_arrived')}</button>}
                                 {selected.booking_status === 'dining' && selected.customer_leave_reported_at && <button disabled={workflowBusy} onClick={() => performWorkflow('guest_left')} className="min-h-11 px-4 bg-gray-700 text-white rounded disabled:opacity-50">{i18n.t('orders.status.booking.guest_left')}</button>}
-                                {selected.booking_status === 'guest_left' && selected.guest_arrived_at && selected.customer_leave_reported_at && !selected.ready_at && <div className="w-full rounded border border-red-300 bg-red-50 p-3 dark:bg-red-950"><p className="text-sm">{i18n.t('orders.bookingWorkflow.guestLeftCompensation')}</p><textarea value={noShowReason} onChange={event => setNoShowReason(event.target.value)} maxLength={400} className="mt-2 min-h-16 w-full rounded border p-2 dark:bg-gray-900" /><button disabled={workflowBusy || noShowReason.trim().length < 3} onClick={() => performWorkflow('guest_late_leave', { reason: noShowReason.trim() })} className="mt-2 min-h-11 rounded bg-red-700 px-4 text-white disabled:opacity-50">{i18n.t('Xác nhận đã bồi thường', { ns: 'legacy', keySeparator: false })}</button></div>}
                                 <button
                                     onClick={() => handleExportPdf(bill?.bill_id)}
                                     disabled={exportingPdf || !bill?.bill_id}
-                                    className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm font-semibold disabled:opacity-50"
+                                    className="min-h-11 shrink-0 px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm font-semibold disabled:opacity-50"
                                 >
                                     {exportingPdf ? i18n.t("Đang xuất...", { ns: 'legacy', keySeparator: false }) : i18n.t("Xuất PDF", { ns: 'legacy', keySeparator: false })}
                                 </button>
                                 <button
                                     onClick={() => setSelected(null)}
-                                    className="ml-auto px-4 py-2 bg-gray-300 text-gray-800 rounded hover:bg-gray-400 text-sm"
+                                    className="ml-auto min-h-11 shrink-0 px-4 py-2 bg-gray-300 text-gray-800 rounded hover:bg-gray-400 text-sm"
                                 >{i18n.t("Đóng", { ns: 'legacy', keySeparator: false }) + " "}</button>
-                            </div>
                         </div>
                     </div>
                 </div>
             )}
+
+            {rejectionResult && createPortal(<Modal isOpen title={i18n.t('orders.rejectionCompleteTitle')} zIndexOverride={1200} showHeaderClose cancelText={i18n.t('inventory.close')} onClose={() => setRejectionResult(null)}>
+                <p className="text-gray-800 dark:text-gray-100">{i18n.t('orders.rejectionComplete', {type: i18n.t(rejectionResult.order_type === 'delivery' ? 'orders.rejectionDelivery' : 'orders.rejectionBooking'), bill: rejectionResult.bill_id, username: rejectionResult.username})}</p>
+            </Modal>, document.body)}
 
             {/* Modal lỗi */}
             {errorMessage && createPortal(<Modal

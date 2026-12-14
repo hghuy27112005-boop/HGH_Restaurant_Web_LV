@@ -86,9 +86,16 @@ class DeliveryDistanceService
         $durationMinutes = (int) ceil(($distanceKm / self::AVERAGE_SPEED_KMH) * 60);
         $shippingFee = $this->calculateShippingFee($distanceKm);
 
+        $displayAddress = trim((string) ($reverse['display_name'] ?? ''));
+        $displayAddress = $displayAddress !== ''
+            ? trim($this->formatReverseGeocodedAddress($displayAddress, $language))
+            : '';
+
         return [
-            'address' => $reverse
-                ? $this->formatReverseGeocodedAddress($reverse['display_name'] ?? '', $language)
+            // Reverse geocoding is for a readable label only. A successful route must
+            // remain usable even when Nominatim returns an empty/malformed address.
+            'address' => $displayAddress !== ''
+                ? $displayAddress
                 : sprintf('%.6f, %.6f', $lat, $lng),
             'lat' => $lat,
             'lng' => $lng,
@@ -117,17 +124,19 @@ class DeliveryDistanceService
             ]);
 
             if (!$response->successful()) {
+                Log::warning('Nominatim reverse geocode returned a non-success response.', ['status' => $response->status()]);
                 return null;
             }
 
             $data = $response->json();
 
-            if (empty($data)) {
+            if (!is_array($data) || trim((string) ($data['display_name'] ?? '')) === '') {
+                Log::warning('Nominatim reverse geocode response did not include a readable address.');
                 return null;
             }
 
             return [
-                'display_name' => $data['display_name'] ?? null,
+                'display_name' => trim((string) $data['display_name']),
             ];
         } catch (\Throwable $e) {
             Log::error('Nominatim reverse geocode failed: ' . $e->getMessage());

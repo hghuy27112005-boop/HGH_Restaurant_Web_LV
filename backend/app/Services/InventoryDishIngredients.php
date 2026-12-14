@@ -19,9 +19,9 @@ class InventoryDishIngredients
         $recipes = DishRecipeVersion::where('dish_id', $dish->dish_id)->whereIn('status', ['draft', 'published'])->orderByDesc('version')->get();
         $published = $recipes->firstWhere('status', 'published');
         $draft = $recipes->first(fn ($version) => $version->status === 'draft' && $version->version > ($published?->version ?? 0));
-        $snapshot = $draft && app(DishRecipeDraftCompleteness::class)->isComplete($draft->snapshot) ? $draft->snapshot : null;
-        if ($snapshot) {
-            $rows = app(DraftIngredientResolver::class)->resolve($snapshot['ingredients']);
+        $snapshot = $draft ? $draft->snapshot : null;
+        if ($snapshot !== null) {
+            $rows = app(DraftIngredientResolver::class)->resolve($snapshot['ingredients'] ?? []);
             $ids = collect($rows)->pluck('ingredient_id')->filter()->unique()->all();
             $missing = collect($rows)->filter(fn ($row) => empty($row['ingredient_id']))->map(fn ($row) => ['name_vi' => $row['name_vi'] ?? '', 'name_en' => $row['name_en'] ?? ''])->unique(fn ($row) => mb_strtolower(trim($row['name_vi']).'|'.trim($row['name_en'])))->values()->all();
         } elseif ($published) {

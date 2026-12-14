@@ -23,6 +23,7 @@ return new class extends Migration
             $table->text('ingredients_en')->nullable();
             $table->text('recipe_instructions')->nullable();
             $table->text('recipe_instructions_en')->nullable();
+            $table->softDeletes();
         });
     }
 

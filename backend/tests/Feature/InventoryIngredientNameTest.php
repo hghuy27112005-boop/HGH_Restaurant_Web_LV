@@ -15,7 +15,7 @@ class InventoryIngredientNameTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['services.gemini.api_key' => 'test-key']);
+        config(['services.gemini.api_key_admin' => 'test-key', 'services.gemini.api_key_user' => 'test-key']);
         Http::preventStrayRequests();
         $this->actingAs(User::factory()->create(['role' => 'admin']));
     }
@@ -27,7 +27,7 @@ class InventoryIngredientNameTest extends TestCase
 
     private function payload(string $name): array
     {
-        return ['ingredient_name_vi' => $name, 'ingredient_name' => 'Forged English name', 'ingredient_group' => 'other', 'stock_kind' => 'solid', 'quantity_unit' => 'g', 'purchase_unit' => 'kg', 'purchase_to_stock_factor' => '1000', 'preparation_basis' => 'input_weight', 'minimum_stock' => '0', 'expiry_warning_days' => 30];
+        return ['ingredient_name_vi' => $name, 'ingredient_name' => 'Forged English name', 'ingredient_group' => 'other', 'stock_kind' => 'solid', 'quantity_unit' => 'g', 'purchase_unit' => 'kg', 'purchase_to_stock_factor' => '1000', 'ingredient_price' => '65000', 'preparation_basis' => 'input_weight', 'minimum_stock' => '0', 'expiry_warning_days' => 30];
     }
 
     public function test_review_and_save_generate_english_server_side_and_reuse_the_checked_name(): void
@@ -37,6 +37,31 @@ class InventoryIngredientNameTest extends TestCase
         $created = $this->postJson('/api/admin/stocks/catalog', $this->payload('gạo'))->assertCreated()->assertJsonPath('data.ingredient_name', 'Rice');
         Http::assertSentCount(1);
         $this->assertSame('Rice', Ingredient::find($created->json('data.ingredient_id'))->ingredient_name);
+    }
+
+    public function test_catalog_price_is_converted_from_purchase_units_and_lot_receipts_do_not_overwrite_it(): void
+    {
+        $this->ai(['valid'=>true,'name_en'=>'Rice','reason_vi'=>'','reason_en'=>'']);
+        $payload = $this->payload('Gạo');
+        $created = $this->postJson('/api/admin/stocks/catalog',$payload)->assertCreated()->assertJsonPath('data.cost_per_unit','65.0000')->assertJsonPath('data.ingredient_price','65000.0000');
+        $id = $created->json('data.ingredient_id');
+        $this->getJson('/api/admin/stocks/ingredients/by-date')->assertOk()->assertJsonPath('data.0.ingredient_price','65000.0000');
+        $ledger = app(\App\Services\InventoryLedgerService::class);
+        $ledger->receivePurchase($id,1,'kg',130000,null);
+        $this->assertSame('65.0000',Ingredient::findOrFail($id)->cost_per_unit);
+        $this->putJson('/api/admin/stocks/catalog/'.$id,[...$payload,'ingredient_price'=>'70000'])->assertOk()->assertJsonPath('data.cost_per_unit','70.0000');
+        $lot = \App\Models\IngredientStockLot::firstOrFail();
+        $this->assertEquals(130,$lot->cost_per_stock_unit);
+        $this->assertEquals(1000,$lot->quantity_remaining);
+        foreach ([null,0,-1,'abc'] as $invalid) $this->putJson('/api/admin/stocks/catalog/'.$id,[...$payload,'ingredient_price'=>$invalid])->assertUnprocessable()->assertJsonValidationErrors('ingredient_price');
+    }
+
+    public function test_package_price_uses_its_configured_conversion_and_cannot_be_forged(): void
+    {
+        $this->ai(['valid'=>true,'name_en'=>'Rice','reason_vi'=>'','reason_en'=>'']);
+        $payload = [...$this->payload('Gạo'),'purchase_unit'=>'bag','purchase_to_stock_factor'=>'500','ingredient_price'=>'32500'];
+        $this->postJson('/api/admin/stocks/catalog',[...$payload,'cost_per_unit'=>1])->assertUnprocessable()->assertJsonValidationErrors('cost_per_unit');
+        $this->postJson('/api/admin/stocks/catalog',$payload)->assertCreated()->assertJsonPath('data.cost_per_unit','65.0000');
     }
 
     public function test_version_labels_are_rejected_even_when_client_supplies_a_valid_english_name(): void

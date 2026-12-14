@@ -40,6 +40,7 @@ class DishIngredientAvailabilityService
                 ->join('dishes', 'dishes.dish_id', '=', 'rules.dish_id')
                 ->whereIn('rules.ingredient_id', $ingredientIds)
                 ->where('dishes.is_active', true)
+                ->whereNull('dishes.deleted_at')
                 ->distinct()
                 ->pluck('rules.ingredient_id')
                 ->map(fn ($id): int => (int) $id)

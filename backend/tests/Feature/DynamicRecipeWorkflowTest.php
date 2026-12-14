@@ -56,6 +56,7 @@ class DynamicRecipeWorkflowTest extends TestCase
         $existing = $this->dish();
         $type = \App\Models\DishType::create(['type_name' => 'Fixed', 'supports_tiered_portions' => false]);
         $ingredient = $this->ingredient('Đường', 'Sugar');
+        $ingredient->update(['cost_per_unit' => 10]); // Keep this test focused on name/photo validation after the budget check.
         $this->mock(GeminiChatbotService::class)
             ->shouldReceive('analyzeDishIngredients')
             ->once()->with('Sai tên món', \Mockery::type(UploadedFile::class), 'vi', \Mockery::type('array'))
@@ -116,7 +117,7 @@ class DynamicRecipeWorkflowTest extends TestCase
 
     public function test_gemini_retries_busy_provider_and_returns_both_recipe_languages_in_one_generation(): void
     {
-        config(['services.gemini.api_key' => 'test-key', 'services.gemini.retry_delays' => [0]]);
+        config(['services.gemini.api_key_admin' => 'test-key', 'services.gemini.api_key_user' => 'test-key', 'services.gemini.retry_delays' => [0]]);
         Http::preventStrayRequests();
         $json = ['recipe_instructions_en' => 'Cook noodles.', 'recipe_instructions_vi' => 'Nấu hủ tiếu.', 'used_ingredients' => ['Hu tieu noodles']];
         Http::fake(['generativelanguage.googleapis.com/*' => Http::sequence()->push([], 503)->push(['candidates' => [['content' => ['parts' => [['text' => json_encode($json)]]]]]])]);
@@ -128,7 +129,7 @@ class DynamicRecipeWorkflowTest extends TestCase
 
     public function test_gemini_returns_quantity_suggestions_for_more_than_ten_ingredients_in_one_batch(): void
     {
-        config(['services.gemini.api_key' => 'test-key', 'services.gemini.retry_delays' => [0]]);
+        config(['services.gemini.api_key_admin' => 'test-key', 'services.gemini.api_key_user' => 'test-key', 'services.gemini.retry_delays' => [0]]);
         Http::preventStrayRequests();
         $this->dish();
         $ingredients = [];
@@ -206,7 +207,7 @@ class DynamicRecipeWorkflowTest extends TestCase
 
     public function test_recipe_preview_timeout_returns_clear_manual_entry_fallback_without_saving(): void
     {
-        config(['services.gemini.api_key' => 'test-key', 'services.gemini.retry_delays' => [0]]);
+        config(['services.gemini.api_key_admin' => 'test-key', 'services.gemini.api_key_user' => 'test-key', 'services.gemini.retry_delays' => [0]]);
         Http::preventStrayRequests();
         $dish = $this->dish();
         $ingredient = $this->ingredient('Thịt bò', 'Beef');
@@ -229,7 +230,7 @@ class DynamicRecipeWorkflowTest extends TestCase
 
     public function test_gemini_ingredient_analysis_recovers_from_503_and_parses_wrapped_json(): void
     {
-        config(['services.gemini.api_key' => 'test-key', 'services.gemini.retry_delays' => [0]]);
+        config(['services.gemini.api_key_admin' => 'test-key', 'services.gemini.api_key_user' => 'test-key', 'services.gemini.retry_delays' => [0]]);
         Http::preventStrayRequests();
         $json = [
             'source_language' => 'vi', 'name_valid' => true, 'name_spelling_valid' => true,
@@ -294,6 +295,8 @@ class DynamicRecipeWorkflowTest extends TestCase
         $ingredient->update(['approval_status' => 'approved', 'quantity_unit' => 'g', 'stock_kind' => 'solid', 'is_active' => true]);
         $ingredient->update(['purchase_unit' => 'kg', 'purchase_to_stock_factor' => 1000]);
         app(\App\Services\InventoryLedgerService::class)->receivePurchase($ingredient->ingredient_id, 0.1, 'kg', 1000, null);
+        $this->postJson('/api/admin/dishes/' . $dish->dish_id . '/recipe-drafts/1/publish')->assertUnprocessable()->assertJsonValidationErrors('recipe_budget');
+        $ingredient->update(['cost_per_unit' => 10]); // Set the catalog planning price; a receipt alone is not a catalog price.
         $this->postJson('/api/admin/dishes/' . $dish->dish_id . '/recipe-drafts/1/publish')->assertOk()->assertJsonPath('is_active', false);
         $this->assertDatabaseHas('dish_recipe_versions', ['dish_id' => $dish->dish_id, 'version' => 1, 'status' => 'published']);
         $this->postJson('/api/admin/dishes/' . $dish->dish_id . '/toggle-status')->assertOk()->assertJsonPath('is_active', true);

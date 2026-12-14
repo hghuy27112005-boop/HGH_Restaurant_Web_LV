@@ -218,7 +218,7 @@ class DeliveryController extends Controller
         $now = now();
         $prepMinutes = Delivery::preparationMinutesForOrder($order);
         if (Delivery::isPreferredArrivalTooEarlyForEdit($preferredTime, $duration, $now, $prepMinutes)) {
-            $earliest = Delivery::earliestArrivalForEdit($now, $duration, $prepMinutes);
+            $earliest = Delivery::earliestArrivalForEdit($now, $duration, $prepMinutes, $preferredTime);
             return response()->json([
                 'message' => 'Thời điểm giao hàng mong muốn quá sớm. Hàng sớm nhất tới lúc ' . $earliest->format('H:i') . '.',
             ], 422);

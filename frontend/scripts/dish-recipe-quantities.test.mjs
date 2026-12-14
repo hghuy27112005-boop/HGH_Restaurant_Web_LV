@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeRecipeQuantities, hasCompleteRecipeQuantities } from '../src/pages/Admin/dishRecipeQuantities.js';
+import { mergeRecipeQuantities, hasCompleteRecipeQuantities, fixedQuantityMismatches } from '../src/pages/Admin/dishRecipeQuantities.js';
 
 const beef = { ingredient_id: 12, name_vi: 'Nạm bò', quantity_unit: 'g', quantity_category: 'protein' };
 
@@ -33,4 +33,11 @@ test('fixed-price dishes use one standard amount and incompatible units are not 
     assert.deepEqual(mergeRecipeQuantities([beef], [beef], {}, { 12: { low: 50, standard: 80, high: 120 } }, true)[12], { low: 80, standard: 80, high: 80 });
     const changed = { ...beef, quantity_unit: 'ml' };
     assert.deepEqual(mergeRecipeQuantities([changed], [beef], { 12: { low: 40, standard: 60, high: 80 } })[12], { low: '', standard: '', high: '' });
+});
+
+test('a fixed broth with 260/270/280 is named as a fixed-quantity mismatch, not a missing draft', () => {
+    const broth = {ingredient_id:108,quantity_category:'fixed',name_vi:'Nước hầm xương'};
+    assert.deepEqual(fixedQuantityMismatches([broth],{108:{low:260,standard:270,high:280}}),[broth]);
+    assert.deepEqual(fixedQuantityMismatches([broth],{108:{low:'270',standard:270,high:'270'}}),[]);
+    assert.deepEqual(fixedQuantityMismatches([{...broth,quantity_category:'other'}],{108:{low:260,standard:270,high:280}}),[]);
 });

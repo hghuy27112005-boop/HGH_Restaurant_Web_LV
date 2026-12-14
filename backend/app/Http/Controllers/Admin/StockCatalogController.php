@@ -40,10 +40,11 @@ class StockCatalogController extends Controller
     {
         abort_unless($request->user()?->role === 'admin', 403);
         $data = InventoryValidation::validate($request, [
-            'ingredient_key' => 'prohibited', 'ingredient_code' => 'prohibited', 'ingredient_name' => 'nullable|string|max:255', 'ingredient_name_vi' => 'required|string|max:255',
+            'ingredient_key' => 'prohibited', 'ingredient_code' => 'prohibited', 'cost_per_unit' => 'prohibited', 'ingredient_name' => 'nullable|string|max:255', 'ingredient_name_vi' => 'required|string|max:255',
             'ingredient_group' => ['required', Rule::in(Catalog::GROUPS)], 'aliases' => 'nullable|array', 'aliases.*' => 'string|max:255',
             'stock_kind' => 'required|in:solid,liquid', 'quantity_unit' => 'required|in:g,ml', 'purchase_unit' => ['required', Rule::in(Catalog::UNITS)],
             'purchase_to_stock_factor' => 'required|numeric|decimal:0,4|gt:0|max:1000000',
+            'ingredient_price' => 'required|numeric|decimal:0,4|gt:0|max:999999999999',
             'preparation_basis' => 'required|in:input_weight,edible_weight', 'yield_percent' => 'nullable|numeric|gt:0|lte:100',
             'minimum_stock' => 'required|numeric|decimal:0,3|min:0|max:999999999', 'expiry_warning_days' => 'required|integer|min:1|max:3650',
         ]);
@@ -69,6 +70,11 @@ class StockCatalogController extends Controller
         if (($data['stock_kind'] === 'solid' ? 'g' : 'ml') !== $data['quantity_unit'] || ($data['preparation_basis'] === 'edible_weight' && empty($data['yield_percent']))) {
             throw ValidationException::withMessages(['quantity_unit' => InventoryCatalog::text('Kiểm tra đơn vị và tỷ lệ thu hồi.', 'Check unit and yield.')]);
         }
+        $data['cost_per_unit'] = StockDecimal::div($data['ingredient_price'],$data['purchase_to_stock_factor'],4);
+        if (StockDecimal::cmp($data['cost_per_unit'],0) <= 0 || StockDecimal::cmp($data['cost_per_unit'],'99999999.9999') > 0) {
+            throw ValidationException::withMessages(['ingredient_price'=>Catalog::text('Giá nguyên liệu sau quy đổi về g/ml phải lớn hơn 0 và nằm trong giới hạn lưu trữ.', 'Ingredient cost converted to g/ml must be positive and within the storage limit.')]);
+        }
+        unset($data['ingredient_price']);
         $ingredient = DB::transaction(function () use ($id, $data) {
             // Serialize manual catalog edits so concurrent requests cannot pass the same name check.
             DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['inventory-catalog-names']);
@@ -109,7 +115,7 @@ class StockCatalogController extends Controller
             return $ingredient;
         });
 
-        return response()->json(['data' => [...$ingredient->toArray(), 'ingredient_code' => $ingredient->ingredient_code]], $id ? 200 : 201);
+        return response()->json(['data' => [...$ingredient->toArray(), 'ingredient_code' => $ingredient->ingredient_code, 'ingredient_price' => StockDecimal::mul($ingredient->cost_per_unit,$ingredient->purchase_to_stock_factor,4)]], $id ? 200 : 201);
     }
 
     public function toggle(Request $request, int $id)
@@ -120,7 +126,7 @@ class StockCatalogController extends Controller
         return DB::transaction(function () use ($id, $data) {
             $ingredient = Ingredient::whereKey($id)->lockForUpdate()->firstOrFail();
             if ($data['is_discontinued']) {
-                $dishes = DB::table('dish_ingredient_rules')->join('dishes', 'dishes.dish_id', '=', 'dish_ingredient_rules.dish_id')->where('ingredient_id', $id)->where('dishes.is_active', true)->pluck('dishes.dish_id');
+                $dishes = DB::table('dish_ingredient_rules')->join('dishes', 'dishes.dish_id', '=', 'dish_ingredient_rules.dish_id')->where('ingredient_id', $id)->where('dishes.is_active', true)->whereNull('dishes.deleted_at')->pluck('dishes.dish_id');
                 $held = IngredientReservation::where('ingredient_id', $id)->where('status', 'active')->exists();
                 $stock = IngredientStock::where('ingredient_id', $id)->where('quantity_left', '>', 0)->exists();
                 $orders = IngredientReservation::where('ingredient_id', $id)->whereIn('status', ['active', 'consumed'])->where(function ($query) {

@@ -20,6 +20,8 @@ class BookingDeliveryTransferController extends Controller
             'order_id' => 'required|string|exists:orders,order_id',
             'address' => 'required|string|max:500',
             'reason' => 'required|string|min:3|max:500',
+            'destination_lat' => 'nullable|required_with:destination_lng|numeric|between:-90,90',
+            'destination_lng' => 'nullable|required_with:destination_lat|numeric|between:-180,180',
         ]);
         $order = Order::with('items')->whereKey($data['order_id'])->firstOrFail();
         if ((int) $order->user_id !== (int) $request->user()->user_id) abort(403);
@@ -36,7 +38,7 @@ class BookingDeliveryTransferController extends Controller
                 throw ValidationException::withMessages(['order' => $this->localizedMessage($request, 'Đơn này đã có yêu cầu chuyển sang giao.', 'A delivery transfer already exists.')]);
             }
             // Once staff confirms guest arrival, this booking can no longer be converted to delivery.
-            $transferableStatuses = ['waiting_approval', 'scheduled', 'preparing', 'prepared'];
+            $transferableStatuses = ['scheduled', 'preparing', 'prepared'];
             if ($bookings->isEmpty() || $bookings->contains(fn ($booking) => $booking->B_payment_status !== 'paid'
                 || !in_array($booking->booking_status, $transferableStatuses, true))) {
                 throw ValidationException::withMessages(['order' => $this->localizedMessage($request, 'Đơn đã ở trạng thái kết thúc hoặc không còn đủ điều kiện chuyển.', 'The booking is terminal or is no longer eligible for transfer.')]);
@@ -44,15 +46,22 @@ class BookingDeliveryTransferController extends Controller
             if ($bookings->pluck('booking_status')->unique()->count() !== 1) {
                 throw ValidationException::withMessages(['order' => $this->localizedMessage($request, 'Các bàn trong đơn đang có trạng thái không đồng nhất.', 'The booking tables have inconsistent states.')]);
             }
-            $endAt = $bookings->map(fn ($booking) => $booking->startsAt()->setTimeFromTimeString((string) $booking->end_time))->max();
-            if (now()->greaterThanOrEqualTo($endAt)) {
+            $arrivalDeadline = $bookings->map(fn ($booking) => $booking->startsAt()->setTimeFromTimeString((string) $booking->start_time))->min();
+            if (now()->greaterThanOrEqualTo($arrivalDeadline)) {
                 throw ValidationException::withMessages(['order' => $this->localizedMessage($request, 'Đã hết thời hạn yêu cầu chuyển đơn sang giao.', 'The delivery request window has expired.')]);
             }
             $existing = BookingDeliveryTransfer::where('order_id', $lockedOrder->order_id)->lockForUpdate()->first();
             if ($existing) return response()->json(['data' => $existing, 'message' => $this->localizedMessage($request, 'Đặt bàn này đã có yêu cầu chuyển sang giao.', 'A transfer request already exists for this booking.')], 409);
 
             try {
-                $route = app(\App\Services\DeliveryDistanceService::class)->calculateForAddress(trim($data['address']));
+                $distanceService = app(\App\Services\DeliveryDistanceService::class);
+                $route = isset($data['destination_lat'], $data['destination_lng'])
+                    ? $distanceService->calculateForCoordinates(
+                        (float) $data['destination_lat'],
+                        (float) $data['destination_lng'],
+                        PreferredLanguage::fromRequest($request)
+                    )
+                    : $distanceService->calculateForAddress(trim($data['address']));
             } catch (\Throwable $exception) {
                 return response()->json(['message' => $this->localizedMessage($request, 'Không thể xác định tuyến giao hàng từ địa chỉ này. Vui lòng kiểm tra địa chỉ rồi thử lại.', 'The delivery route could not be determined for this address. Please check it and try again.')], 422);
             }
@@ -62,10 +71,10 @@ class BookingDeliveryTransferController extends Controller
                 'order_id' => $lockedOrder->order_id,
                 'requested_by' => $request->user()->user_id,
                 'status' => 'awaiting_dispatch',
-                'address' => $data['address'],
+                'address' => $route['address'] ?? trim($data['address']),
                 'estimated_duration_minutes' => (int) $route['duration_minutes'],
                 'distance_km' => (float) $route['distance_km'],
-                'deadline_at' => $endAt,
+                'deadline_at' => $arrivalDeadline,
                 'requested_at' => now(),
                 'request_reason' => trim($data['reason']),
                 'previous_booking_status' => $bookings->first()->booking_status,
@@ -133,13 +142,15 @@ class BookingDeliveryTransferController extends Controller
             $estimatedArrival = $estimatedDeliveryStart->copy()->addMinutes((int) $transfer->estimated_duration_minutes);
             $deliveryStatus = $actualReadyAt !== null ? 'prepared'
                 : ($first->preparation_started_at !== null ? 'preparing' : 'scheduled');
+            // Keep the paid order's booking origin and source rows for audit. The
+            // Delivery relation is the operational source for delivery workflows.
             Delivery::create([
                 'delivery_id' => $deliveryId,
                 'order_id' => $order->order_id,
                 'address' => $transfer->address,
                 'distance_km' => $transfer->distance_km,
                 'estimated_duration_minutes' => (int) ($transfer->estimated_duration_minutes ?? 0),
-                // A booking transfer adds no service or packaging charge.
+                // Booking transfers do not store or add the separately settled courier fee.
                 'shipping_fee' => 0,
                 'destination_lat' => $transfer->destination_lat,
                 'destination_lng' => $transfer->destination_lng,
@@ -182,8 +193,14 @@ class BookingDeliveryTransferController extends Controller
     public function queue(Request $request)
     {
         if (!$request->user()->hasOrderTaskPermission('dispatch')) abort(403);
+        $filters = $request->validate([
+            'bill_id' => ['nullable', 'string', 'regex:/\A[A-Za-z0-9_-]{1,30}\z/'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+        ]);
         $rows = BookingDeliveryTransfer::with(['order.user', 'order.bill', 'requester'])
-            ->where('status', 'awaiting_dispatch')->orderBy('requested_at')->paginate(25);
+            ->where('status', 'awaiting_dispatch')
+            ->when(!empty($filters['bill_id']), fn ($query) => $query->whereHas('order.bill', fn ($bill) => $bill->where('bill_id', 'like', '%' . $filters['bill_id'] . '%')))
+            ->orderBy('requested_at')->paginate(25);
         return response()->json(['data' => $rows]);
     }
 

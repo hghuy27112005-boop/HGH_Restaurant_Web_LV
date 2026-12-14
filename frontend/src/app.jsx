@@ -8,6 +8,7 @@ import { AuthProvider } from './context/AuthContext';
 import Layout from './components/Layout';
 import LocaleAwarePage from './components/LocaleAwarePage';
 import ProtectedRoute from './components/ProtectedRoute';
+import RejectionResultPage from './pages/Payment/RejectionResultPage';
 import PaymentResultPage from './pages/Payment/PaymentResultPage';
 import ScrollToTop from './components/ScrollToTop';
 
@@ -114,6 +115,7 @@ function App() {
                 <Route path="transfers" element={<LocaleAwarePage><AdminTransferQueue /></LocaleAwarePage>} />
               </Route>
               <Route path="/admin/sale-off" element={<ProtectedRoute requireAdmin={true}><LocaleAwarePage><AdminSaleOffPage /></LocaleAwarePage></ProtectedRoute>} />
+              <Route path="/admin/rejection-result" element={<ProtectedRoute requireAdmin={true}><LocaleAwarePage><RejectionResultPage /></LocaleAwarePage></ProtectedRoute>} />
               {/*Payment*/}
               <Route path="/payment-result" element={<LocaleAwarePage><PaymentResultPage /></LocaleAwarePage>} />
 

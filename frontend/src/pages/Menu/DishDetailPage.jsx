@@ -1,3 +1,4 @@
+import {loadDishDetailData} from './dishDetailData';
 import { formatCurrency } from '../../utils/formatCurrency.js';
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -310,34 +311,27 @@ const DishDetailPage = () => {
 
     const [orderType, setOrderType] = useState('mang-ve');
     useEffect(() => {
+        let active = true;
+        setLoading(true);
+        setError(null);
+        setDishes([]);
         const loadDishes = async () => {
             try {
-                const [listResponse, typesResponse] = await Promise.all([
-                    dishAPI.getAll(),
-                    dishAPI.getDishTypes().catch(() => ({ data: [] })),
-                ]);
-                const availableDishes = getDishData(listResponse);
-                const availableTypes = typesResponse.data?.data || typesResponse.data || [];
-                setDishTypes(Array.isArray(availableTypes) ? availableTypes : []);
-                if (id) {
-                    const detailResponse = await dishAPI.getDetail(id);
-                    const detail = getDishData(detailResponse);
-                    setDishes(availableDishes.map((dish) => (
-                        String(dish.dish_id) === String(id) ? detail : dish
-                    )));
-                } else {
-                    setDishes(availableDishes);
-                }
+                const result = await loadDishDetailData(id,dishAPI);
+                if (!active) return;
+                setDishes(result.dishes);
+                setDishTypes(result.types);
             } catch (loadError) {
-                setError(i18n.t("Không thể tải thông tin món ăn.", { ns: 'legacy', keySeparator: false }));
+                if (active) setError(loadError.response?.status === 404 ? 'customerDish.unavailable' : 'customerDish.loadFailed');
             } finally {
-                setLoading(false);
+                if (active) setLoading(false);
             }
         };
         loadDishes();
+        return () => {active = false;};
     }, [id]);
 
-    const selectedDish = dishes.find((dish) => String(dish.dish_id) === String(id)) || dishes[0];
+    const selectedDish = id ? dishes.find((dish) => String(dish.dish_id) === String(id)) : dishes[0];
     const otherDishes = otherDishesFilter === 'bestseller'
         ? dishes.filter((dish) => dish.is_bestseller)
         : otherDishesFilter
@@ -430,7 +424,7 @@ const DishDetailPage = () => {
     const isEnglish = languageI18n.resolvedLanguage?.startsWith('en');
 
     if (loading) return <Loading />;
-    if (error) return <div className="max-w-5xl mx-auto px-4 py-8"><ErrorMessage message={error} /></div>;
+    if (error) return <div className="max-w-5xl mx-auto px-4 py-8"><ErrorMessage message={t(error)} /></div>;
     if (!selectedDish) return null;
 
     const displayedIngredients = isEnglish

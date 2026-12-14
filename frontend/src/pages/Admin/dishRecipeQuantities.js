@@ -37,3 +37,11 @@ export const hasCompleteRecipeQuantities = (rows, quantities, fixedPrice = false
         && values[0] <= values[1] && values[1] <= values[2]
         && (!(fixedPrice || row.quantity_category === 'fixed') || values[0] === values[1] && values[1] === values[2]);
 });
+
+/** Name the fixed rows whose positive amounts differ; do not silently overwrite user input. */
+export const fixedQuantityMismatches = (rows, quantities, fixedPrice = false) => rows.filter(row => {
+    if (!fixedPrice && row.quantity_category !== 'fixed') return false;
+    const amounts = quantities[row._quantityKey ?? row.ingredient_id] || {};
+    const values = ['low','standard','high'].map(tier => Number(amounts[tier]));
+    return values.every(value => Number.isFinite(value) && value > 0) && new Set(values).size > 1;
+});

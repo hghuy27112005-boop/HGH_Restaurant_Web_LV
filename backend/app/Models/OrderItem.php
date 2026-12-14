@@ -43,7 +43,7 @@ class OrderItem extends Model
 
     public function dish()
     {
-        return $this->belongsTo(Dish::class, 'dish_id', 'dish_id');
+        return $this->belongsTo(Dish::class, 'dish_id', 'dish_id')->withTrashed();
     }
 
     public function review()

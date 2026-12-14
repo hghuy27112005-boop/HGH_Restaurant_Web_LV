@@ -1,3 +1,4 @@
+import { refundPaymentStatus } from '../../../utils/refundPaymentStatus';
 import { formatCurrency } from '../../../utils/formatCurrency.js';
 import i18n from '../../../i18n.js';
 import React, { useState, useEffect, useRef } from 'react';
@@ -38,7 +39,6 @@ const STAT_CARDS = [
     { key: 'prepared', get label() { return i18n.t('orders.status.delivery.prepared'); }, icon: 'fa-check', tone: 'green' },
     { key: 'shipping', get label() { return i18n.t('orders.status.delivery.shipping'); }, icon: 'fa-truck', tone: 'purple' },
     { key: 'completed', get label() { return i18n.t('orders.status.delivery.completed'); }, icon: 'fa-circle-check', tone: 'green' },
-    { key: 'rejected', get label() { return i18n.t('orders.status.delivery.rejected'); }, icon: 'fa-ban', tone: 'gray' },
     { key: 'cancelled', get label() { return i18n.t('orders.status.delivery.cancelled'); }, icon: 'fa-ban', tone: 'gray' },
     { key: 'cancellation_pending', get label() { return i18n.t('orders.status.delivery.cancellation_pending'); }, icon: 'fa-hourglass-half', tone: 'orange' },
 ];
@@ -100,12 +100,27 @@ const AdminDeliveriesTab = () => {
 
     const [selectedDelivery, setSelectedDelivery] = useState(null);
     const [cancelReason, setCancelReason] = useState('');
+    const [rejectionResult, setRejectionResult] = useState(null);
     const [workflowBusy, setWorkflowBusy] = useState(false);
     const performWorkflow = async (action, extra = {}) => {
         if (workflowBusy || !selectedDelivery) return;
         setWorkflowBusy(true);
         try {
-            await adminAPI.deliveries.workflow(selectedDelivery.delivery_id, action, extra);
+            const response = await adminAPI.deliveries.workflow(selectedDelivery.delivery_id, action, extra);
+            if (action === 'reject' && response.data.payment_url) {
+                window.location.assign(response.data.payment_url);
+                return;
+            }
+            if (action === 'reject' && response.data.rejection_completed) {
+                setSelectedDelivery(null);
+                setDeliveries(previous => previous.map(row => row.delivery_id === selectedDelivery.delivery_id ? {...row, delivery_status: 'rejected', D_payment_status: 'refunded'} : row));
+                setRejectionResult(response.data);
+                try {
+                    const refreshed = await adminAPI.deliveries.getAll(listParams(page));
+                    setDeliveries(refreshed.data?.data || []);
+                } catch { /* Rejection already completed; do not replace success with a list-refresh error. */ }
+                return;
+            }
             const updated = await adminAPI.deliveries.getAll(listParams(page));
             setDeliveries(updated.data?.data || []);
             setSelectedDelivery(updated.data?.data?.find((row) => row.delivery_id === selectedDelivery.delivery_id) || null);
@@ -432,7 +447,7 @@ const AdminDeliveriesTab = () => {
                                     </td>
                                     <td className="px-4 py-2">
                                         <button
-                                            onClick={() => { setSelectedDelivery(d); setFailedReason(''); setCancelReason(''); setScheduleReason(''); setSchedulePrepAt(toDateTimeLocal(d.preparation_estimated_at || d.cooking_at)); setScheduleEta(toDateTimeLocal(d.estimated_completion_at)); }}
+                                            onClick={() => { setSelectedDelivery(d); setCancelReason(''); }}
                                             className="px-2 py-1 bg-red-600 text-white rounded text-xs hover:bg-red-700"
                                         >{i18n.t("Chi tiết", { ns: 'legacy', keySeparator: false }) + " "}</button>
                                     </td>
@@ -519,8 +534,8 @@ const AdminDeliveriesTab = () => {
                             {sd.booking_transfer && <div className="rounded border border-blue-300 bg-blue-50 p-3 text-sm text-blue-950 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-100">
                                 <p className="font-semibold">{i18n.t('orders.transfer')} · {i18n.t('orders.transferAddress')}: {sd.booking_transfer.address}</p>
                                 <p>{i18n.t('orders.transferReason')}: {sd.booking_transfer.request_reason || '—'}</p>
-                                <p>{i18n.t('orders.estimatedDeliveryStart')}: {formatDateTime(sd.booking_transfer.estimated_delivery_start_at)}</p>
-                                <p>{i18n.t('orders.estimatedDeliveryArrival')}: {formatDateTime(sd.booking_transfer.estimated_arrival_at)}</p>
+                                <p>{i18n.t('orders.estimatedDeliveryStart')}: {formatExpected(sd.booking_transfer.estimated_delivery_start_at)}</p>
+                                <p>{i18n.t('orders.estimatedDeliveryArrival')}: {formatExpected(sd.booking_transfer.estimated_arrival_at)}</p>
                             </div>}
 
                             <div className="border-t border-red-600 pt-4">
@@ -594,7 +609,7 @@ const AdminDeliveriesTab = () => {
                                     <div>
                                         <p className="text-xs text-gray-500">{i18n.t("Trạng thái thanh toán", { ns: 'legacy', keySeparator: false })}</p>
                                         <Badge variant={PAYMENT_STATUS[sd.D_payment_status]?.color}>
-                                            {PAYMENT_STATUS[sd.D_payment_status]?.label || sd.D_payment_status}
+                                            {i18n.t(`orders.paymentStatus.${refundPaymentStatus(sd.D_payment_status, sd.refund_request)}`)}
                                         </Badge>
                                     </div>
                                 </div>
@@ -652,6 +667,10 @@ const AdminDeliveriesTab = () => {
                     </div>
                 </div>
             )}
+
+            {rejectionResult && createPortal(<Modal isOpen title={i18n.t('orders.rejectionCompleteTitle')} zIndexOverride={1200} showHeaderClose cancelText={i18n.t('inventory.close')} onClose={() => setRejectionResult(null)}>
+                <p className="text-gray-800 dark:text-gray-100">{i18n.t('orders.rejectionComplete', {type: i18n.t(rejectionResult.order_type === 'delivery' ? 'orders.rejectionDelivery' : 'orders.rejectionBooking'), bill: rejectionResult.bill_id, username: rejectionResult.username})}</p>
+            </Modal>, document.body)}
 
             {/* Modal lỗi */}
             <Modal

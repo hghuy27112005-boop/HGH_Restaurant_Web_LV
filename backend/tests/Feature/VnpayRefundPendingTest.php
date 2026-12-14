@@ -26,6 +26,12 @@ class VnpayRefundPendingTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function tearDown(): void
+    {
+        \Carbon\Carbon::setTestNow();
+        parent::tearDown();
+    }
+
     public function test_legacy_refund_checkout_url_is_disabled_for_demo(): void
     {
         $user = User::create(['username' => 'refund-url-user', 'email' => 'refund-url-user@example.test']);
@@ -124,6 +130,7 @@ class VnpayRefundPendingTest extends TestCase
 
     public function test_vnpay_booking_callback_rejects_arrival_without_dynamic_preparation_window(): void
     {
+        \Carbon\Carbon::setTestNow(now()->setTime(10, 0));
         $user = User::create(['username' => 'late-booking-customer', 'email' => 'late-booking-customer@example.test']);
         $order = Order::create(['order_id' => 'LATE-BOOKING-VNP', 'user_id' => $user->user_id, 'order_type' => 'booking_table', 'subtotal_price' => 1000]);
         $type = DishType::create(['type_name' => 'late-booking-type', 'supports_tiered_portions' => false]);
@@ -177,7 +184,16 @@ class VnpayRefundPendingTest extends TestCase
             'D_payment_status' => 'unpaid', 'delivery_status' => 'waiting_payment',
         ]);
         \Laravel\Sanctum\Sanctum::actingAs($user);
-        $this->postJson('/api/vnpay/create-payment-url', ['order_id' => $order->order_id])->assertOk()->assertJsonStructure(['payment_url']);
+        $paymentUrl = $this->postJson('/api/vnpay/create-payment-url', ['order_id' => $order->order_id])
+            ->assertOk()->assertJsonStructure(['payment_url'])->json('payment_url');
+        parse_str((string) parse_url($paymentUrl, PHP_URL_QUERY), $paymentParams);
+        $this->assertSame(
+            \Illuminate\Support\Carbon::createFromTimestamp(
+                (int) substr((string) $paymentParams['vnp_TxnRef'], strrpos((string) $paymentParams['vnp_TxnRef'], '_') + 1),
+                config('app.timezone')
+            )->format('YmdHis'),
+            $paymentParams['vnp_CreateDate']
+        );
 
         // Simulate the dish being hidden after the external payment link was created.
         $dish->update(['is_active' => false]);
@@ -209,9 +225,9 @@ class VnpayRefundPendingTest extends TestCase
 
         $refund = RefundRequest::create([
             'order_id' => $order->order_id, 'user_id' => $user->user_id, 'refund_method' => 'vnpay',
-            'status' => 'processing', 'amount' => 1000, 'customer_cancelled' => false,
+            'status' => 'pending', 'amount' => 1000, 'customer_cancelled' => false,
             'source_payment_method' => 'vnpay', 'idempotency_key' => 'manual-refund:' . $order->order_id,
-            'requested_by' => $user->user_id, 'requested_at' => now(), 'processing_at' => now(),
+            'requested_by' => $user->user_id, 'requested_at' => now(),
             'request_reason' => 'Order rejected after payment.',
         ]);
         $admin = User::create(['username' => 'refund-manual-admin', 'email' => 'refund-manual-admin@example.test', 'role' => 'admin']);
@@ -222,7 +238,8 @@ class VnpayRefundPendingTest extends TestCase
         $this->assertSame(1, (int) $user->statistics()->value('total_orders'));
         $this->assertSame('refund_pending', $order->delivery()->value('D_payment_status'));
 
-        $this->postJson('/api/admin/refunds/' . $refund->refund_request_id . '/complete')->assertStatus(503);
+        $this->postJson('/api/admin/refunds/' . $refund->refund_request_id . '/complete')->assertStatus(409)
+            ->assertJsonPath('code', 'vnpay_refund_reconciliation_required');
         $this->assertSame(2, (int) $user->fresh()->cancel_attempts_left);
     }
 
@@ -235,6 +252,9 @@ class VnpayRefundPendingTest extends TestCase
         $user->refund_pending_until = now()->addMinutes(10);
         $user->save();
         $bill->payment_confirmed_at = now()->subMinutes(5);
+        $bill->vnp_txn_ref = $order->order_id . '_1234567890';
+        $bill->vnp_transaction_no = '12345';
+        $bill->vnp_paid_at = now()->subMinutes(5);
         $bill->save();
         $order->delivery()->update([
             'delivery_status' => 'scheduled', 'D_payment_status' => 'paid',
@@ -259,23 +279,20 @@ class VnpayRefundPendingTest extends TestCase
         \Laravel\Sanctum\Sanctum::actingAs($admin);
         $this->postJson('/api/admin/refunds/' . $refundId . '/approve-cancellation')->assertOk()->assertJsonPath('data.status', 'pending');
         $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'delivery_status' => 'cancelled', 'D_payment_status' => 'refund_pending']);
-        $this->postJson('/api/admin/refunds/' . $refundId . '/complete')->assertStatus(503)
-            ->assertJsonPath('code', 'vnpay_refund_configuration_incomplete');
-        $this->postJson('/api/admin/refunds/' . $refundId . '/processing')->assertOk()->assertJsonPath('data.status', 'processing');
+        $secret = 'customer-cancel-refund-secret';
+        $payload = $this->signedVnpayRefundResponse($order->order_id, $bill->vnp_txn_ref, $secret);
+        Http::fake(['https://vnpay.test/*' => Http::response($payload, 200)]);
+        config(['vnpay.tmn_code' => 'TESTCODE', 'vnpay.hash_secret' => $secret,
+            'vnpay.api_url' => 'https://vnpay.test/merchant/refund', 'vnpay.api_ip' => '192.0.2.20']);
+        $this->postJson('/api/admin/refunds/' . $refundId . '/complete')->assertOk()
+            ->assertJsonPath('data.status', 'refunded');
+        $this->assertDatabaseHas('deliveries', ['order_id' => $order->order_id, 'delivery_status' => 'cancelled', 'D_payment_status' => 'refunded']);
+        Http::assertSentCount(1);
         \Laravel\Sanctum\Sanctum::actingAs($user);
-        $this->postJson('/api/refunds/' . $refundId . '/received')->assertStatus(422, 'Customer cannot confirm before admin records refund.');
-        \Laravel\Sanctum\Sanctum::actingAs($admin);
-        $this->postJson('/api/admin/refunds/' . $refundId . '/complete')->assertStatus(503);
-        $this->assertDatabaseHas('refund_requests', ['refund_request_id' => $refundId, 'status' => 'processing']);
-        $this->assertSame(2, (int) $user->fresh()->cancel_attempts_left);
-        \Laravel\Sanctum\Sanctum::actingAs($user);
-        $this->postJson('/api/refunds/' . $refundId . '/received')->assertStatus(422);
-        $this->assertSame(2, (int) $user->fresh()->cancel_attempts_left);
-        $this->assertSame($order->order_id, $user->fresh()->refund_pending_order_id);
-
-        \Laravel\Sanctum\Sanctum::actingAs($admin);
-        $this->postJson('/api/admin/refunds/' . $refundId . '/complete')->assertStatus(503);
-        $this->assertSame(0, \App\Models\OrderWorkflowEvent::where('order_id', $order->order_id)->where('action', 'customer_confirmed_refund_received')->count());
+        $this->postJson('/api/refunds/' . $refundId . '/received')->assertOk()->assertJsonPath('data.status', 'refund_received');
+        $this->assertSame(1, (int) $user->fresh()->cancel_attempts_left);
+        $this->assertNull($user->fresh()->refund_pending_order_id);
+        $this->assertSame(1, \App\Models\OrderWorkflowEvent::where('order_id', $order->order_id)->where('action', 'customer_confirmed_refund_received')->count());
     }
 
     public function test_refund_is_recorded_only_after_a_valid_signed_vnpay_response(): void
@@ -303,6 +320,12 @@ class VnpayRefundPendingTest extends TestCase
             $this->assertSame('refund', $request['vnp_Command']);
             $this->assertSame('02', $request['vnp_TransactionType']);
             $this->assertSame('100000', $request['vnp_Amount']);
+            $this->assertSame(
+                \Illuminate\Support\Carbon::createFromTimestamp(1234567890, config('app.timezone'))->format('YmdHis'),
+                $request['vnp_TransactionDate']
+            );
+            $this->assertMatchesRegularExpression('/^[A-F0-9]{32}$/', $request['vnp_RequestId']);
+            $this->assertNotSame($request['vnp_TxnRef'], $request['vnp_RequestId']);
             $this->assertNotSame('', $request['vnp_SecureHash']);
             return Http::response($payload, 200);
         });
@@ -357,6 +380,9 @@ class VnpayRefundPendingTest extends TestCase
         $this->assertSame('processing', $refund->fresh()->status);
         $this->assertSame('refund_pending', $order->delivery()->value('D_payment_status'));
         $this->assertDatabaseMissing('user_notifications', ['user_id' => $user->user_id, 'type' => 'refund_update']);
+        $this->postJson('/api/admin/refunds/' . $refund->refund_request_id . '/complete')->assertStatus(409)
+            ->assertJsonPath('code', 'vnpay_refund_reconciliation_required');
+        Http::assertSentCount(1);
     }
 
     public function test_checkout_accepts_only_vnpay_and_legacy_wallet_routes_are_not_available(): void
@@ -450,7 +476,7 @@ class VnpayRefundPendingTest extends TestCase
             'vnp_Message' => 'Refund request accepted', 'vnp_TmnCode' => 'TESTCODE', 'vnp_TxnRef' => $txnRef,
             'vnp_Amount' => '100000', 'vnp_BankCode' => 'NCB', 'vnp_PayDate' => now()->format('YmdHis'),
             'vnp_TransactionNo' => '998877', 'vnp_TransactionType' => '02', 'vnp_TransactionStatus' => '06',
-            'vnp_OrderInfo' => 'Refund order ' . $orderId, 'vnp_PromotionCode' => '', 'vnp_PromotionAmount' => '',
+            'vnp_OrderInfo' => 'Refund order ' . $orderId,
         ];
         $payload['vnp_SecureHash'] = hash_hmac('sha512', implode('|', array_values($payload)), $secret);
         return $payload;
@@ -473,7 +499,7 @@ class VnpayRefundPendingTest extends TestCase
             'vnp_Amount' => '100000', 'vnp_Command' => 'pay', 'vnp_OrderInfo' => 'Thanh toan don hang ' . $orderId,
             'vnp_PayDate' => now()->format('YmdHis'), 'vnp_ResponseCode' => '00',
             'vnp_TmnCode' => 'TESTCODE', 'vnp_TransactionNo' => 'CHARGE-12345',
-            'vnp_TransactionStatus' => '00', 'vnp_TxnRef' => $orderId . '_' . time(),
+            'vnp_TransactionStatus' => '00', 'vnp_TxnRef' => $orderId . '_' . now()->timestamp,
         ];
         ksort($data);
         $parts = [];
