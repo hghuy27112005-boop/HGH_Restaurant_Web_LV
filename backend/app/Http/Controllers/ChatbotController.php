@@ -314,6 +314,7 @@ class ChatbotController extends Controller
             }
             $matchedId = 'unclear';
             $reply = $freeform['reply'] ?? '';
+            $replyParts = $freeform['reply_parts'] ?? [$reply];
             $suggestedRoute = $freeform['suggested_route'] ?? null;
             $suggestedLabel = $freeform['suggested_label'] ?? null;
             $invoiceAction = $freeform['invoice_action'] ?? 'none';
@@ -347,12 +348,16 @@ class ChatbotController extends Controller
             }
         }
 
-        ChatMessage::create([
-            'session_id' => $session->session_id,
-            'sender' => 'bot',
-            'content' => $reply,
-            'image_path' => $invoiceImagePath,
-        ]);
+        $replyParts = isset($replyParts) && is_array($replyParts) && implode("\n\n", $replyParts) === $reply
+            ? $replyParts : [$reply];
+        foreach ($replyParts as $index => $part) {
+            ChatMessage::create([
+                'session_id' => $session->session_id,
+                'sender' => 'bot',
+                'content' => $part,
+                'image_path' => $index === 0 ? $invoiceImagePath : null,
+            ]);
+        }
 
         if ($matchedId && $matchedId !== 'unclear') {
             $session->update(['current_node_id' => $matchedId]);
@@ -362,6 +367,7 @@ class ChatbotController extends Controller
             'success' => true,
             'matched_id' => $matchedId,
             'reply' => $reply,
+            'reply_parts' => $replyParts,
             'suggested_route' => $suggestedRoute,
             'suggested_label' => $suggestedLabel,
             'invoice_image_url' => $invoiceImageUrl,

@@ -8,6 +8,21 @@ use Tests\TestCase;
 
 class ChatbotLayoutGuidanceTest extends TestCase
 {
+    public function test_multiple_customer_intents_return_separate_reply_parts_and_keep_steps_together(): void
+    {
+        Http::preventStrayRequests();
+        $parts = ["Bạn mở Đặt ship.\nBước 1: Nhập địa chỉ.\nBước 2: Kiểm tra phí.", 'Bạn mở Trang cá nhân để đổi mật khẩu.'];
+        Http::fake(['*' => Http::response(['candidates' => [['content' => ['parts' => [[
+            'text' => json_encode(['reply' => implode("\n\n", $parts), 'reply_parts' => $parts], JSON_UNESCAPED_UNICODE),
+        ]]]]]])]);
+
+        $result = app(GeminiChatbotService::class)->answerFreeform('Chỉ tôi đặt ship và đổi mật khẩu', 'vi');
+
+        $this->assertSame($parts, $result['reply_parts']);
+        $this->assertSame(implode("\n\n", $parts), $result['reply']);
+        Http::assertSent(fn ($request) => str_contains($request['contents'][0]['parts'][0]['text'], 'reply_parts'));
+    }
+
     public function test_unclear_crops_get_a_clarification_instead_of_an_out_of_scope_rejection(): void
     {
         Http::preventStrayRequests();

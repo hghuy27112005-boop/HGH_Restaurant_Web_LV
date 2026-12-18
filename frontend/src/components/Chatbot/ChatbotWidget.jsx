@@ -256,11 +256,13 @@ const ChatbotWidget = ({ isOpen, setIsOpen }) => {
         return contents.filter(Boolean);
     };
 
-    const appendBotMessages = (nodeId, replyText, imageUrl = null, imageFilename = null) => {
-        const botMessages = buildBotMessages(nodeId, replyText).map((content) => ({
+    const appendBotMessages = (nodeId, replyText, imageUrl = null, imageFilename = null, replyParts = null) => {
+        const contents = nodeId === 'unclear' && Array.isArray(replyParts) && replyParts.length
+            ? replyParts : buildBotMessages(nodeId, replyText);
+        const botMessages = contents.map((content, index) => ({
             sender: 'bot',
             content,
-            ...(imageUrl ? { image_url: imageUrl, filename: imageFilename } : {}),
+            ...(imageUrl && index === 0 ? { image_url: imageUrl, filename: imageFilename } : {}),
             created_at: new Date().toISOString(),
         }));
         setMessages((prev) => [...prev, ...botMessages]);
@@ -277,7 +279,7 @@ const ChatbotWidget = ({ isOpen, setIsOpen }) => {
                 selected_label: t('chatbot.script.autoHint', { lng: replyLangRef.current }),
                 lang: replyLangRef.current,
             });
-            appendBotMessages(res.data.matched_id, res.data.reply, res.data.invoice_image_url, res.data.invoice_image_filename);
+            appendBotMessages(res.data.matched_id, res.data.reply, res.data.invoice_image_url, res.data.invoice_image_filename, res.data.reply_parts);
             setCurrentNodeId(res.data.matched_id);
         } finally {
             setLoading(false);
@@ -401,7 +403,7 @@ const ChatbotWidget = ({ isOpen, setIsOpen }) => {
             });
             updateStatus('sent');
             replyLangRef.current = job.payload.lang;
-            appendBotMessages(response.data.matched_id, response.data.reply, response.data.invoice_image_url, response.data.invoice_image_filename);
+            appendBotMessages(response.data.matched_id, response.data.reply, response.data.invoice_image_url, response.data.invoice_image_filename, response.data.reply_parts);
             setSuggestedNav(response.data.suggested_route ? { route: response.data.suggested_route } : null);
             visualJobsRef.current.delete(job.id);
         } catch (error) {
@@ -501,7 +503,7 @@ const ChatbotWidget = ({ isOpen, setIsOpen }) => {
                 lang: replyLangRef.current,
                 target_intent: targetNode?.intentSummary || option.intent,
             });
-            appendBotMessages(res.data.matched_id, res.data.reply, res.data.invoice_image_url, res.data.invoice_image_filename);
+            appendBotMessages(res.data.matched_id, res.data.reply, res.data.invoice_image_url, res.data.invoice_image_filename, res.data.reply_parts);
             setCurrentNodeId(res.data.matched_id);
             if (option.action?.type === 'navigate') {
                 setSuggestedNav({ route: option.action.path });
@@ -539,7 +541,7 @@ const ChatbotWidget = ({ isOpen, setIsOpen }) => {
             });
             textSendRef.current.text = null;
             setModerationMessage('');
-            appendBotMessages(res.data.matched_id, res.data.reply, res.data.invoice_image_url, res.data.invoice_image_filename);
+            appendBotMessages(res.data.matched_id, res.data.reply, res.data.invoice_image_url, res.data.invoice_image_filename, res.data.reply_parts);
 
             if (res.data.matched_id && res.data.matched_id !== 'unclear') {
                 setSuppressOptions(false);
@@ -842,12 +844,7 @@ const ChatbotWidget = ({ isOpen, setIsOpen }) => {
                             <div style={styles.historyBanner}>{i18n.t("Đang xem lại đoạn chat cũ — chỉ xem, không thể nhắn tiếp", { ns: 'legacy', keySeparator: false }) + " "}</div>
                         )}
 
-                        {(historyDate ? historyMessages : messages).flatMap((msg) => {
-                            if (msg.sender !== 'bot' || msg.image_url || !msg.content) return [msg];
-                            const stepReply = /^(?:Bước|Step)\s+\d+[:.]/im.test(msg.content);
-                            return msg.content.split(stepReply ? /\r?\n/ : /\r?\n[ \t]*\r?\n/).map((line) => line.trim()).filter(Boolean)
-                                .map((content) => ({ ...msg, content }));
-                        }).map((msg, idx) => (
+                        {(historyDate ? historyMessages : messages).map((msg, idx) => (
                             <div key={idx} style={msg.sender === 'user' ? styles.userMsgRow : styles.botMsgRow}>
                                 <div style={{ ...(msg.sender === 'user' ? styles.userMsg : styles.botMsg), ...(msg.image_url ? styles.imageMsg : {}) }}>
                                     {msg.image_url && (

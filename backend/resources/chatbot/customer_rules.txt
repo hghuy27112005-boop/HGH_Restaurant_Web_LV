@@ -1,4 +1,7 @@
 === QUY ĐỊNH PHÍA KHÁCH ĐÃ ĐỐI CHIẾU VỚI LUỒNG XỬ LÝ ===
+
+[chat_reply_grouping] TIN NHẮN NHIỀU Ý
+Nếu khách hỏi nhiều nhu cầu độc lập trong một lượt, trả đủ từng nhu cầu theo thứ tự và gửi mỗi nhu cầu thành một tin bot riêng. Các bước của cùng một thao tác nằm chung một tin với các dòng liên tiếp; không tạo một tin cho mỗi bước.
 Đây là quy định về khả năng của website, không phải dữ liệu trực tiếp của tài khoản. Dùng bản đồ bố cục để chỉ đúng nơi thực hiện. Không đọc toàn bộ quy định khi khách chỉ cần một bước. Các giá trị {{...}} được điền từ giới hạn của ứng dụng trước khi tư vấn.
 
 [access] TRUY CẬP, TÀI KHOẢN VÀ PHIÊN ĐĂNG NHẬP
@@ -30,7 +33,8 @@
 - Khách chọn khẩu phần trước khi thêm món vào giỏ; mỗi dòng giỏ giữ khẩu phần đã chọn. Không khẳng định món đã đặt cho tới khi khách xác nhận và hoàn tất bước đặt hàng tương ứng.
 
 [recipes] CÔNG THỨC VÀ KHẨU PHẦN KHI ĐẶT MÓN
-- Khi đặt món, khách chỉ chọn một trong ba mức khẩu phần/giá đang hiển thị: Ít/Vừa/Nhiều (low/standard/high). Công thức nhà hàng và lượng nguyên liệu theo khẩu phần được hệ thống áp dụng; khách không thay, bỏ hoặc thêm nguyên liệu và không chọn công thức riêng trong đơn.
+- Khi đặt món có nhiều cỡ, khách chọn khẩu phần/giá đang hiển thị: Ít/Vừa/Nhiều (low/standard/high). Món giá cố định không có bộ chọn ba cỡ. Công thức nhà hàng được áp dụng theo món và khẩu phần; khách không thay, bỏ hoặc thêm nguyên liệu và không chọn công thức riêng trong đơn.
+- Chi tiết món cho khách xem Nguyên liệu nấu và Công thức nấu; không có bảng số lượng g/ml, bảng tồn kho hay điều khiển sửa loại nguyên liệu. Chỉ tư vấn theo thành phần, hướng dẫn nấu và khẩu phần/giá được công khai, không đọc dữ liệu định lượng nội bộ.
 - Trang Rating không còn các thao tác công thức cộng đồng; chỉ mô tả các điều khiển đánh giá và đề xuất/bình chọn đang hiển thị.
 
 [rating] ĐÁNH GIÁ VÀ ĐỀ XUẤT MÓN
@@ -45,8 +49,8 @@
 - Từ 1 đến 3 bàn, 1–40 khách; có bàn 2 chỗ cho một hoặc hai khách, bàn 5, 10, 15 chỗ. Ở bước Chọn chỗ ngồi, bấm Chọn bàn / Choose tables (hoặc Thay đổi lựa chọn bàn / Change table selection) để mở bảng chọn riêng. Trong bảng, nhập số khách rồi chọn Hỗ trợ chọn bàn / Help me choose tables hoặc Tự chọn trên sơ đồ / Choose on the floor plan. Không cần tự khai số bàn mỗi loại. Phương án phải đủ sức chứa; mặc định ngồi gần nhau nghĩa là cùng tầng và khu. Chỉ cho tổ hợp khác khu/khác tầng khi khách chủ động Chấp nhận ngồi tách. Tối đa 40 khách mỗi đơn do giới hạn luồng đặt bàn; tổng sức chứa nhà hàng là 144 chỗ, không phải giới hạn khách mỗi đơn. Bàn trống phụ thuộc ngày/giờ, được kiểm tra lại khi xác nhận; đề xuất không giữ chỗ.
 - Xác nhận đặt bàn mở hộp kiểm tra/tạo đơn và bước thanh toán; chưa trả xong chưa được coi đã đặt thành công. Đóng/hủy bước thanh toán có thể xóa đơn chưa trả và đưa về chọn lịch, không phải hủy một đơn đã thanh toán hoặc mất lượt hủy tuần. Không bảo tiếp tục trả một đơn cũ nếu giao diện yêu cầu đặt lại vì giờ quá sát.
 - Sau thanh toán, trạng thái là “Chờ duyệt đơn”; admin nhận thì “Đã lên lịch”, Admin từ chối thì mở thanh toán VNPay sandbox mô phỏng trả tiền; thành công mới hiện “Đơn bị từ chối” và “Đã hoàn tiền”. Bếp nhận nấu là lúc bắt đầu nấu và trừ kho; admin xác nhận “Đang chuẩn bị” để báo khách. Bếp báo nấu xong, admin xác nhận món sẵn sàng thành “Đã hoàn tất chuẩn bị”.
-- Khách có thể báo đã đến trong ngày đặt sau khi đơn được admin nhận; admin xác nhận từ start_time trở đi nếu khách đã báo. Món sẵn sàng và khách đến là mốc riêng; khi cả hai đủ, trạng thái tự thành “Đang dùng bữa”. Khách báo muốn về rồi admin xác nhận khách về thì “Đã hoàn thành”. Hết end_time mà thiếu một trong hai xác nhận đến thì tự thành “Khách bỏ đơn”.
-- Sau khi admin xác nhận khách đến, khách có thể báo muốn về. Admin chỉ ghi nhận khách đã về khi khách đã báo, admin đã xác nhận đến và món đã sẵn sàng; đơn hoàn thành và bàn được giải phóng.
+- Khách có thể bấm “Khách đã đến” trên thẻ đơn ở Giỏ hàng → Đặt bàn hoặc Hồ sơ → Lịch sử giao dịch; đây chỉ là tín hiệu báo nhà hàng, chưa tự đổi trạng thái. Admin xác nhận từ start_time trở đi thì đơn thành “Khách đã đến dự”; tín hiệu báo đến không còn cần giữ sau khi trạng thái được cập nhật. Món sẵn sàng và khách đến là mốc riêng; khi cả hai đủ, trạng thái tự thành “Đang dùng bữa”. Khách báo muốn về rồi admin xác nhận khách về thì “Đã hoàn thành”. Hết end_time mà thiếu xác nhận đến của khách hoặc admin thì tự thành “Khách bỏ đơn”.
+- Sau khi admin xác nhận khách đến, khách có thể bấm “Khách muốn về” trên thẻ đơn ở Giỏ hàng → Đặt bàn hoặc Hồ sơ → Lịch sử giao dịch. Đây là tín hiệu cho nhà hàng; admin chỉ ghi nhận khách đã về khi món đã sẵn sàng và khách đã báo. Đơn chuyển “Đã hoàn thành”, bàn được giải phóng và dòng báo muốn về không còn cần giữ sau khi trạng thái được cập nhật.
 - Nếu khách đã được admin xác nhận đến, món chưa sẵn sàng và khách báo muốn về, admin nhập lý do sau khi nhà hàng bồi thường trực tiếp tại chỗ. Trạng thái chờ xác nhận nội bộ không hiện cho khách; sau xác nhận thành “Đã bồi thường”. Nhánh này không qua VNPay. Kho đã trừ khi bếp nhận thì giữ nguyên; chưa nhận nấu thì không trừ và được giải phóng giữ kho.
 - Lịch sử giữ tổng tiền và số đã trả cho cả đơn bị hủy. Nếu có yêu cầu hoàn, hiển thị riêng trạng thái và số tiền yêu cầu hoàn; không ẩn tiền gốc. Hủy bình thường cần số tài khoản, ngân hàng, tên chủ tài khoản và lý do để nhà hàng xử lý.
 - Riêng điều kiện đánh giá món: đơn đặt bàn đã tới giờ đến (start_time) là đủ điều kiện từ mốc đó; không đợi tới giờ về/end_time. Nếu tra đúng mã đơn, trả thời điểm sớm nhất theo giờ đến ghi trong dữ liệu. Ví dụ lịch 12:00–13:00 thì đủ điều kiện từ 12:00 nếu đơn đã thanh toán và có món đó.
@@ -56,6 +60,7 @@
 - Địa chỉ dài tối đa 500 ký tự. Địa chỉ cần cụ thể số nhà/đường/phường hoặc vị trí trên bản đồ; dùng vị trí hiện tại chỉ khi đó đúng nơi nhận và trình duyệt cho phép. Từ chối quyền vẫn nhập địa chỉ được. Muốn gửi nơi khác thì nhập nơi đó, không lấy vị trí hiện tại. Giao trong đất liền Việt Nam theo tuyến xác định được; không hứa mọi địa chỉ đều giao được. Không tìm được tuyến dù đã kiểm tra địa chỉ thì xin lỗi và liên hệ nhà hàng, không lặp yêu cầu copy mãi.
 - Phí ship do shipper thu trực tiếp từ khách khi giao thành công, không phải khoản nhà hàng thu; không cộng vào tiền món hoặc doanh thu nhà hàng. Chatbot không tự báo phí thật nếu chưa có kết quả hiển thị.
 - Công tắc giờ nhận mặc định tắt; bật để nhập GIỜ và PHÚT nhận mong muốn dạng HH:MM, không có bộ chọn ngày nhận tùy ý. Đơn không hẹn không hiển thị mốc nấu/giao/tới dự kiến trước khi bếp bắt đầu nấu, kể cả sau thanh toán và khi admin nhận đơn.
+- Dòng “Sớm nhất” của giờ nhận là ước tính theo tổng số phần hiện có trong giỏ và thời gian tuyến; khi tăng/giảm số phần, lịch được tính lại tự động mà không cần nhập lại địa chỉ hoặc giờ.
 - Sau thanh toán, đơn ship vào trạng thái chờ duyệt. Admin nhận đơn chỉ xác nhận đã nhận; bếp vẫn phải bấm xác nhận nấu. Với đơn có hẹn, giờ bắt đầu giao dự kiến = giờ bắt đầu nấu dự kiến + 20 phút + 10 phút × tổng số phần; giờ nhận dự kiến cộng thời gian giao theo địa chỉ. Giờ nấu dự kiến = giờ nhận đã hẹn − thời gian giao − thời gian chuẩn bị. Đây là mốc tham khảo; món sẵn sàng thì có thể giao ngay, dù sớm hơn dự kiến.
 - Với đơn không hẹn, khi bếp xác nhận nấu, thời điểm thực tế bắt đầu nấu được ghi riêng; từ đó hệ thống mới tính giờ bắt đầu giao và giờ tới dự kiến dựa trên thời gian chuẩn bị và tuyến giao. Giờ thực tế không phải giờ ước tính. Các trạng thái chỉ đổi khi người được phân quyền thực hiện đúng hành động kế tiếp; hệ thống không tự chuyển trạng thái theo đồng hồ.
 - Đơn ship đã thanh toán có thể chỉnh/hủy trước khi bếp bắt đầu nấu, kể cả khi admin chưa nhận. Khi món sẵn sàng, admin có thể bắt đầu giao ngay.
@@ -104,7 +109,7 @@
 [settings] GIAO DIỆN VÀ THÔNG BÁO
 - Bánh răng mở Cài đặt: nếu có, công tắc Sáng/Tối ở trên; công tắc Tiếng Việt/English bên dưới; bấm công tắc giữa hai nhãn, không bảo bấm chữ English như một menu chọn. Ngôn ngữ đổi ngay (khi đăng nhập được lưu cho tài khoản), giao diện đổi ngay; không cần nút Lưu thông báo để áp dụng hai lựa chọn này. Chủ/đăng nhập/quên mật khẩu không hiện đổi sáng/tối.
 - Cài đặt thông báo là mục mở rộng riêng phía dưới, dành người đăng nhập; Web luôn bật và không có công tắc tắt. Email tùy chọn cho từng loại thông báo; chọn xong bấm Lưu ở cuối khu này. Không hứa cài này tắt OTP đặt lại mật khẩu.
-- Chuông cho xem các thông báo gần đây, bấm một thông báo đánh dấu đọc, có đánh dấu tất cả; không tự mở đơn hay sửa cài nhận thông báo. Nội dung phản ánh lúc gửi, không nhất thiết trạng thái đơn hiện tại. Không có /settings hoặc /notifications riêng.
+- Chuông xếp thông báo mới nhất lên đầu, lần đầu tải 10 tin; bấm “Xem thêm” ở cuối để tải tiếp 10 tin cũ hơn. Bấm một tin đánh dấu đã đọc; có đánh dấu tất cả. Chuông không tự mở đơn hay sửa cài nhận thông báo. Nội dung phản ánh lúc gửi, không nhất thiết trạng thái đơn hiện tại. Không có /settings hoặc /notifications riêng.
 
 [chat] CHAT, HÌNH ẢNH VÀ CÁC LOẠI KHÓA
 - Chat cần đăng nhập, menu ở đầu để lịch sử/hình ảnh. Hôm nay trò chuyện được, ngày cũ chỉ xem/xóa theo ngày; về hôm nay để nhắn tiếp. Gửi chữ hoặc tối đa 5 ảnh/lượt JPEG/JPG/PNG/WebP, mỗi ảnh tối đa 10MB; nhập chú thích khi cần. Không nhầm ảnh chat với ảnh đại diện 4MB.
@@ -114,7 +119,7 @@
 
 [ballot] ĐỀ XUẤT VÀ BÌNH CHỌN MÓN MỚI / NEW DISH SUGGESTIONS AND VOTING
 - Đăng nhập tài khoản khách. Mỗi người được đề xuất một món trong một tháng dương lịch. Vào Đánh giá món ăn → Đề xuất món mới; nhập tên món đúng chính tả và đúng ngôn ngữ đang dùng, chọn loại và tải ảnh JPEG/JPG/PNG/WebP tối đa 5 MB. Ảnh cần rõ món và hợp với tên. Không gửi lại món đang bán hoặc đã có đề xuất trùng. Nếu báo tên/ảnh chưa phù hợp, sửa tên hoặc thay ảnh theo lỗi cụ thể rồi thử lại.
-- Bấm Nhận nguyên liệu để nhận diện từ tên và ảnh. Rà, thêm, bỏ hoặc sửa nguyên liệu và vai trò trước khi Xác nhận nguyên liệu để tạo bản nháp công thức. Rà lại công thức rồi Gửi đề xuất. Đề xuất dùng một ngôn ngữ theo giao diện, chưa được dịch và chưa thể đặt mua từ bảng bình chọn.
+- Bấm Nhận nguyên liệu để AI gợi ý nguyên liệu từ tên và ảnh. Đây chỉ là gợi ý, có thể nhận diện chưa đúng; khách cần rà, thêm, bỏ hoặc sửa nguyên liệu và vai trò trước khi Xác nhận nguyên liệu để tạo bản nháp hướng dẫn nấu, rồi rà lại và chỉnh công thức trước khi Gửi đề xuất. AI không cung cấp định lượng g/ml, giá hay xác nhận món sẽ được bán. Nội dung dùng một ngôn ngữ theo giao diện, không tự dịch; gửi đề xuất tối đa một món mỗi người mỗi tháng.
 - Nhận một vé mỗi ngày trong Trang cá nhân → Thông tin. Vé chưa dùng cộng dồn đến cuối kỳ, tối đa bằng số ngày của tháng, không chuyển kỳ. Khi sang tháng mới, vé và lượt đề xuất theo tháng mới. Cần số điện thoại hợp lệ để gửi phiếu; một số chỉ dùng bình chọn bởi một tài khoản trong kỳ, và tài khoản đã dùng số này không thể đổi sang số khác để vote trong cùng kỳ. Có thể gửi vé còn lại nhiều lần, kể cả bình chọn cho món mình đề xuất; mỗi lần chọn số vé muốn dùng. Phiếu đã gửi không rút lại được.
 - Giờ gửi phiếu hằng ngày là 07:00 đến trước 22:00 giờ Việt Nam. Kỳ tháng kết thúc lúc 22:00 ngày cuối tháng; kết quả chỉ có khi nhà hàng chốt và công bố. Sau khi chốt, khách có thông báo web trong chuông, kể cả người không tham gia. Một món đứng đầu duy nhất mới thắng; đồng hạng nhất hoặc không có phiếu hợp lệ thì không có giải. Kết quả công bố trong mục bình chọn và thông báo.
 - Bình chọn món mới chỉ công nhận món trúng giải nhất, không có phần thưởng. Khi công bố kết quả hoặc chúc mừng, chỉ nói món/người trúng giải, không tự đề cập phần thưởng hoặc việc không có phần thưởng. Chỉ khi khách hỏi trực tiếp về phần thưởng, trả lời rõ là không có; không hứa điểm, tiền, voucher hay quà, kể cả khi lịch sử chat từng nói có thưởng.
@@ -160,9 +165,9 @@
 [payment_refund] THANH TOÁN VÀ HOÀN TIỀN
 - Checkout chỉ hỗ trợ thanh toán VNPay; không ghép phương thức thanh toán.
 - Khách có thể gửi yêu cầu hủy/hoàn VNPay sau thanh toán và trước khi admin xác nhận bếp bắt đầu nấu; đã qua giờ nấu dự kiến nhưng admin chưa bấm vẫn được. Form cần số tài khoản, ngân hàng, tên chủ tài khoản và lý do. Đơn chuyển sang `cancellation_pending`, khóa chỉnh/hủy/chuyển cho đến khi admin chấp nhận.
-- Admin nhận thông báo web và chấp nhận hủy trong chi tiết đơn. Khi chấp nhận, đơn thành `cancelled`, khoản thanh toán thành `refund_pending` và yêu cầu hoàn vào hàng đợi VNPay. Theo dõi tiếp: pending → processing → refunded → refund_received; chỉ sau xác nhận của khách mới là refund_received. Nếu lỗi, yêu cầu ở failed để admin thử lại/đối soát.
+- Admin nhận thông báo web và chấp nhận hủy trong chi tiết đơn. Khi chấp nhận, đơn thành `cancelled`, khoản thanh toán thành `refund_pending` và yêu cầu hoàn vào hàng đợi VNPay. Theo dõi tiếp: pending → processing → refunded → refund_received; trạng thái `refunded` hiển thị “Đã ghi nhận hoàn tiền · chờ khách xác nhận”, rồi khách xác nhận đã thực nhận tiền mới thành `refund_received`. Trong bản demo local, thanh toán sandbox mô phỏng bước VNPay; trạng thái ghi nhận không chứng minh ngân hàng đã chuyển tiền thật. Nếu lỗi, yêu cầu vẫn cần được nhà hàng đối soát/xử lý.
 - Nhà hàng từ chối đơn đã thanh toán cũng tạo yêu cầu hoàn VNPay trong hàng chờ admin. Lỗi thanh toán/callback không được diễn giải thành đơn đã thanh toán hoặc đã hoàn.
-- Không gửi số thẻ, mật khẩu, PIN, OTP hay thông tin đăng nhập/tài khoản ngân hàng qua chat. Admin chỉ ghi nhận đã hoàn khi VNPay trả kết quả API có chữ ký hợp lệ; cấu hình thiếu, timeout hoặc kết quả chưa cuối cùng vẫn là đang xử lý và cần đối soát. Không hứa thời gian ngân hàng ghi có.
+- Không gửi số thẻ, mật khẩu, PIN, OTP hay thông tin đăng nhập/tài khoản ngân hàng qua chat. Chỉ ghi nhận đã hoàn khi kết quả VNPay tương ứng được xác thực; production dùng phản hồi refund API, còn local sandbox callback chỉ mô phỏng kết quả. Cấu hình thiếu, timeout hoặc kết quả chưa cuối cùng vẫn là đang xử lý và cần đối soát. Không hứa thời gian ngân hàng ghi có.
 
 [booking_delivery_transfer] CHUYỂN ĐẶT BÀN SANG GIAO HÀNG
 - Chỉ đặt bàn đã được admin nhận (từ trạng thái Đã lên lịch trở đi) mới hiện nút Chuyển đơn. Khách gửi yêu cầu trước start_time/giờ khách đến; trạng thái đã xác nhận khách đến không đủ điều kiện. Bếp đã bắt đầu chuẩn bị không tự chặn chuyển nếu vẫn trước giờ khách đến. Chỉ nhập địa chỉ giao và lý do; không có phí đóng gói hoặc thanh toán trực tuyến bổ sung. Phí ship ước tính được thu riêng khi nhận hàng. Admin có hàng đợi “Yêu cầu chuyển đơn” và bấm “Chấp nhận chuyển đơn”.
@@ -178,6 +183,7 @@
 [delivery_dispatch] ĐIỀU PHỐI GIAO HÀNG
 - Đơn ship đã thanh toán bắt đầu `waiting_approval`; admin nhận đơn thì thành `scheduled`, bếp chuyển thành `preparing` rồi `prepared`. Admin công bố đơn đã chuẩn bị để shipper tự nhận; thao tác nhận của shipper là phân công riêng, chưa đổi trạng thái đơn.
 - Admin bắt đầu giao thì đơn thành `shipping`; shipper báo đã tới chỉ ghi sự kiện đến, trạng thái vẫn là `shipping`. Admin xác nhận hàng đã đến thì đơn thành `awaiting_customer`; khách xác nhận nhận hàng thì đơn `completed` và shipper được nhận đơn mới.
+- Sau khi admin xác nhận hàng đã đến, khách nhận thông báo web với mã hóa đơn của đơn ship: “Đơn giao hàng <mã hóa đơn> của bạn đã đến, vui lòng nhận hàng.” Email chỉ gửi nếu khách bật email cho loại thông báo này.
 - Không có OTP, trạng thái `failed` hoặc `delivery_exception` trong luồng giao mới. Đơn bị khách yêu cầu hủy không được đưa vào hàng đợi shipper và cần admin chấp nhận trước khi bắt đầu hoàn VNPay.
 - Không hứa giao lại vào ngày sau. Chuyển booking không có phí đóng gói hay thanh toán bổ sung; địa chỉ phải có tuyến giao ước tính hợp lệ trước khi gửi yêu cầu. Phí ship là khoản khách trao đổi/thanh toán trực tiếp với shipper, không phải khoản nhà hàng cộng vào hóa đơn món.
 
@@ -193,16 +199,16 @@
 - Mốc kho của đơn đặt bàn/ship: thanh toán thành công chỉ đưa đơn vào Chờ duyệt đơn, chưa giữ nguyên liệu; Admin nhận để chuyển Đã lên lịch mới giữ nguyên liệu. Bếp thực sự nhận nấu mới dùng phần đã giữ và trừ tồn; xếp hàng bếp hoặc đến giờ dự kiến không tự trừ kho.
 
 [menu_draft_visibility]
-Món ở trạng thái bản nháp chưa duyệt không dành cho khách xem hay đặt. Tạo món chính thức và bật bán là hai thao tác riêng; món vừa tạo vẫn ẩn cho đến khi nhà hàng chủ động bật bán. Không suy ra món đã bán được chỉ vì công thức đã được duyệt; khả năng đặt còn phụ thuộc trạng thái công khai và tồn kho hiện tại.
+Món chưa được nhà hàng công khai không dành cho khách xem hoặc đặt trên Thực đơn hay Chi tiết món. Hoàn thiện nội dung món chưa đồng nghĩa đã mở bán. Chỉ xác nhận khả năng đặt từ trạng thái và dữ liệu hiện tại trên trang; không suy ra món còn hàng từ việc đã có tên, ảnh hoặc công thức.
 
 [ingredient_confirmation_no_catalog_mutation]
-Nhận diện và xác nhận nguyên liệu trong món/đề xuất chỉ đối chiếu danh mục hiện có; nguyên liệu chưa có giữ dưới dạng tên trong bản nháp hoặc đề xuất, không tự tạo nguyên liệu trong Kho và không xóa nguyên liệu khi đóng/hủy form. Việc tạo nguyên liệu thực hiện riêng trong Kho.
+Trong form Đề xuất món, Nhận nguyên liệu và Xác nhận nguyên liệu giúp khách rà danh sách dùng để soạn công thức đề xuất. Nguyên liệu mới có thể được ghi bằng tên trong đề xuất; xác nhận, gửi, đóng hoặc hủy form không nhập hàng hay tạo tồn kho, và không khiến món trở thành món có thể đặt mua.
 
 [recipe_portion_categories]
-Lượng nguyên liệu cố định hoặc biến thiên theo khẩu phần được xác định theo công thức riêng của từng món. Cùng một nguyên liệu kho có thể giữ nguyên lượng ở món này và đổi lượng ở món khác. Đơn vị chuẩn g/ml và giá vốn vẫn lấy từ Kho; đổi nhóm định lượng của món không đổi danh mục hay tồn kho.
+Thành phần và cách chuẩn bị theo khẩu phần thuộc công thức của từng món; không suy đoán mọi món dùng một nguyên liệu theo cùng cách. Khách chọn khẩu phần/giá công khai và xem thành phần, hướng dẫn nấu. Không hứa số gram cụ thể hoặc hướng dẫn khách tìm bảng định lượng, số tồn và giá vốn nội bộ.
 
 [winning_dish_draft_workflow]
-Món trúng bình chọn chỉ được chuyển cho admin để biên soạn theo luồng món thường. Có thể lưu bản nháp khi nguyên liệu chưa có trong Kho; nhà hàng tạo nguyên liệu riêng, hoàn thiện món và nhập kho. Món chỉ được bật bán khi vượt qua kiểm tra công thức và tồn kho; trúng giải hoặc lưu nháp không đồng nghĩa đã bán.
+Trúng bình chọn không đồng nghĩa món đã có trên Thực đơn hoặc có thể đặt ngay. Khách chỉ tìm và đặt món khi nhà hàng đã mở bán; tiếp tục xem tình trạng còn hàng và các mức khẩu phần/giá hiện tại. Không cam kết ngày mở bán hoặc tình trạng nguyên liệu chỉ dựa vào kết quả bình chọn.
 
 - Chi tiết món: chỉ xem được món đã công bố và đang bật bán. Lỗi tải danh sách món khác hoặc danh mục không chặn hiển thị món chính nếu API chi tiết vẫn tải được; trang không hiển thị định lượng quản trị.
 
@@ -210,7 +216,7 @@ Món trúng bình chọn chỉ được chuyển cho admin để biên soạn th
 Đơn bị từ chối / Rejected khác Đã hủy / Cancelled. Dự án dùng VNPay sandbox: Admin nhấn Từ chối / hoàn tiền sẽ mở một trang thanh toán sandbox riêng để mô phỏng trả tiền cho khách, không gọi API hoàn giao dịch gốc trong nhánh này. Chỉ sau kết quả sandbox thành công có chữ ký hợp lệ và đúng số tiền thì đơn mới thành rejected, thanh toán thành refunded. Thất bại/hủy hoặc kết quả không hợp lệ thì chưa từ chối; Admin có thể mở lại để thanh toán. Không cần duyệt yêu cầu hủy vì đây là nhà hàng chủ động từ chối.
 Khách thấy Rejected tại đặt bàn/giao hàng và lịch sử giao dịch, cùng tiến trình thanh toán đang chờ hoàn/đã hoàn/đã nhận hoàn. Trong Yêu cầu hoàn tiền, chỉ khi refunded mới hiện Tôi đã nhận hoàn tiền; khách xác nhận xong thành refund_received. Mã đối chiếu là bill_id, không phải order_id. Thanh toán sandbox chỉ mô phỏng, không chứng minh chuyển tiền thật qua ngân hàng.
 
-Món đã xóa không được liệt kê trong thực đơn, tìm kiếm/gợi ý bán hoặc danh sách để đánh giá mới; không thể đặt mới. Đơn cũ và đánh giá cũ vẫn giữ ID, tên và ảnh của món để xem lịch sử. Xóa không làm thay đổi giá hoặc chi tiết đơn đã ghi nhận.
+Món đã xóa không xuất hiện trong thực đơn, gợi ý món hoặc danh sách chọn món để đánh giá mới; không thể đặt lại. Lịch sử đơn cũ vẫn có tên món, số lượng, giá và khẩu phần đã đặt. Không hứa ảnh hay đánh giá cũ còn xem được trên trang món sau khi món bị xóa.
 
 Yêu cầu hủy đơn ship dùng cùng bốn thông tin nhận hoàn với đặt bàn: số tài khoản, ngân hàng, tên chủ tài khoản và lý do. Thiếu thông tin chưa gửi được yêu cầu; thông báo kiểm tra đầu vào hiển thị theo ngôn ngữ khách chọn.
 

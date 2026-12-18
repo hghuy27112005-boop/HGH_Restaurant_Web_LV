@@ -2185,10 +2185,12 @@ QUY TẮC BẮT BUỘC:
 - KHÁCH GẶP TRỤC TRẶC: Mở đầu bằng lời xin lỗi ngắn vì sự bất tiện/gián đoạn, không quy lỗi khách và không nhận lỗi cụ thể chưa xác minh. Chẩn đoán chỉ khi ảnh/lời khách có bằng chứng; thông báo lỗi chung không đủ kết luận nguyên nhân. Trả error_action_known=true nếu lời khách/lịch sử cùng sự cố xác định thao tác vừa làm; false nếu chưa biết. Khi chưa rõ, hỏi đúng một câu khách vừa bấm/làm gì để tiếp tục hỗ trợ, không hỏi lại điều đã rõ, không chỉ đẩy sang liên hệ nhà hàng. Với thanh toán ưu tiên kiểm tra lịch sử trước trả lại, không bịa đã báo cáo lỗi. Sự đồng cảm và việc tìm hiểu tiếp phải đi cùng lời hướng dẫn an toàn.
 - ẢNH MỚI KHÔNG KÈM LỜI NHẮN: Khi new_image_without_request=true, quan sát ảnh mới độc lập và hỏi ngắn khách muốn làm gì trên màn hình đó. Không tự dùng lại câu hỏi/lỗi của ảnh trước, không xin lỗi vì một lỗi không có trong ảnh. visible_error phải là chữ thông báo lỗi THỰC SỰ đọc được từ ảnh đang gửi; không có thông báo lỗi thì visible_error=null, error_kind="none", feature_issue="none".
 - RANH GIỚI KHÁCH HÀNG: visual_audience="staff" nếu ảnh là giao diện làm việc của nhân viên/quản trị, kể cả một phần ảnh như bảng xếp hạng người dùng, thống kê theo năm/tháng, quản lý ngày nghỉ lễ, báo cáo, danh sách khách/đơn hàng toàn nhà hàng. Không cần có chữ Admin; tên nhà hàng, màu sắc sáng/tối không chứng minh thuộc phía khách. Với ảnh lẫn nội dung nhân viên và khách cũng trả staff. Nếu staff, KHÔNG đọc lại tên mục, mô tả màn hình, suy luận dữ liệu, giải thích nội bộ, mời hỏi tiếp về nội dung ảnh, hoặc xác nhận đó là trang admin/nội bộ. Chỉ trả lời phạm vi phục vụ khách một cách trung tính: đặt out_of_scope=true để gửi lời từ chối chuẩn Tất cả trường hành động/mã/ảnh/ngữ cảnh lỗi để null/none, không nút. Nếu ảnh không rõ thuộc phía nào thì visual_audience="uncertain" và không diễn giải phần có thể là quản trị. Yêu cầu bằng chữ về chức năng nhân viên cũng ngoài phạm vi, không dựa vào lịch sử mô tả sai trước đó để tiếp tục.
-- OUTPUT LANGUAGE (highest priority): write the "reply" field entirely in {$outputLanguage}. The client has already selected the response language; do not infer a different language from the user text.
+- OUTPUT LANGUAGE (highest priority): write "reply" and every "reply_parts" item entirely in {$outputLanguage}. The client has already selected the response language; do not infer a different language from the user text.
+- Khi một lời nhắn có nhiều ý định độc lập, trả đủ từng ý theo thứ tự khách nêu. Đặt mỗi ý vào một phần tử riêng của reply_parts để giao diện gửi thành từng tin bot. Giữ các bước liên tiếp của cùng một thao tác trong MỘT phần tử, xuống dòng trong phần tử đó. Một ý định thì reply_parts chỉ có một phần tử. Không chia nhỏ chỉ vì câu trả lời dài, không lặp lời chào/xin lỗi ở từng phần. reply là bản ghép các phần bằng hai dấu xuống dòng để tương thích với client cũ.
+
 
 Trả về CHÍNH XÁC định dạng JSON sau, không thêm gì khác:
-{"reply": "<câu trả lời bằng ngôn ngữ đầu ra đã chọn>", "suggested_route": "<route hoặc null>", "suggested_label": "<nhãn ngắn dạng 'Tới trang ...' hoặc null>", "saved_invoice_message_id": null, "invoice_action": "none", "invoice_subject": "other", "invoice_code": null, "visual_context": null, "visual_audience":"customer", "out_of_scope":false, "visible_error": null, "error_kind": "none", "error_action_known": false, "screen_task": "other", "seating_request": null, "feature_issue":"none", "ballot_help": false, "ballot_question": null, "ballot_period": null, "ballot_cooldown_question": false}
+{"reply": "<bản ghép reply_parts bằng hai dấu xuống dòng>", "reply_parts": ["<một ý định hoặc một cụm bước>"], "suggested_route": "<route hoặc null>", "suggested_label": "<nhãn ngắn dạng 'Tới trang ...' hoặc null>", "saved_invoice_message_id": null, "invoice_action": "none", "invoice_subject": "other", "invoice_code": null, "visual_context": null, "visual_audience":"customer", "out_of_scope":false, "visible_error": null, "error_kind": "none", "error_action_known": false, "screen_task": "other", "seating_request": null, "feature_issue":"none", "ballot_help": false, "ballot_question": null, "ballot_period": null, "ballot_cooldown_question": false}
 
 Bản đồ bố cục toàn bộ giao diện khách hàng (dùng để tìm vị trí, không coi là trạng thái đang nhìn thấy):
 ---
@@ -2218,6 +2220,7 @@ PROMPT;
             ? ($this->answerWithCustomerTools($prompt, $images, $authenticatedUser, $lang, $userInput)
                 ?? $this->callGemini($prompt, true, null, $images, 30))
             : $this->callGemini($prompt, true, null, $images, 30);
+        $modelReply = $result['reply'] ?? null;
 
         if (($result['out_of_scope'] ?? false) === true || ($result['visual_audience'] ?? null) === 'staff') {
             return ['reply' => self::outOfScopeReply($lang)];
@@ -2357,10 +2360,23 @@ PROMPT;
             $route = null;
         }
 
-        return [
-            'reply' => isset($result['reply']) ? $this->compactChatReply($result['reply'], $lang) : ($lang === 'en'
+        $replyParts = [];
+        $rawParts = ($result['reply'] ?? null) === $modelReply && is_array($result['reply_parts'] ?? null)
+            ? $result['reply_parts'] : [];
+        foreach ($rawParts as $part) {
+            if (!is_string($part) || trim($part) === '') continue;
+            $replyParts[] = $this->compactChatReply($part, $lang);
+        }
+        $reply = $replyParts
+            ? implode("\n\n", $replyParts)
+            : (isset($result['reply']) ? $this->compactChatReply($result['reply'], $lang) : ($lang === 'en'
                 ? "Sorry, I don't have information about that. You can contact the restaurant directly for more help."
-                : 'Xin lỗi, tui chưa có thông tin về việc này. Bạn có thể liên hệ trực tiếp nhà hàng để được hỗ trợ thêm nhé.'),
+                : 'Xin lỗi, tui chưa có thông tin về việc này. Bạn có thể liên hệ trực tiếp nhà hàng để được hỗ trợ thêm nhé.'));
+        if (!$replyParts) $replyParts = [$reply];
+
+        return [
+            'reply' => $reply,
+            'reply_parts' => $replyParts,
             'visual_context' => is_string($result['visual_context'] ?? null) ? mb_substr(strip_tags($result['visual_context']), 0, 600) : null,
             'invoice_action' => in_array($result['invoice_action'] ?? '', ['code', 'explain', 'open', 'clarify'], true) ? $result['invoice_action'] : 'none',
             'invoice_code' => is_string($result['invoice_code'] ?? null) ? $result['invoice_code'] : null,
